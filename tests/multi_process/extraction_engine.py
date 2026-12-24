@@ -613,6 +613,57 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             test_engine._processing_status.error_path_specs, [failed_path_spec]
         )
 
+    def testInternalScheduleTask(self):
+        """Tests the _ScheduleTask function."""
+        # pylint: disable=protected-access
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        test_task_manager = test_engine._task_manager
+
+        session = sessions.Session()
+
+        test_engine._task_queue = zeromq_queue.ZeroMQBufferedReplyBindQueue(
+            buffer_max_size=1,
+            delay_open=True,
+            linger_seconds=0,
+            name="main_task_queue",
+            timeout_seconds=test_engine._ZEROMQ_NO_WORKER_REQUEST_TIME_SECONDS,
+        )
+        test_engine._task_queue.Open()
+
+        try:
+            task = test_task_manager.CreateTask(session.identifier)
+
+            tasks_status = test_task_manager.GetStatusInformation()
+            self.assertEqual(tasks_status.number_of_queued_tasks, 0)
+
+            self.assertTrue(test_engine._ScheduleTask(task))
+
+            tasks_status = test_task_manager.GetStatusInformation()
+            self.assertEqual(tasks_status.number_of_queued_tasks, 1)
+
+            # A task is not queued when the task queue is full.
+            is_scheduled = True
+            number_of_scheduled_tasks = 1
+            while is_scheduled and number_of_scheduled_tasks < 10:
+                task = test_task_manager.CreateTask(session.identifier)
+                is_scheduled = test_engine._ScheduleTask(task)
+                if is_scheduled:
+                    number_of_scheduled_tasks += 1
+
+            self.assertFalse(is_scheduled)
+
+            tasks_status = test_task_manager.GetStatusInformation()
+            self.assertEqual(
+                tasks_status.number_of_queued_tasks, number_of_scheduled_tasks
+            )
+            self.assertEqual(
+                tasks_status.total_number_of_tasks, number_of_scheduled_tasks + 1
+            )
+
+        finally:
+            test_engine._task_queue.Close(abort=True)
+
     def testInternalUpdateProcessingStatus(self):
         """Tests the _UpdateProcessingStatus function."""
         # pylint: disable=protected-access
