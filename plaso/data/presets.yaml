@@ -52,6 +52,7 @@ parsers:
 - jsonl/docker_container_log
 - jsonl/docker_layer_config
 - filestat
+- gnome_application_state
 - olecf
 - pls_recall
 - sqlite/google_drive

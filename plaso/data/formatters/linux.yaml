@@ -1,6 +1,16 @@
 # Plaso Linux related event formatters.
 ---
 type: 'conditional'
+data_type: 'gnome:application_state:entry'
+message:
+- 'Application: {application_identifier}'
+- 'Score: {score}'
+short_message:
+- '{application_identifier}'
+short_source: 'LOG'
+source: 'GNOME Shell application state'
+---
+type: 'conditional'
 data_type: 'linux:apt_history_log:entry'
 message:
 - '{command}:'

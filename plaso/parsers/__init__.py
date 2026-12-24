@@ -15,6 +15,7 @@ from plaso.parsers import filestat
 from plaso.parsers import firefox_cache
 from plaso.parsers import fish_history
 from plaso.parsers import fseventsd
+from plaso.parsers import gnome_application_state
 from plaso.parsers import ios_discord
 from plaso.parsers import ivanti_vc0
 from plaso.parsers import java_idx
