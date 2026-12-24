@@ -570,6 +570,19 @@ short_source: 'JAVA_IDX'
 source: 'Java Cache IDX'
 ---
 type: 'conditional'
+data_type: 'jenkins:log:entry'
+message:
+- 'Level: {level}'
+- 'Thread identifier: {thread_identifier}'
+- 'Source: {source}'
+- 'Message: {message_body}'
+short_message:
+- 'Level: {level}'
+- 'Message: {message_body}'
+short_source: 'LOG'
+source: 'Jenkins Log'
+---
+type: 'conditional'
 data_type: 'jira:access'
 message:
 - 'http_request: {http_request_method} '

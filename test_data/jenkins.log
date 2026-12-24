@@ -1,0 +1,64 @@
+Running from: /usr/share/jenkins/jenkins.war
+webroot: /var/jenkins_home/war
+2026-12-24 22:20:28.697+0000 [id=1]	INFO	hudson.WebAppMain#contextInitialized: Jenkins home directory: /var/jenkins_home found at: EnvVars.masterEnvVars.get("JENKINS_HOME")
+2026-12-24 22:20:30.154+0000 [id=33]	INFO	jenkins.model.Jenkins#<init>: Starting version 2.580.3
+2026-12-24 22:20:36.527+0000 [id=47]	INFO	jenkins.install.SetupWizard#init: 
+[LF]> 
+[LF]> *************************************************************
+[LF]> *************************************************************
+[LF]> *************************************************************
+[LF]> 
+[LF]> Jenkins initial setup is required. An admin user has been created and a password generated.
+[LF]> Please use the following password to proceed to installation:
+[LF]> 
+[LF]> 00000000000000000000000000000000
+[LF]> 
+[LF]> This may also be found at: /var/jenkins_home/secrets/initialAdminPassword
+[LF]> 
+[LF]> *************************************************************
+[LF]> *************************************************************
+[LF]> *************************************************************
+
+2026-12-24 22:20:37.489+0000 [id=44]	INFO	java_util_logging_Logger$info$0#call: first line
+[LF]> second line
+2026-12-24 22:20:37.525+0000 [id=44]	WARNING	java_util_logging_Logger$log$1#call: Example failure
+java.io.IOException: inner
+	at java.base/jdk.internal.reflect.DirectConstructorHandleAccessor.newInstance(Unknown Source)
+	at java.base/java.lang.reflect.Constructor.newInstanceWithCaller(Unknown Source)
+	at java.base/java.lang.reflect.Constructor.newInstance(Unknown Source)
+	at org.codehaus.groovy.reflection.CachedConstructor.invoke(CachedConstructor.java:83)
+	at org.codehaus.groovy.runtime.callsite.ConstructorSite$ConstructorSiteNoUnwrapNoCoerce.callConstructor(ConstructorSite.java:105)
+	at org.codehaus.groovy.runtime.callsite.CallSiteArray.defaultCallConstructor(CallSiteArray.java:59)
+	at org.codehaus.groovy.runtime.callsite.AbstractCallSite.callConstructor(AbstractCallSite.java:238)
+	at org.codehaus.groovy.runtime.callsite.AbstractCallSite.callConstructor(AbstractCallSite.java:250)
+Caused: java.lang.IllegalStateException: outer
+	at java.base/jdk.internal.reflect.DirectConstructorHandleAccessor.newInstance(Unknown Source)
+	at java.base/java.lang.reflect.Constructor.newInstanceWithCaller(Unknown Source)
+	at java.base/java.lang.reflect.Constructor.newInstance(Unknown Source)
+	at org.codehaus.groovy.reflection.CachedConstructor.invoke(CachedConstructor.java:83)
+	at org.codehaus.groovy.runtime.callsite.ConstructorSite$ConstructorSiteNoUnwrapNoCoerce.callConstructor(ConstructorSite.java:105)
+	at org.codehaus.groovy.runtime.callsite.CallSiteArray.defaultCallConstructor(CallSiteArray.java:59)
+	at org.codehaus.groovy.runtime.callsite.AbstractCallSite.callConstructor(AbstractCallSite.java:238)
+	at org.codehaus.groovy.runtime.callsite.AbstractCallSite.callConstructor(AbstractCallSite.java:258)
+	at boom.run(boom.groovy:4)
+	at groovy.lang.GroovyShell.evaluate(GroovyShell.java:574)
+	at jenkins.util.groovy.GroovyHookScript.execute(GroovyHookScript.java:148)
+	at jenkins.util.groovy.GroovyHookScript.execute(GroovyHookScript.java:137)
+	at jenkins.util.groovy.GroovyHookScript.run(GroovyHookScript.java:120)
+	at hudson.init.impl.GroovyInitScript.init(GroovyInitScript.java:42)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(Unknown Source)
+	at java.base/java.lang.reflect.Method.invoke(Unknown Source)
+	at hudson.init.TaskMethodFinder.invoke(TaskMethodFinder.java:109)
+	at hudson.init.TaskMethodFinder$TaskImpl.run(TaskMethodFinder.java:185)
+	at org.jvnet.hudson.reactor.Reactor.runTask(Reactor.java:304)
+	at jenkins.model.Jenkins$5.runTask(Jenkins.java:1170)
+	at org.jvnet.hudson.reactor.Reactor$2.run(Reactor.java:221)
+	at org.jvnet.hudson.reactor.Reactor$Node.run(Reactor.java:120)
+	at jenkins.security.ImpersonatingExecutorService.lambda$wrap$0(ImpersonatingExecutorService.java:66)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(Unknown Source)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(Unknown Source)
+	at java.base/java.lang.Thread.run(Unknown Source)
+2026-12-24 22:20:51.268+0000 [id=33]	INFO	hudson.lifecycle.Lifecycle#onReady: Jenkins is fully up and running
+Running from: /usr/share/jenkins/jenkins.war
+webroot: EnvVars.masterEnvVars.get("JENKINS_HOME")
+2026-12-24 22:22:47.893+0000 [id=23]	INFO	hudson.WebAppMain$3#run: Jenkins is fully up and running
