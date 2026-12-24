@@ -134,6 +134,10 @@ class EventExtractionWorker:
 
     _TYPES_WITH_ROOT_METADATA = frozenset([dfvfs_definitions.TYPE_INDICATOR_GZIP])
 
+    # Bit 0 of the ZIP general purpose bit flag, which indicates that the contents
+    # of an entry are encrypted.
+    _ZIP_FLAG_ENCRYPTED = 0x0001
+
     def __init__(self, force_parser=False, parser_filter_expression=None):
         """Initializes an event extraction worker.
 
@@ -584,6 +588,21 @@ class EventExtractionWorker:
 
         return type_indicators
 
+    def _IsEncryptedZIPEntry(self, file_entry):
+        """Determines if the file entry is an encrypted entry of a ZIP archive.
+
+        Args:
+          file_entry (dfvfs.FileEntry): file entry.
+
+        Returns:
+          bool: True if the file entry is an encrypted entry of a ZIP archive.
+        """
+        if file_entry.type_indicator != dfvfs_definitions.TYPE_INDICATOR_ZIP:
+            return False
+
+        zip_info = file_entry.GetZipInfo()
+        return bool(zip_info and zip_info.flag_bits & self._ZIP_FLAG_ENCRYPTED)
+
     def _IsMetadataFile(self, file_entry):
         """Determines if the file entry is a metadata file.
 
@@ -859,6 +878,7 @@ class EventExtractionWorker:
             f'"{data_stream_name:s}" of file entry: {display_name:s}'
         )
         event_data_stream = None
+        is_encrypted = False
         if data_stream:
             display_name = parser_mediator.GetDisplayName()
 
@@ -869,7 +889,9 @@ class EventExtractionWorker:
             event_data_stream = events.EventDataStream()
             event_data_stream.path_spec = path_spec
 
-            if self._analyzers:
+            is_encrypted = self._IsEncryptedZIPEntry(file_entry)
+
+            if self._analyzers and not is_encrypted:
                 # Since AnalyzeDataStream generates event data stream attributes it
                 # needs to be called before producing events.
                 self._AnalyzeDataStream(
@@ -883,6 +905,13 @@ class EventExtractionWorker:
         # Not every file entry has a data stream. In such cases we want to
         # extract the metadata only.
         if not data_stream:
+            return
+
+        if is_encrypted:
+            parser_mediator.ProduceWarning(
+                "unable to read contents of encrypted ZIP archive entry",
+                path_spec=event_data_stream.path_spec,
+            )
             return
 
         # Determine if the content of the file entry should not be extracted.
