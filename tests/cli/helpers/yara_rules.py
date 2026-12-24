@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the YARA rules CLI arguments helper."""
 
+import os
 import sys
 import unittest
 
@@ -8,6 +9,7 @@ from plaso.cli import tools
 from plaso.cli.helpers import yara_rules
 from plaso.lib import errors
 
+from tests import test_lib as shared_test_lib
 from tests.cli import test_lib as cli_test_lib
 
 
@@ -67,6 +69,17 @@ Test argument parser.
         yara_rules.YaraRulesArgumentsHelper.ParseOptions(options, test_tool)
 
         self.assertIsNotNone(test_tool._yara_rules_string)
+
+        # Test rules that use an external variable.
+        rules_string = 'rule Test { condition: filename == "test_pe.exe" }'
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.yara_rules_path = os.path.join(temp_directory, "rules.yara")
+            with open(options.yara_rules_path, "w", encoding="utf-8") as file_object:
+                file_object.write(rules_string)
+
+            yara_rules.YaraRulesArgumentsHelper.ParseOptions(options, test_tool)
+
+        self.assertEqual(test_tool._yara_rules_string, rules_string)
 
         with self.assertRaises(errors.BadConfigObject):
             yara_rules.YaraRulesArgumentsHelper.ParseOptions(options, None)

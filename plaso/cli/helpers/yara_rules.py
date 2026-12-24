@@ -4,6 +4,7 @@ import io
 
 import yara
 
+from plaso.analyzers import yara_analyzer
 from plaso.cli import tools
 from plaso.cli.helpers import interface
 from plaso.cli.helpers import manager
@@ -75,7 +76,7 @@ class YaraRulesArgumentsHelper(interface.ArgumentsHelper):
                 # We try to parse the rules here, to check that the definitions are
                 # valid. We then pass the string definitions along to the workers, so
                 # that they don't need read access to the rules file.
-                yara.compile(source=yara_rules_string)
+                yara_analyzer.YaraAnalyzer.CompileRules(yara_rules_string)
 
             except yara.Error as exception:
                 raise errors.BadConfigOption(

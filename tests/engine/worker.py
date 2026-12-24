@@ -252,6 +252,22 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
         event_attribute = getattr(event_data_stream, "test_result", None)
         self.assertEqual(event_attribute, "is_vegetable")
 
+    def testAnalyzeDataStreamWithYaraFilename(self):
+        """Tests the _AnalyzeDataStream function with a Yara rule on filename."""
+        extraction_worker = worker.EventExtractionWorker()
+        extraction_worker._SetYaraRules(
+            'rule Name { condition: filename == "syslog.tgz" }'
+        )
+
+        file_entry = self._GetTestFileEntry(["syslog.tgz"])
+        event_data_stream = events.EventDataStream()
+
+        extraction_worker._AnalyzeDataStream(
+            file_entry, "", "syslog.tgz", event_data_stream
+        )
+
+        self.assertEqual(event_data_stream.yara_match, ["Name"])
+
     def testAnalyzeFileObject(self):
         """Tests the _AnalyzeFileObject function."""
         session = sessions.Session()

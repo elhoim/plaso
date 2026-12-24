@@ -205,6 +205,9 @@ class EventExtractionWorker:
                     )
                 )
 
+            for analyzer_object in self._analyzers:
+                analyzer_object.SetFilename(file_entry.name)
+
             self._AnalyzeFileObject(file_object, display_name, event_data_stream)
 
         finally:
