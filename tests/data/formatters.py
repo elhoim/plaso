@@ -132,7 +132,12 @@ class MessageFormattersDataTest(plist_plugins_test_lib.PlistPluginTestCase):
             "Points to: /Applications/iTunes.app/Contents/MacOS/iTunesHelper.app "
             "Volume name: Macintosh HD "
             "Volume mount point: / "
-            "Volume flags: IsLocal, IsInternal, SupportsPersistentIDs"
+            "Volume flags: IsLocal, IsInternal, SupportsPersistentIDs "
+            "Identifier: a0324740-33f3-4a61-8922-49f9fd8e0194 "
+            "Item type: 3 "
+            "Login item type: 1 "
+            "Hidden: False "
+            "User election: 0"
         )
         expected_short_message = (
             "Login item iTunesHelper "
