@@ -1576,6 +1576,12 @@ attribute_mappings:
   description: 'Content Modification Time'
 place_holder_event: false
 ---
+data_type: 'syslog:ufw:entry'
+attribute_mappings:
+- name: 'last_written_time'
+  description: 'Content Modification Time'
+place_holder_event: false
+---
 data_type: 'systemd:journal'
 attribute_mappings:
 - name: 'written_time'
