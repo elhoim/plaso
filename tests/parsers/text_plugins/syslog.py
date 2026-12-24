@@ -1734,6 +1734,58 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessUFWInvalidFields(self):
+        """Tests the Process function with UFW lines with invalid fields."""
+        plugin = syslog.TraditionalSyslogTextPlugin()
+
+        # A long line with repeated fields and without a PROTO= field.
+        repeated_fields = b"MAC=1 SRC=1 DST=1 " * 3600
+
+        data = b"".join(
+            [
+                b"Dec 24 22:16:21 myhostname kernel: [UFW BLOCK] IN=a OUT= ",
+                repeated_fields,
+                b"\nDec 24 22:16:22 myhostname kernel: [UFW BLOCK] IN=eth0 OUT= ",
+                b"SRC=192.0.2.1 DST=192.0.2.2 PROTO=TCP SPT=65536 DPT=",
+                b"1" * 5000,
+                b"\nDec 24 22:16:23 myhostname kernel: [UFW BLOCK] IN=eth0 OUT= ",
+                b"SRC=192.0.2.1 DST=192.0.2.2 PROTO=TCP SPT=65535 DPT=22 \n",
+            ]
+        )
+
+        storage_writer = self._ProcessByteStream(plugin, data)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 3)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.data_type, "syslog:line")
+
+        # Invalid ports.
+        expected_event_values = {
+            "data_type": "syslog:ufw:entry",
+            "destination_port": None,
+            "source_ip": "192.0.2.1",
+            "source_port": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "syslog:ufw:entry",
+            "destination_port": 22,
+            "source_port": 65535,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.CheckEventData(event_data, expected_event_values)
+
     def testProcessComment(self):
         """Tests the Process function with a syslog comment line."""
         plugin = syslog.TraditionalSyslogTextPlugin()

@@ -700,20 +700,31 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
     # backend_iptables.py in UFW. The fields are written by the kernel, see
     # dump_ipv4_packet and dump_ipv6_packet in net/netfilter/nf_log_syslog.c. An
     # ICMP error contains the fields of the original packet between brackets after
-    # the PROTO= field, hence fields are not searched for past a bracket.
+    # the PROTO= field, hence the fields end at the first bracket.
     _UFW_MESSAGE = pyparsing.Regex(
-        r"(?:\[ *\d+\.\d+\] )?\[UFW (?P<action>[^\]]+)\] "
-        r"IN=(?P<input_interface>\S*) OUT=(?P<output_interface>\S*) "
-        r"(?:[^\[]*?\bMAC=(?P<link_layer_header>\S*) )?"
-        r"[^\[]*?\bSRC=(?P<source_ip>\S+) DST=(?P<destination_ip>\S+) "
-        r"[^\[]*?\bPROTO=(?P<protocol>\S+)"
-        r"(?: SPT=(?P<source_port>\d+) DPT=(?P<destination_port>\d+))?"
+        r"(?:\[ *\d+\.\d+\] )?\[UFW (?P<action>[^\]]+)\] (?P<fields>[^\[]*)"
     )
 
     def __init__(self):
         """Initializes a text parser plugin."""
         super().__init__()
         self._sudo_command_event_data = None
+
+    def _GetUFWPort(self, fields, name):
+        """Retrieves a port number from Uncomplicated Firewall (UFW) fields.
+
+        Args:
+          fields (dict[str, str]): values of the fields per name.
+          name (str): name of the field.
+
+        Returns:
+          int: port number or None if not available or invalid.
+        """
+        port = self._GetDecimalValueFromStructure(fields, name)
+        if port is None or not 0 <= port <= 65535:
+            return None
+
+        return port
 
     def _ParseCronMessageBody(self, message_body):
         """Parses a cron syslog message body.
@@ -957,20 +968,30 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
             logger.debug(f"Unable to parse UFW message body with error: {exception!s}")
             return None
 
+        fields = {}
+        for field in structure.get("fields").split(" "):
+            name, separator, value = field.partition("=")
+            # Field names can repeat, such as LEN= for the IP and UDP length.
+            if separator and name not in fields:
+                fields[name] = value
+
+        if "IN" not in fields or "OUT" not in fields:
+            return None
+
+        if not (fields.get("SRC") and fields.get("DST") and fields.get("PROTO")):
+            return None
+
         event_data = SyslogUFWEventData()
         event_data.action = structure.get("action")
-        event_data.destination_ip = structure.get("destination_ip")
-        event_data.destination_port = self._GetDecimalValueFromStructure(
-            structure, "destination_port"
-        )
-        event_data.input_interface = structure.get("input_interface") or None
-        event_data.link_layer_header = structure.get("link_layer_header") or None
-        event_data.output_interface = structure.get("output_interface") or None
-        event_data.protocol = structure.get("protocol")
-        event_data.source_ip = structure.get("source_ip")
-        event_data.source_port = self._GetDecimalValueFromStructure(
-            structure, "source_port"
-        )
+        event_data.destination_ip = fields["DST"]
+        event_data.destination_port = self._GetUFWPort(fields, "DPT")
+        event_data.input_interface = fields["IN"] or None
+        event_data.link_layer_header = fields.get("MAC") or None
+        event_data.output_interface = fields["OUT"] or None
+        event_data.protocol = fields["PROTO"]
+        event_data.source_ip = fields["SRC"]
+        event_data.source_port = self._GetUFWPort(fields, "SPT")
+
         return event_data
 
     def _ProduceEventData(self, parser_mediator, event_data):
