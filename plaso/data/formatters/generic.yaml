@@ -599,6 +599,19 @@ short_source: 'KODI'
 source: 'Kodi Video Viewed'
 ---
 type: 'conditional'
+data_type: 'mbox:message'
+message:
+- 'From: {sender}'
+- 'To: {recipients}'
+- 'Subject: {subject}'
+- 'Message identifier: {message_identifier}'
+short_message:
+- 'From: {sender}'
+- 'Subject: {subject}'
+short_source: 'EMAIL'
+source: 'Mbox message'
+---
+type: 'conditional'
 data_type: 'microsoft365:audit_log:entry'
 message:
 - 'User {user_identifier}'
