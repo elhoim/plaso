@@ -118,6 +118,13 @@ class WinlogonPlugin(interface.WindowsRegistryPlugin):
                 # TODO: generate extraction warning.
                 continue
 
+            if not command_value.DataIsString():
+                parser_mediator.ProduceWarning(
+                    f"unsupported {application:s} value data type: "
+                    f"{command_value.data_type_string:s} in key: {registry_key.path:s}"
+                )
+                continue
+
             event_data = WinlogonEventData()
             event_data.application = application
             # TODO: refactor make command a list of command values.

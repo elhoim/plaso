@@ -61,10 +61,12 @@ class NetworksWindowsRegistryPlugin(
 
     _EMPTY_SYSTEM_TIME_TUPLE = (0, 0, 0, 0, 0, 0, 0, 0)
 
-    def _GetNetworkInfo(self, signatures_key):
+    def _GetNetworkInfo(self, parser_mediator, signatures_key):
         """Retrieves the network info within the signatures subkey.
 
         Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
           signatures_key (dfwinreg.WinRegistryKey): a Windows Registry key.
 
         Returns:
@@ -75,9 +77,13 @@ class NetworksWindowsRegistryPlugin(
         for category in signatures_key.GetSubkeys():
             for signature in category.GetSubkeys():
                 profile_guid_value = signature.GetValueByName("ProfileGuid")
-                if profile_guid_value:
-                    profile_guid = profile_guid_value.GetDataAsObject()
-                else:
+                if not profile_guid_value:
+                    continue
+
+                profile_guid = self._GetStringValueData(
+                    parser_mediator, signature, profile_guid_value
+                )
+                if not profile_guid:
                     continue
 
                 registry_value = signature.GetValueByName("DefaultGatewayMac")
@@ -90,7 +96,9 @@ class NetworksWindowsRegistryPlugin(
 
                 registry_value = signature.GetValueByName("DnsSuffix")
                 if registry_value:
-                    dns_suffix = registry_value.GetDataAsObject()
+                    dns_suffix = self._GetStringValueData(
+                        parser_mediator, signature, registry_value
+                    )
                 else:
                     dns_suffix = None
 
@@ -172,7 +180,7 @@ class NetworksWindowsRegistryPlugin(
         network_info = {}
         signatures = registry_key.GetSubkeyByName("Signatures")
         if signatures:
-            network_info = self._GetNetworkInfo(signatures)
+            network_info = self._GetNetworkInfo(parser_mediator, signatures)
 
         for subkey in profiles.GetSubkeys():
             corrupted = False

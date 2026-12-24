@@ -261,6 +261,39 @@ class BootVerificationPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedImagePath(self):
+        """Tests the Process function with an unsupported ImagePath value."""
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "BootVerificationProgram",
+            key_path_prefix="HKEY_LOCAL_MACHINE\\System",
+            relative_key_path="ControlSet001\\Control\\BootVerificationProgram",
+        )
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "ImagePath",
+            data=b"\x01\x00\x00\x00",
+            data_type=dfwinreg_definitions.REG_DWORD,
+        )
+        registry_key.AddValue(registry_value)
+
+        plugin = lfu.BootVerificationPlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        expected_event_values = {
+            "data_type": "windows:registry:key_value",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
 
 if __name__ == "__main__":
     unittest.main()

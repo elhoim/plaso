@@ -3,6 +3,9 @@
 
 import unittest
 
+from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import fake as dfwinreg_fake
+
 from plaso.parsers.winreg_plugins import mountpoints
 
 from tests.parsers.winreg_plugins import test_lib
@@ -62,6 +65,46 @@ class MountPoints2PluginTest(test_lib.RegistryPluginTestCase):
             "source_type": "Volume",
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithUnsupportedLabel(self):
+        """Tests the Process function with an unsupported _LabelFromReg value."""
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "MountPoints2",
+            key_path_prefix="HKEY_CURRENT_USER",
+            relative_key_path=(
+                "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2"
+            ),
+        )
+        subkey = dfwinreg_fake.FakeWinRegistryKey("C")
+        registry_key.AddSubkey(subkey.name, subkey)
+
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "_LabelFromReg",
+            data=b"\x01\x00\x00\x00",
+            data_type=dfwinreg_definitions.REG_DWORD,
+        )
+        subkey.AddValue(registry_value)
+
+        plugin = mountpoints.MountPoints2Plugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        expected_event_values = {
+            "data_type": "windows:registry:mount_points2",
+            "label": None,
+            "name": "C",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
 

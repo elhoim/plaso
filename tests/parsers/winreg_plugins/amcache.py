@@ -3,6 +3,8 @@
 
 import unittest
 
+from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import fake as dfwinreg_fake
 from dfwinreg import regf as dfwinreg_regf
 
 from plaso.parsers.winreg_plugins import amcache
@@ -21,6 +23,81 @@ class AMCachePluginTest(test_lib.RegistryPluginTestCase):
         self._AssertNotFiltersOnKeyPath(plugin, "", "Root\\File")
 
         self._AssertNotFiltersOnKeyPath(plugin, "", "Bogus")
+
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with unsupported value data types."""
+        registry_key = dfwinreg_fake.FakeWinRegistryKey("Root")
+
+        file_key = dfwinreg_fake.FakeWinRegistryKey("File")
+        registry_key.AddSubkey(file_key.name, file_key)
+
+        volume_key = dfwinreg_fake.FakeWinRegistryKey("volume1")
+        file_key.AddSubkey(volume_key.name, volume_key)
+
+        file_reference_key = dfwinreg_fake.FakeWinRegistryKey("1c8")
+        volume_key.AddSubkey(file_reference_key.name, file_reference_key)
+
+        # The entry write, file creation, file modification and link time values.
+        for value_name in ("17", "12", "11", "f"):
+            registry_value = dfwinreg_fake.FakeWinRegistryValue(
+                value_name,
+                data="1346443795".encode("utf_16_le"),
+                data_type=dfwinreg_definitions.REG_SZ,
+            )
+            file_reference_key.AddValue(registry_value)
+
+        # The SHA-1 value is a string without data.
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "101", data=b"", data_type=dfwinreg_definitions.REG_SZ
+        )
+        file_reference_key.AddValue(registry_value)
+
+        programs_key = dfwinreg_fake.FakeWinRegistryKey("Programs")
+        registry_key.AddSubkey(programs_key.name, programs_key)
+
+        program_key = dfwinreg_fake.FakeWinRegistryKey("program1")
+        programs_key.AddSubkey(program_key.name, program_key)
+
+        # The installation time value.
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "a",
+            data="1346443795".encode("utf_16_le"),
+            data_type=dfwinreg_definitions.REG_SZ,
+        )
+        program_key.AddValue(registry_value)
+
+        plugin = amcache.AMCachePlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        # One file and one program event data and a key value event data per key.
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 8)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 5)
+
+        expected_event_values = {
+            "data_type": "windows:registry:amcache",
+            "file_creation_time": None,
+            "file_modification_time": None,
+            "file_reference": "456",
+            "last_written_time": None,
+            "link_time": None,
+            "sha1": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 4)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "windows:registry:amcache:programs",
+            "installation_time": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 7)
+        self.CheckEventData(event_data, expected_event_values)
 
     def testProcess(self):
         """Tests the Process function."""
