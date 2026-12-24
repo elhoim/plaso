@@ -1156,6 +1156,39 @@ class StorageMediaToolVolumeScannerTest(test_lib.CLIToolTestCase):
 
         self._TestScanSourcePartitionedImage(source_path)
 
+    def testScanSourceSinglePartitionImage(self):
+        """Tests the ScanSource function on an image with a single partition."""
+        source_path = self._GetTestFilePath(["single_partition_image.raw"])
+        self._SkipIfPathNotExists(source_path)
+
+        test_scanner = storage_media_tool.StorageMediaToolVolumeScanner()
+
+        # The partitions option is not set and there is no mediator to prompt the user.
+        options = storage_media_tool.StorageMediaToolVolumeScannerOptions()
+        options.scan_mode = options.SCAN_MODE_ALL
+
+        base_path_specs = []
+        scan_context = test_scanner.ScanSource(source_path, options, base_path_specs)
+        self.assertIsNotNone(scan_context)
+
+        scan_node = self._GetTestScanNode(scan_context)
+        self.assertIsNotNone(scan_node)
+        self.assertEqual(
+            scan_node.type_indicator, dfvfs_definitions.TYPE_INDICATOR_TSK_PARTITION
+        )
+
+        self.assertEqual(len(base_path_specs), 1)
+
+        path_spec = base_path_specs[0]
+        self.assertEqual(
+            path_spec.type_indicator, dfvfs_definitions.PREFERRED_EXT_BACK_END
+        )
+        self.assertEqual(
+            path_spec.parent.type_indicator,
+            dfvfs_definitions.TYPE_INDICATOR_TSK_PARTITION,
+        )
+        self.assertEqual(path_spec.parent.location, "/p1")
+
     def testScanSourceSplitEWF(self):
         """Tests the ScanSource function on a split EWF image."""
         source_path = self._GetTestFilePath(["image-split.E01"])

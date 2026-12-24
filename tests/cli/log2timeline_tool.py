@@ -330,7 +330,7 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
             self._CheckOutput(output, expected_output)
 
     def testExtractEventsFromSourcesImage(self):
-        """Tests the ExtractEventsFromSources function on single partition image."""
+        """Tests the ExtractEventsFromSources function on an unpartitioned image."""
         test_file_path = self._GetTestFilePath(["ímynd.dd"])
         self._SkipIfPathNotExists(test_file_path)
 
@@ -371,6 +371,40 @@ class Log2TimelineToolTest(test_lib.CLIToolTestCase):
 
         options = self._CreateExtractionOptions(test_file_path)
         options.partitions = "all"
+
+        output_writer = test_lib.TestOutputWriter(encoding=self._OUTPUT_ENCODING)
+        test_tool = log2timeline_tool.Log2TimelineTool(output_writer=output_writer)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.storage_file = os.path.join(temp_directory, "storage.plaso")
+            options.storage_format = definitions.STORAGE_FORMAT_SQLITE
+            options.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+            test_tool.ParseOptions(options)
+
+            test_tool.ExtractEventsFromSources()
+
+            expected_output = [
+                "",
+                f"Source path\t\t: {options.source:s}",
+                "Source type\t\t: storage media image",
+                "Processing time\t\t: 00:00:00",
+                "",
+                "Processing started.",
+                "Processing completed.",
+                "",
+                "",
+            ]
+
+            output = output_writer.ReadOutput()
+            self._CheckOutput(output, expected_output)
+
+    def testExtractEventsFromSourcesSinglePartitionImage(self):
+        """Tests the ExtractEventsFromSources function on single partition image."""
+        test_file_path = self._GetTestFilePath(["single_partition_image.raw"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        options = self._CreateExtractionOptions(test_file_path)
 
         output_writer = test_lib.TestOutputWriter(encoding=self._OUTPUT_ENCODING)
         test_tool = log2timeline_tool.Log2TimelineTool(output_writer=output_writer)
