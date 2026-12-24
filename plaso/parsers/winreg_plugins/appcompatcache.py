@@ -29,7 +29,7 @@ class AppCompatCacheEventData(events.EventData):
       registry_last_written_time (dfdatetime.DateTimeValues): key last written date and
           time.
       path (str): full path to the executable.
-      insertion_flags (int): Execution flag.
+      insertion_flags (int): insertion flags.
       control_set (int): Control set number of AppCompatCache registry key.
     """
 

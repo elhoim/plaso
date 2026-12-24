@@ -75,11 +75,64 @@ class AppCompatCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         b"\x00e\x00x\x00e\x00\x00\x00"
     )
 
+    # Synthetic data with 2 cached entries.
+    _TEST_DATA_2003_64BIT = (
+        b"\xfe\x0f\xdc\xba\x02\x00\x00\x00"
+        # Cached entry 1: path size, maximum path size, padding and path offset.
+        + b"\x18\x00\x1a\x00\x00\x00\x00\x00\x48\x00\x00\x00\x00\x00\x00\x00"
+        # Cached entry 1: last modification time.
+        + b"\x00\x35\x86\x76\x44\xf2\xc2\x01"
+        # Cached entry 1: file size.
+        + b"\x00\x10\x00\x00\x00\x00\x00\x00"
+        # Cached entry 2: path size, maximum path size, padding and path offset.
+        + b"\x1a\x00\x1c\x00\x00\x00\x00\x00\x62\x00\x00\x00\x00\x00\x00\x00"
+        # Cached entry 2: last modification time.
+        + b"\xc2\xfe\x87\x5e\x7b\xfe\xc6\x01"
+        # Cached entry 2: file size.
+        + b"\x00\x20\x00\x00\x00\x00\x00\x00"
+        + "\\??\\C:\\a.exe\x00".encode("utf-16-le")
+        + "\\??\\C:\\bc.exe\x00".encode("utf-16-le")
+    )
+
     _TEST_DATA_VISTA = (
         b"\xfe\x0f\xdc\xba\x01\x00\x00\x00F\x00H\x00 \x00\x00\x00\xc2\xfe\x87^{\xfe\xc6"
         b"\x01\x03\x00\x00\x00\x00\x00\x00\x00\\\x00?\x00?\x00\\\x00C\x00:\x00\\\x00W"
         b"\x00i\x00n\x00d\x00o\x00w\x00s\x00\\\x00S\x00Y\x00S\x00T\x00E\x00M\x003\x002"
         b"\x00\\\x00W\x00I\x00S\x00P\x00T\x00I\x00S\x00.\x00E\x00X\x00E\x00\x00\x00"
+    )
+
+    # Synthetic data with 1 cached entry.
+    _TEST_DATA_VISTA_64BIT = (
+        b"\xfe\x0f\xdc\xba\x01\x00\x00\x00"
+        # Cached entry 1: path size, maximum path size, padding and path offset.
+        + b"\x18\x00\x1a\x00\x00\x00\x00\x00\x28\x00\x00\x00\x00\x00\x00\x00"
+        # Cached entry 1: last modification time.
+        + b"\xc2\xfe\x87\x5e\x7b\xfe\xc6\x01"
+        # Cached entry 1: insertion flags and shim flags.
+        + b"\x03\x00\x00\x00\x01\x00\x00\x00"
+        + "\\??\\C:\\a.exe\x00".encode("utf-16-le")
+    )
+
+    # Synthetic data with 2 cached entries.
+    _TEST_DATA_7_64BIT = (
+        b"\xee\x0f\xdc\xba\x02\x00\x00\x00"
+        + bytes(120)
+        # Cached entry 1: path size, maximum path size, padding and path offset.
+        + b"\x18\x00\x1a\x00\x00\x00\x00\x00\xe0\x00\x00\x00\x00\x00\x00\x00"
+        # Cached entry 1: last modification time.
+        + b"\x00\x35\x86\x76\x44\xf2\xc2\x01"
+        # Cached entry 1: insertion flags, shim flags, data size and data offset.
+        + b"\x03\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+        + b"\x00\x00\x00\x00\x00\x00\x00\x00"
+        # Cached entry 2: path size, maximum path size, padding and path offset.
+        + b"\x1a\x00\x1c\x00\x00\x00\x00\x00\xfa\x00\x00\x00\x00\x00\x00\x00"
+        # Cached entry 2: last modification time.
+        + b"\xc2\xfe\x87\x5e\x7b\xfe\xc6\x01"
+        # Cached entry 2: insertion flags, shim flags, data size and data offset.
+        + b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+        + b"\x00\x00\x00\x00\x00\x00\x00\x00"
+        + "\\??\\C:\\a.exe\x00".encode("utf-16-le")
+        + "\\??\\C:\\bc.exe\x00".encode("utf-16-le")
     )
 
     _TEST_DATA_8_0 = bytes(
@@ -1283,7 +1336,79 @@ class AppCompatCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
-        # TODO: implement 64 bit
+    def testProcessWindows2003With64BitEntries(self):
+        """Tests the Process function for Windows 2003 64-bit AppCompatCache data."""
+        test_file_entry = test_lib.TestFileEntry("SYSTEM-Windows2003")
+        registry_key = self._CreateTestKey(
+            "2015-06-15 11:53:37.043061", self._TEST_DATA_2003_64BIT
+        )
+        plugin = appcompatcache.AppCompatCacheWindowsRegistryPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(
+            registry_key, plugin, file_entry=test_file_entry
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_key_path = (
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Control\\Session Manager\\"
+            "AppCompatCache"
+        )
+        expected_event_values = {
+            "data_type": "windows:registry:appcompatcache",
+            "entry_index": 1,
+            "file_entry_modification_time": "2003-03-24T20:32:18.0000000+00:00",
+            "key_path": expected_key_path,
+            "last_update_time": None,
+            "registry_last_written_time": "2015-06-15T11:53:37.0430610+00:00",
+            "path": "\\??\\C:\\a.exe",
+            "insertion_flags": None,
+            "control_set": 1,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "windows:registry:appcompatcache",
+            "entry_index": 2,
+            "file_entry_modification_time": "2006-11-02T12:35:24.7041218+00:00",
+            "key_path": expected_key_path,
+            "last_update_time": None,
+            "registry_last_written_time": "2015-06-15T11:53:37.0430610+00:00",
+            "path": "\\??\\C:\\bc.exe",
+            "insertion_flags": None,
+            "control_set": 1,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testParseCachedEntryVistaWith64BitEntry(self):
+        """Tests the _ParseCachedEntryVista function on a 64-bit cached entry."""
+        plugin = appcompatcache.AppCompatCacheWindowsRegistryPlugin()
+
+        # pylint: disable=protected-access
+        plugin._cached_entry_data_type_map = plugin._GetCachedEntryDataTypeMap(
+            plugin._FORMAT_TYPE_VISTA, self._TEST_DATA_VISTA_64BIT, 8
+        )
+        cached_entry = plugin._ParseCachedEntryVista(self._TEST_DATA_VISTA_64BIT, 8)
+
+        self.assertEqual(cached_entry.cached_entry_size, 32)
+        self.assertEqual(cached_entry.insertion_flags, 3)
+        self.assertEqual(cached_entry.last_modification_time, 0x01C6FE7B5E87FEC2)
+        self.assertEqual(cached_entry.path, "\\??\\C:\\a.exe")
+        self.assertEqual(cached_entry.shim_flags, 1)
 
     def testProcessWindowsVista(self):
         """Tests the Process function for Windows Vista AppCompatCache data."""
@@ -1329,8 +1454,6 @@ class AppCompatCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
-        # TODO: implement 64 bit
-
     def testProcessWindows7(self):
         """Tests the Process function for Windows 7 AppCompatCache data."""
         test_file_entry = self._GetTestFileEntry(["SYSTEM"])
@@ -1374,7 +1497,63 @@ class AppCompatCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 9)
         self.CheckEventData(event_data, expected_event_values)
 
-        # TODO: implement 64 bit
+    def testProcessWindows7With64BitEntries(self):
+        """Tests the Process function for Windows 7 64-bit AppCompatCache data."""
+        test_file_entry = test_lib.TestFileEntry("SYSTEM-Windows7")
+        registry_key = self._CreateTestKey(
+            "2015-06-15 11:53:37.043061", self._TEST_DATA_7_64BIT
+        )
+        plugin = appcompatcache.AppCompatCacheWindowsRegistryPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(
+            registry_key, plugin, file_entry=test_file_entry
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_key_path = (
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Control\\Session Manager\\"
+            "AppCompatCache"
+        )
+        expected_event_values = {
+            "data_type": "windows:registry:appcompatcache",
+            "entry_index": 1,
+            "file_entry_modification_time": "2003-03-24T20:32:18.0000000+00:00",
+            "key_path": expected_key_path,
+            "last_update_time": None,
+            "registry_last_written_time": "2015-06-15T11:53:37.0430610+00:00",
+            "path": "\\??\\C:\\a.exe",
+            "insertion_flags": 3,
+            "control_set": 1,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "windows:registry:appcompatcache",
+            "entry_index": 2,
+            "file_entry_modification_time": "2006-11-02T12:35:24.7041218+00:00",
+            "key_path": expected_key_path,
+            "last_update_time": None,
+            "registry_last_written_time": "2015-06-15T11:53:37.0430610+00:00",
+            "path": "\\??\\C:\\bc.exe",
+            "insertion_flags": 0,
+            "control_set": 1,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
 
     def testProcessWindows8_0(self):
         """Tests the Process function for Windows 8.0 AppCompatCache data."""
