@@ -18,6 +18,8 @@ class ApacheAccessLogEventData(events.EventData):
     """Apache access log event data.
 
     Attributes:
+      forwarded_for (str): comma separated IPv4 or IPv6 addresses of the
+          X-Forwarded-For http request header.
       http_request_referer (str): http request referer header information.
       http_request (str): first line of http request.
       http_request_user_agent (str): http request user agent header information.
@@ -29,6 +31,7 @@ class ApacheAccessLogEventData(events.EventData):
       recorded_time (dfdatetime.DateTimeValues): date and time the log entry
           was recorded.
       remote_name (str): remote logname (from identd, if supplied).
+      response_time (int): time taken to serve the request in microseconds.
       server_name (str): canonical hostname of the server serving the request.
       username (str): username.
     """
@@ -38,6 +41,7 @@ class ApacheAccessLogEventData(events.EventData):
     def __init__(self):
         """Initializes event data."""
         super().__init__(data_type=self.DATA_TYPE)
+        self.forwarded_for = None
         self.http_request = None
         self.http_request_referer = None
         self.http_request_user_agent = None
@@ -48,6 +52,7 @@ class ApacheAccessLogEventData(events.EventData):
         self.port_number = None
         self.recorded_time = None
         self.remote_name = None
+        self.response_time = None
         self.server_name = None
         self.username = None
 
@@ -152,6 +157,11 @@ class ApacheAccessLogTextPlugin(interface.TextPlugin):
         | pyparsing.pyparsing_common.ipv6_address
     )
 
+    # The header is logged as "-" if it was not received.
+    _FORWARDED_FOR = pyparsing.Group(
+        pyparsing.DelimitedList(_IP_ADDRESS)
+    ).set_results_name("forwarded_for") | pyparsing.Suppress("-")
+
     _REMOTE_NAME = (
         pyparsing.Word(pyparsing.alphanums) | pyparsing.Literal("-")
     ).set_results_name("remote_name")
@@ -230,16 +240,34 @@ class ApacheAccessLogTextPlugin(interface.TextPlugin):
         + _END_OF_LINE
     )
 
+    # Common log format preceded by the X-Forwarded-For header and followed by
+    # the response time.
+    # format: "%{X-Forwarded-For}i %h %l %u %t \"%r\" %>s %b %D"
+    _FORWARDED_FOR_LOG_FORMAT_LINE = (
+        _FORWARDED_FOR
+        + _IP_ADDRESS.set_results_name("ip_address")
+        + _REMOTE_NAME
+        + _USER_NAME
+        + _DATE_TIME
+        + _HTTP_REQUEST
+        + _INTEGER.set_results_name("response_code")
+        + _RESPONSE_BYTES
+        + _INTEGER.set_results_name("response_time")
+        + _END_OF_LINE
+    )
+
     _LINE_STRUCTURES = [
         ("combined_log_format", _COMBINED_LOG_FORMAT_LINE),
         ("common_log_format", _COMMON_LOG_FORMAT_LINE),
         ("vhost_combined_log_format", _VHOST_COMBINED_LOG_FORMAT_LINE),
+        ("forwarded_for_log_format", _FORWARDED_FOR_LOG_FORMAT_LINE),
     ]
 
     VERIFICATION_GRAMMAR = (
         _COMBINED_LOG_FORMAT_LINE
         ^ _COMMON_LOG_FORMAT_LINE
         ^ _VHOST_COMBINED_LOG_FORMAT_LINE
+        ^ _FORWARDED_FOR_LOG_FORMAT_LINE
     )
 
     VERIFICATION_LITERALS = [
@@ -313,6 +341,15 @@ class ApacheAccessLogTextPlugin(interface.TextPlugin):
             )
             event_data.server_name = self._GetValueFromStructure(
                 structure, "server_name"
+            )
+
+        if key == "forwarded_for_log_format":
+            forwarded_for = self._GetValueFromStructure(structure, "forwarded_for")
+            if forwarded_for:
+                event_data.forwarded_for = ", ".join(forwarded_for)
+
+            event_data.response_time = self._GetValueFromStructure(
+                structure, "response_time"
             )
 
         parser_mediator.ProduceEventData(event_data)
