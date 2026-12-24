@@ -31,11 +31,6 @@ class BaseEngine:
       knowledge_base (KnowledgeBase): knowledge base.
     """
 
-    _WINDOWS_REGISTRY_FILES_ARTIFACT_NAMES = [
-        "WindowsSystemRegistryFiles",
-        "WindowsUserRegistryFiles",
-    ]
-
     def __init__(self):
         """Initializes an engine."""
         super().__init__()
@@ -225,18 +220,11 @@ class BaseEngine:
                 enable_artifacts_map=enable_artifacts_map,
             )
 
-            # If the user selected Windows Registry artifacts we have to ensure
-            # the Windows Registry files are parsed.
-            if filters_helper.registry_find_specs:
-                filters_helper.BuildFindSpecs(
-                    self._WINDOWS_REGISTRY_FILES_ARTIFACT_NAMES,
-                    environment_variables=environment_variables,
-                    user_accounts=user_accounts,
-                    enable_artifacts_map=enable_artifacts_map,
-                    original_registry_artifact_filter_names=(
-                        filters_helper.registry_find_specs_artifact_names
-                    ),
-                )
+            filters_helper.BuildWindowsRegistryFilesFindSpecs(
+                environment_variables=environment_variables,
+                user_accounts=user_accounts,
+                enable_artifacts_map=enable_artifacts_map,
+            )
 
             if not filters_helper.file_system_find_specs:
                 raise errors.InvalidFilter(

@@ -211,6 +211,56 @@ class ArtifactDefinitionsFiltersHelperTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(key_paths)
         self.assertEqual(len(key_paths), 8)
 
+    def testBuildWindowsRegistryFilesFindSpecs(self):
+        """Tests the BuildWindowsRegistryFilesFindSpecs function."""
+        environment_variables = [
+            artifacts.EnvironmentVariableArtifact(
+                case_sensitive=False, name="SystemDrive", value="C:"
+            ),
+            artifacts.EnvironmentVariableArtifact(
+                case_sensitive=False, name="SystemRoot", value="C:\\Windows"
+            ),
+        ]
+        test_filters_helper = self._CreateTestArtifactDefinitionsFiltersHelper()
+
+        test_filters_helper.BuildFindSpecs(
+            ["TestRegistry", "TestRegistryValue"],
+            environment_variables=environment_variables,
+        )
+        self.assertEqual(len(test_filters_helper.file_system_find_specs), 0)
+
+        test_filters_helper.BuildWindowsRegistryFilesFindSpecs(
+            environment_variables=environment_variables
+        )
+
+        # There should be a file system find specification for each of the 5 paths
+        # of the WindowsSystemRegistryFiles artifact definition.
+        self.assertEqual(len(test_filters_helper.file_system_find_specs), 5)
+        self.assertEqual(
+            test_filters_helper.file_system_artifact_names,
+            {"WindowsSystemRegistryFiles"},
+        )
+        self.assertEqual(len(test_filters_helper.registry_find_specs), 3)
+        self.assertEqual(
+            test_filters_helper.registry_find_specs_artifact_names,
+            ["TestRegistry", "TestRegistryValue", "TestRegistryValue"],
+        )
+
+        # Windows Registry files should not be added for file artifacts.
+        test_filters_helper = self._CreateTestArtifactDefinitionsFiltersHelper()
+
+        test_filters_helper.BuildFindSpecs(
+            ["TestAliasedFiles"], environment_variables=environment_variables
+        )
+        test_filters_helper.BuildWindowsRegistryFilesFindSpecs(
+            environment_variables=environment_variables
+        )
+
+        self.assertEqual(len(test_filters_helper.file_system_find_specs), 1)
+        self.assertEqual(
+            test_filters_helper.file_system_artifact_names, {"TestAliasedFiles"}
+        )
+
     def testCheckKeyCompatibility(self):
         """Tests the CheckKeyCompatibility function."""
         test_filter_file = self._CreateTestArtifactDefinitionsFiltersHelper()
