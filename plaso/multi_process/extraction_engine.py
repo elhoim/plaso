@@ -1353,6 +1353,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 user_accounts,
                 artifact_filter_names=processing_configuration.artifact_filters,
                 filter_file_path=processing_configuration.filter_file,
+                system_configurations=system_configurations,
             )
         except errors.InvalidFilter as exception:
             raise errors.BadConfigOption(

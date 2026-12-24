@@ -555,6 +555,7 @@ class ExtractionTool(
                 user_accounts,
                 artifact_filter_names=self._artifact_filters,
                 filter_file_path=self._filter_file,
+                system_configurations=system_configurations,
             )
         except errors.InvalidFilter as exception:
             raise errors.BadConfigOption(

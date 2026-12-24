@@ -16,6 +16,7 @@ from dfvfs.vfs import file_system as dfvfs_file_system
 from plaso.containers import artifacts as containers_artifacts
 from plaso.engine import configurations
 from plaso.engine import engine
+from plaso.lib import definitions
 from plaso.lib import errors
 from plaso.storage.fake import writer as fake_writer
 
@@ -239,6 +240,32 @@ class BaseEngineTest(shared_test_lib.BaseTestCase):
                 test_user_accounts,
                 artifact_filter_names=["NonExistentArtifact"],
                 enable_artifacts_map=True,
+            )
+
+        # Test with system configurations.
+        system_configuration = containers_artifacts.SystemConfigurationArtifact()
+        system_configuration.operating_system = (
+            definitions.OPERATING_SYSTEM_FAMILY_WINDOWS_NT
+        )
+        test_engine.BuildCollectionFilters(
+            environment_variables,
+            test_user_accounts,
+            artifact_filter_names=["TestFiles3"],
+            system_configurations=[system_configuration],
+        )
+
+        included_find_specs = test_engine.GetCollectionIncludedFindSpecs()
+        self.assertEqual(len(included_find_specs), 2)
+
+        system_configuration.operating_system = (
+            definitions.OPERATING_SYSTEM_FAMILY_LINUX
+        )
+        with self.assertRaises(errors.InvalidFilter):
+            test_engine.BuildCollectionFilters(
+                environment_variables,
+                test_user_accounts,
+                artifact_filter_names=["TestFiles3"],
+                system_configurations=[system_configuration],
             )
 
     def testCreateSession(self):

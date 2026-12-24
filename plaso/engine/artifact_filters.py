@@ -11,6 +11,7 @@ from dfwinreg import registry_searcher as dfwinreg_registry_searcher
 from plaso.engine import artifacts_trie
 from plaso.engine import logger
 from plaso.engine import path_helper
+from plaso.lib import definitions
 
 
 class ArtifactDefinitionsFiltersHelper:
@@ -47,6 +48,24 @@ class ArtifactDefinitionsFiltersHelper:
         ]
     )
 
+    # Operating system families that Plaso can detect per operating system name
+    # used in supported_os of an artifact definition. Names without a corresponding
+    # family, such as "Android" or "ESXi", cannot be compared.
+    _OPERATING_SYSTEM_FAMILIES = {
+        artifact_types.SUPPORTED_OS_DARWIN: frozenset(
+            [definitions.OPERATING_SYSTEM_FAMILY_MACOS]
+        ),
+        artifact_types.SUPPORTED_OS_LINUX: frozenset(
+            [definitions.OPERATING_SYSTEM_FAMILY_LINUX]
+        ),
+        artifact_types.SUPPORTED_OS_WINDOWS: frozenset(
+            [
+                definitions.OPERATING_SYSTEM_FAMILY_WINDOWS_9x,
+                definitions.OPERATING_SYSTEM_FAMILY_WINDOWS_NT,
+            ]
+        ),
+    }
+
     def __init__(self, artifacts_registry):
         """Initializes an artifact definitions filters helper.
 
@@ -71,6 +90,7 @@ class ArtifactDefinitionsFiltersHelper:
         user_accounts,
         enable_artifacts_map=False,
         original_registry_artifact_filter_names=None,
+        operating_systems=None,
     ):
         """Builds find specifications from an artifact definition.
 
@@ -84,13 +104,31 @@ class ArtifactDefinitionsFiltersHelper:
           original_registry_artifact_filter_names (Optional[set[str]]): Set of
               original registry filter names, used in case Windows Registry hive
               files are being requested as a result of a previous filter.
+          operating_systems (Optional[set[str]]): detected operating system
+              families, where None represents unknown.
 
         Returns:
           list[dfvfs.FindSpec|dfwinreg.FindSpec]: dfVFS or dfWinReg find
               specifications.
         """
+        if not self._CheckSupportedOS(definition.supported_os, operating_systems):
+            logger.debug(
+                f"skipping artifact definition: {definition.name:s} that does not "
+                f"support the detected operating system"
+            )
+            return []
+
         find_specs = []
         for source in definition.sources:
+            # Note that supported_os is only set by the artifact definition reader.
+            source_supported_os = getattr(source, "supported_os", None)
+            if not self._CheckSupportedOS(source_supported_os, operating_systems):
+                logger.debug(
+                    f"skipping source of artifact definition: {definition.name:s} "
+                    f"that does not support the detected operating system"
+                )
+                continue
+
             if source.type_indicator == artifact_types.TYPE_INDICATOR_FILE:
                 for path_entry in set(source.paths):
                     specifications = self._BuildFindSpecsFromFileSourcePath(
@@ -155,6 +193,7 @@ class ArtifactDefinitionsFiltersHelper:
                         original_registry_artifact_filter_names=(
                             original_registry_artifact_filter_names
                         ),
+                        operating_systems=operating_systems,
                     )
                     find_specs.extend(specifications)
 
@@ -175,6 +214,7 @@ class ArtifactDefinitionsFiltersHelper:
         user_accounts,
         enable_artifacts_map=False,
         original_registry_artifact_filter_names=None,
+        operating_systems=None,
     ):
         """Builds find specifications from a artifact group name.
 
@@ -188,6 +228,8 @@ class ArtifactDefinitionsFiltersHelper:
           original_registry_artifact_filter_names (Optional[set[str]]): Set of
               original registry filter names, used in case registry hive files
               are being requested as a result of a previous filter.
+          operating_systems (Optional[set[str]]): detected operating system
+              families, where None represents unknown.
 
         Returns:
           list[dfwinreg.FindSpec|dfvfs.FindSpec]: find specifications or None if no
@@ -207,6 +249,7 @@ class ArtifactDefinitionsFiltersHelper:
             original_registry_artifact_filter_names=(
                 original_registry_artifact_filter_names
             ),
+            operating_systems=operating_systems,
         )
 
     def _BuildFindSpecsFromRegistrySourceKey(self, key_path):
@@ -324,6 +367,33 @@ class ArtifactDefinitionsFiltersHelper:
             for name in original_registry_artifact_filter_names:
                 self.artifacts_trie.AddPath(name, normalized_path, os.sep)
 
+    def _CheckSupportedOS(self, supported_os, operating_systems):
+        """Checks if a detected operating system is supported.
+
+        Args:
+          supported_os (list[str]): supported operating systems of an artifact
+              definition or source, where an empty list represents any.
+          operating_systems (set[str]): detected operating system families, where
+              None represents unknown.
+
+        Returns:
+          bool: True if a detected operating system is supported or if this cannot
+              be determined.
+        """
+        if (
+            not supported_os
+            or not operating_systems
+            or definitions.OPERATING_SYSTEM_FAMILY_UNKNOWN in operating_systems
+        ):
+            return True
+
+        for name in supported_os:
+            families = self._OPERATING_SYSTEM_FAMILIES.get(name)
+            if families is None or not families.isdisjoint(operating_systems):
+                return True
+
+        return False
+
     def _ExpandPathVariables(self, path, environment_variables, path_separator):
         """Expands Windows paths and validates the result.
 
@@ -380,6 +450,7 @@ class ArtifactDefinitionsFiltersHelper:
         user_accounts=None,
         enable_artifacts_map=False,
         original_registry_artifact_filter_names=None,
+        operating_systems=None,
     ):
         """Builds find specifications from artifact definitions.
 
@@ -394,6 +465,9 @@ class ArtifactDefinitionsFiltersHelper:
           original_registry_artifact_filter_names (Optional[set[str]]): Set of
               original registry filter names, used in case registry hive files
               are being requested as a result of a previous filter.
+          operating_systems (Optional[set[str]]): detected operating system
+              families, where None represents unknown. Artifact definitions and
+              sources that do not support any of these are skipped.
         """
         find_specs = {}
         for name in artifact_filter_names:
@@ -413,6 +487,7 @@ class ArtifactDefinitionsFiltersHelper:
                 original_registry_artifact_filter_names=(
                     original_registry_artifact_filter_names
                 ),
+                operating_systems=operating_systems,
             )
             find_spec_list = find_specs.setdefault(name, [])
             find_spec_list.extend(artifact_find_specs)
