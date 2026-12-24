@@ -3,9 +3,73 @@
 
 import unittest
 
+import pyesedb
+
+from plaso.parsers import mediator as parsers_mediator
 from plaso.parsers.esedb_plugins import msie_webcache
 
 from tests.parsers.esedb_plugins import test_lib
+
+
+class TestESEDBRecord:
+    """ESE database record for testing.
+
+    Attributes:
+      number_of_values (int): number of values.
+    """
+
+    def __init__(self, values):
+        """Initializes an ESE database record.
+
+        Args:
+          values (list[tuple[str, int, object]]): name, column type and data per value.
+        """
+        super().__init__()
+        self._values = values
+        self.number_of_values = len(values)
+
+    # pylint: disable=invalid-name,missing-function-docstring,unused-argument
+
+    def get_column_name(self, value_entry):
+        return self._values[value_entry][0]
+
+    def get_column_type(self, value_entry):
+        return self._values[value_entry][1]
+
+    def get_value_data(self, value_entry):
+        return self._values[value_entry][2]
+
+    def get_value_data_as_integer(self, value_entry):
+        return self._values[value_entry][2]
+
+    def get_value_data_as_string(self, value_entry):
+        return self._values[value_entry][2]
+
+    def is_long_value(self, value_entry):
+        return False
+
+    def is_multi_value(self, value_entry):
+        return False
+
+
+class TestESEDBTable:
+    """ESE database table for testing.
+
+    Attributes:
+      name (str): name of the table.
+      records (list[TestESEDBRecord]): records.
+    """
+
+    def __init__(self, name, records):
+        """Initializes an ESE database table.
+
+        Args:
+          name (str): name of the table.
+          records (list[TestESEDBRecord]): records.
+        """
+        super().__init__()
+        self.name = name
+        self.records = records
 
 
 class MsieWebCacheESEDBPluginTest(test_lib.ESEDBPluginTestCase):
@@ -33,6 +97,86 @@ class MsieWebCacheESEDBPluginTest(test_lib.ESEDBPluginTestCase):
 
         headers_value = plugin._ConvertHeadersValues(binary_value)
         self.assertEqual(headers_value, expected_headers_value)
+
+    def _CreateCookieRecord(self, name, value):
+        """Creates a CookieEntryEx_# table record for testing.
+
+        Args:
+          name (bytes): cookie name.
+          value (bytes): cookie value or None if not set.
+
+        Returns:
+          TestESEDBRecord: record.
+        """
+        return TestESEDBRecord(
+            [
+                ("EntryId", pyesedb.column_types.CURRENCY, 1),
+                ("Flags", pyesedb.column_types.INTEGER_32BIT_UNSIGNED, 0x00080400),
+                ("Expires", pyesedb.column_types.CURRENCY, 0x01D7F2BF25E0E114),
+                ("LastModified", pyesedb.column_types.CURRENCY, 0x01D5B45309E9A114),
+                ("RDomain", pyesedb.column_types.LARGE_TEXT, "com.example.www"),
+                ("Name", pyesedb.column_types.LARGE_BINARY_DATA, name),
+                ("Value", pyesedb.column_types.LARGE_BINARY_DATA, value),
+            ]
+        )
+
+    def testParseCookieExTable(self):
+        """Tests the _ParseCookieExTable function."""
+        plugin = msie_webcache.MsieWebCacheESEDBPlugin()
+
+        parser_mediator = parsers_mediator.ParserMediator()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator.SetStorageWriter(storage_writer)
+
+        table = TestESEDBTable(
+            "CookieEntryEx_1",
+            [
+                self._CreateCookieRecord(
+                    b"__utma\x00",
+                    b"137167072.1215918423.1383170166.1383170166.1383170166.1\x00",
+                ),
+                self._CreateCookieRecord(b"__utma\x00", None),
+                self._CreateCookieRecord(b"MUID\x00", b"2DC1BE1993996B79\x00"),
+            ],
+        )
+        plugin._ParseCookieExTable(parser_mediator, table)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 4)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "cookie_name": "__utma",
+            "cookie_value": "137167072.1215918423.1383170166.1383170166.1383170166.1",
+            "data_type": "msie:webcache:cookie",
+            "request_domain": "com.example.www",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "cookie_name": "__utma",
+            "data_type": "cookie:google:analytics:utma",
+            "domain_hash": "137167072",
+            "sessions": 1,
+            "url": "com.example.www",
+            "visited_times": [
+                "2013-10-30T21:56:06+00:00",
+                "2013-10-30T21:56:06+00:00",
+                "2013-10-30T21:56:06+00:00",
+            ],
+            "visitor_identifier": "1215918423",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
 
     def testProcessOnDatabaseWithPartitionsTable(self):
         """Tests the Process function on database with a Partitions table."""
