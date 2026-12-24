@@ -280,6 +280,7 @@ networks | Parser for Windows networks (NetworkList) Registry data.
 userassist | Parser for User Assist Registry data.
 windows_boot_execute | Parser for Boot Execution Registry data.
 windows_boot_verify | Parser for Windows boot verification Registry data.
+windows_group_policy_history | Parser for Windows Group Policy history Registry data.
 windows_run | Parser for Run and run once Registry data.
 windows_sam_users | Parser for Security Accounts Manager (SAM) users Registry data.
 windows_services | Parser for Windows drivers and services Registry data.
