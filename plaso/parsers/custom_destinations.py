@@ -37,6 +37,11 @@ class CustomDestinationsParser(
 
     _LNK_GUID = b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
 
+    # The size of the LNK file header (76) followed by the LNK class identifier.
+    _LNK_FILE_SIGNATURE = b"\x4c\x00\x00\x00" + _LNK_GUID
+
+    _RECOVERY_BUFFER_SIZE = 1024 * 1024
+
     def _ParseCategoryHeader(self, file_object, file_offset):
         """Parse a category header.
 
@@ -83,7 +88,12 @@ class CustomDestinationsParser(
         return category_header, total_bytes_read
 
     def _ParseLNKFile(
-        self, parser_mediator, file_entry, file_offset, remaining_file_size
+        self,
+        parser_mediator,
+        file_entry,
+        file_offset,
+        remaining_file_size,
+        recovered=False,
     ):
         """Parses a LNK file stored within the .customDestinations-ms file.
 
@@ -95,6 +105,7 @@ class CustomDestinationsParser(
               .customDestinations-ms file.
           remaining_file_size (int): size of the data remaining in the
               .customDestinations-ms file.
+          recovered (Optional[bool]): True if the LNK file was recovered.
 
         Returns:
           int: size of the LNK file data or 0 if the LNK file could not be read.
@@ -113,7 +124,8 @@ class CustomDestinationsParser(
             )
         except (dfvfs_errors.BackEndError, RuntimeError) as exception:
             parser_mediator.ProduceWarning(
-                f"unable to open LNK file: {display_name:s} with error: {exception!s}"
+                f"unable to open LNK file: {display_name:s} with error: {exception!s}",
+                recovered=recovered,
             )
             return 0
 
@@ -121,7 +133,7 @@ class CustomDestinationsParser(
         try:
             lnk_file_object.seek(0, os.SEEK_SET)
             self._WINLNK_PARSER.ParseFileLNKFile(
-                parser_mediator, lnk_file_object, display_name
+                parser_mediator, lnk_file_object, display_name, recovered=recovered
             )
         finally:
             parser_mediator.PopFromParserChain()
@@ -129,6 +141,56 @@ class CustomDestinationsParser(
         # We cannot rely on the file size in the LNK data so we get the last offset that
         # was read instead.
         return lnk_file_object.get_offset()
+
+    def _RecoverLNKFiles(
+        self, parser_mediator, file_entry, file_object, file_offset, file_size
+    ):
+        """Recovers LNK files from the data after the last category.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          file_entry (dfvfs.FileEntry): a file entry.
+          file_object (dfvfs.FileIO): a file-like object.
+          file_offset (int): offset of the data after the last category, relative to
+              the start of the .customDestinations-ms file.
+          file_size (int): size of the .customDestinations-ms file.
+        """
+        signature_size = len(self._LNK_FILE_SIGNATURE)
+
+        while file_size - file_offset >= signature_size:
+            file_object.seek(file_offset, os.SEEK_SET)
+            data = file_object.read(self._RECOVERY_BUFFER_SIZE)
+
+            data_offset = data.find(self._LNK_FILE_SIGNATURE)
+            while data_offset != -1:
+                lnk_file_offset = file_offset + data_offset
+                try:
+                    self._ParseLNKFile(
+                        parser_mediator,
+                        file_entry,
+                        lnk_file_offset,
+                        file_size - lnk_file_offset,
+                        recovered=True,
+                    )
+                except (OSError, ValueError) as exception:
+                    parser_mediator.ProduceWarning(
+                        f"unable to parse recovered LNK file at offset: "
+                        f"0x{lnk_file_offset:08x} with error: {exception!s}",
+                        recovered=True,
+                    )
+
+                # Note that the size of a recovered LNK file is not reliable, since it
+                # can be partially overwritten.
+                data_offset = data.find(
+                    self._LNK_FILE_SIGNATURE, data_offset + signature_size
+                )
+
+            if len(data) < self._RECOVERY_BUFFER_SIZE:
+                break
+
+            # Overlap the buffers to find a signature that is stored across them.
+            file_offset += len(data) - signature_size + 1
 
     @classmethod
     def GetFormatSpecification(cls):
@@ -230,6 +292,10 @@ class CustomDestinationsParser(
                 )
 
             file_offset += 4
+
+        self._RecoverLNKFiles(
+            parser_mediator, file_entry, file_object, file_offset, file_size
+        )
 
 
 manager.ParsersManager.RegisterParser(CustomDestinationsParser)
