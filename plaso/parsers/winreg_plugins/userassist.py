@@ -2,6 +2,8 @@
 
 import codecs
 import os
+import re
+import string
 
 from dfdatetime import filetime as dfdatetime_filetime
 
@@ -41,22 +43,29 @@ class UserAssistWindowsRegistryEventData(events.EventData):
         self.value_name = None
 
 
-class UserAssistWindowsRegistryKeyPathFilter(interface.WindowsRegistryKeyPathFilter):
-    """UserAssist Windows Registry key path filter."""
+class UserAssistWindowsRegistryKeyPathFilter(interface.BaseWindowsRegistryKeyFilter):
+    """UserAssist Windows Registry key path filter.
 
-    _KEY_PATH_FORMAT = (
-        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\"
-        "Explorer\\UserAssist\\{{{0:s}}}"
+    Matches every GUID sub key of the UserAssist key.
+    """
+
+    _KEY_PATH_REGEX = re.compile(
+        r"HKEY_CURRENT_USER\\Software\\(Wow6432Node\\)?Microsoft\\Windows\\"
+        r"CurrentVersion\\Explorer\\UserAssist\\"
+        r"\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}",
+        re.IGNORECASE,
     )
 
-    def __init__(self, user_assist_guid):
-        """Initializes Windows Registry key filter.
+    def Match(self, registry_key):
+        """Determines if a Windows Registry key matches the filter.
 
         Args:
-          user_assist_guid (str): UserAssist GUID.
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+
+        Returns:
+          bool: True if the keys match.
         """
-        key_path = self._KEY_PATH_FORMAT.format(user_assist_guid)
-        super().__init__(key_path)
+        return bool(self._KEY_PATH_REGEX.fullmatch(registry_key.path))
 
 
 class UserAssistPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabricHelper):
@@ -65,56 +74,78 @@ class UserAssistPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabric
     NAME = "userassist"
     DATA_FORMAT = "User Assist Registry data"
 
-    FILTERS = frozenset(
-        [
-            UserAssistWindowsRegistryKeyPathFilter(
-                "FA99DFC7-6AC2-453A-A5E2-5E2AFF4507BD"
-            ),
-            UserAssistWindowsRegistryKeyPathFilter(
-                "F4E57C4B-2036-45F0-A9AB-443BCFE33D9F"
-            ),
-            UserAssistWindowsRegistryKeyPathFilter(
-                "F2A1CB5A-E3CC-4A2E-AF9D-505A7009D442"
-            ),
-            UserAssistWindowsRegistryKeyPathFilter(
-                "CEBFF5CD-ACE2-4F4F-9178-9926F41749EA"
-            ),
-            UserAssistWindowsRegistryKeyPathFilter(
-                "CAA59E3C-4792-41A5-9909-6A6A8D32490E"
-            ),
-            UserAssistWindowsRegistryKeyPathFilter(
-                "B267E3AD-A825-4A09-82B9-EEC22AA3B847"
-            ),
-            UserAssistWindowsRegistryKeyPathFilter(
-                "A3D53349-6E61-4557-8FC7-0028EDCEEBF6"
-            ),
-            UserAssistWindowsRegistryKeyPathFilter(
-                "9E04CAB2-CC14-11DF-BB8C-A2F1DED72085"
-            ),
-            UserAssistWindowsRegistryKeyPathFilter(
-                "75048700-EF1F-11D0-9888-006097DEACF9"
-            ),
-            UserAssistWindowsRegistryKeyPathFilter(
-                "5E6AB780-7743-11CF-A12B-00AA004AE837"
-            ),
-            UserAssistWindowsRegistryKeyPathFilter(
-                "0D6D4F41-2994-4BA0-8FEF-620E43CD2812"
-            ),
-            UserAssistWindowsRegistryKeyPathFilter(
-                "BCB48336-4DDD-48FF-BB0B-D3190DACB3E2"
-            ),
-        ]
-    )
+    CONTEXT_KEYS = {
+        "settings_key": (
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\"
+            "Explorer\\UserAssist\\Settings"
+        )
+    }
+
+    FILTERS = frozenset([UserAssistWindowsRegistryKeyPathFilter()])
 
     _DEFINITION_FILE = os.path.join(os.path.dirname(__file__), "userassist.yaml")
 
-    def ExtractEvents(self, parser_mediator, registry_key, **kwargs):
+    # Windows 7 beta obfuscates the value names with a Vigenere cipher instead of
+    # ROT-13. Also see:
+    # https://winreg-kb.readthedocs.io/en/latest/sources/explorer-keys/User-assist.html
+    _VIGENERE_KEY = "BWHQNKTEZYFSLMRGXADUJOPIVC"
+
+    # The value name "UEME_CTLSESSION" obfuscated with the Vigenere cipher.
+    _VIGENERE_SESSION_VALUE_NAME = "VATU_MMPRCXKTAE"
+
+    def _DecodeVigenere(self, value_name):
+        """Decodes a value name obfuscated with the Windows 7 beta Vigenere cipher.
+
+        Note that characters outside of the ASCII [A-Za-z] range are not obfuscated,
+        but do advance the position in the key.
+
+        Args:
+          value_name (str): obfuscated value name.
+
+        Returns:
+          str: value name.
+        """
+        characters = []
+        for index, character in enumerate(value_name):
+            for alphabet in (string.ascii_lowercase, string.ascii_uppercase):
+                if character in alphabet:
+                    key_character = self._VIGENERE_KEY[index % len(self._VIGENERE_KEY)]
+                    shift = string.ascii_uppercase.index(key_character)
+                    character = alphabet[(alphabet.index(character) - shift) % 26]
+                    break
+
+            characters.append(character)
+
+        return "".join(characters)
+
+    def _NamesAreObfuscated(self, settings_key):
+        """Determines if the settings indicate value names are obfuscated.
+
+        Args:
+          settings_key (dfwinreg.WinRegistryKey): UserAssist Settings key or None if
+              not available.
+
+        Returns:
+          bool: False if the NoEncrypt setting is set, True otherwise.
+        """
+        if not settings_key:
+            return True
+
+        registry_value = settings_key.GetValueByName("NoEncrypt")
+        if not registry_value or not registry_value.DataIsInteger():
+            return True
+
+        return not registry_value.GetDataAsObject()
+
+    # pylint: disable=arguments-differ
+    def ExtractEvents(self, parser_mediator, registry_key, settings_key=None, **kwargs):
         """Extracts events from a Windows Registry key.
 
         Args:
           parser_mediator (ParserMediator): mediates interactions between parsers
               and other components, such as storage and dfVFS.
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+          settings_key (Optional[dfwinreg.WinRegistryKey]): UserAssist Settings key.
         """
         version_value = registry_key.GetValueByName("Version")
         count_subkey = registry_key.GetSubkeyByName("Count")
@@ -138,10 +169,19 @@ class UserAssistPlugin(interface.WindowsRegistryPlugin, dtfabric_helper.DtFabric
             parser_mediator.ProduceWarning("missing count subkey")
             return
 
+        names_are_obfuscated = self._NamesAreObfuscated(settings_key)
+        names_use_vigenere = names_are_obfuscated and count_subkey.GetValueByName(
+            self._VIGENERE_SESSION_VALUE_NAME
+        )
+
         userassist_entry_index = 0
 
         for registry_value in count_subkey.GetValues():
-            value_name = codecs.decode(registry_value.name, "rot-13")
+            value_name = registry_value.name
+            if names_use_vigenere:
+                value_name = self._DecodeVigenere(value_name)
+            elif names_are_obfuscated:
+                value_name = codecs.decode(value_name, "rot-13")
 
             if format_version == 5:
                 path_segments = value_name.split("\\")
