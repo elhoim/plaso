@@ -158,7 +158,8 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 continue
 
             for event_queue in self._event_queues.values():
-                # TODO: Check for premature exit of analysis plugins.
+                # Note that PushItem ignores the item if the queue was closed because
+                # the analysis process stopped.
                 event_triple = events.EventTriple()
                 event_triple.event = event
                 event_triple.event_data = event_data
@@ -185,6 +186,8 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         # TODO: use a task based approach.
         plugin_names = list(analysis_plugins.keys())
         while plugin_names:
+            number_of_plugins = len(plugin_names)
+
             for plugin_name in list(plugin_names):
                 if self._abort:
                     break
@@ -227,10 +230,12 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     )
                     self._status = definitions.STATUS_INDICATOR_MERGING
 
-                    event_queue = self._event_queues[plugin_name]
-                    del self._event_queues[plugin_name]
-
-                    event_queue.Close()
+                    # The analysis process no longer reads from the queue, which
+                    # can already have been closed if the process was terminated or
+                    # removed if the process could not be monitored.
+                    event_queue = self._event_queues.pop(plugin_name, None)
+                    if event_queue:
+                        event_queue.Close(abort=True)
 
                     task_storage_reader = self._GetMergeTaskStorage(
                         definitions.STORAGE_FORMAT_SQLITE, task
@@ -267,6 +272,10 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
                     # TODO: temporary solution.
                     plugin_names.remove(plugin_name)
+
+            if len(plugin_names) == number_of_plugins:
+                # Prevent a busy loop while waiting for the analysis processes.
+                time.sleep(0.05)
 
         events_counter = collections.Counter()
         events_counter["Events filtered"] = number_of_filtered_events
@@ -344,6 +353,12 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 f"correctly. Status code: {status_indicator!s}."
             )
             self._TerminateProcessByPid(pid)
+
+            # Close the queue so that the main thread does not wait on pushing
+            # events to a stopped process. The main thread removes the queue.
+            event_queue = self._event_queues.get(process.name)
+            if event_queue:
+                event_queue.Close(abort=True)
 
     def _IsAnalysisProcessAlive(self, plugin_name):
         """Determines if the analysis process of an analysis plugin is alive.
@@ -486,6 +501,9 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 )
             )
             process.terminate()
+
+            del self._event_queues[process_name]
+            output_event_queue.Close(abort=True)
             return None
 
         self._RegisterProcess(process)
