@@ -3,11 +3,15 @@
 
 import io
 import os
+import shutil
 import sqlite3
 import stat
 import sys
 import tempfile
 import unittest
+
+from dfvfs.lib import definitions as dfvfs_definitions
+from dfvfs.path import factory as path_spec_factory
 
 from plaso.parsers import sqlite
 
@@ -272,6 +276,55 @@ class SQLiteParserTest(test_lib.ParserTestCase):
             "recovery_warning"
         )
         self.assertEqual(number_of_warnings, 0)
+
+    def testParseFileEntryOnDatabaseWithWAL(self):
+        """Tests ParseFileEntry on a database with a WAL file."""
+        test_file_path = self._GetTestFilePath(["sqlite", "quarantine.db"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        parser = sqlite.SQLiteParser()
+
+        with tempfile.TemporaryDirectory() as temp_directory:
+            source_file_path = os.path.join(temp_directory, "source.db")
+            shutil.copyfile(test_file_path, source_file_path)
+
+            database_file_path = os.path.join(temp_directory, "quarantine.db")
+
+            connection = sqlite3.connect(source_file_path)
+            try:
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.execute(
+                    "INSERT INTO LSQuarantineEvent (LSQuarantineEventIdentifier, "
+                    "LSQuarantineTimeStamp, LSQuarantineAgentName) "
+                    "VALUES ('new', 400000000.0, 'Agent in WAL')"
+                )
+                connection.commit()
+
+                # Closing the connection removes the WAL file.
+                shutil.copyfile(source_file_path, database_file_path)
+                shutil.copyfile(f"{source_file_path}-wal", f"{database_file_path}-wal")
+            finally:
+                connection.close()
+
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=database_file_path
+            )
+            storage_writer = self._ParseFileByPathSpec(path_spec, parser)
+
+        # The 14 rows that are also in the database without the WAL file should only
+        # be parsed once.
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 15)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 14)
+        self.assertEqual(event_data.agent, "Agent in WAL")
 
     def testParseFileEntryOnDatabaseWithDotInTableName(self):
         """Tests ParseFileEntry on a database with a dot in a table name."""
