@@ -339,6 +339,11 @@ class WinevtResourcesHelper:
     # The maximum number of cached lookups without a message string
     _MAXIMUM_CACHED_MISSING_MESSAGE_STRINGS = 64 * 1024
 
+    # The maximum number of message string queries. A query reads all message strings,
+    # hence after the maximum the message strings are looked up using an index. Creating
+    # the index takes about as long as this number of queries.
+    _MAXIMUM_MESSAGE_STRING_QUERIES = 128
+
     _WINEVT_RC_DATABASE = "winevt-rc.db"
 
     def __init__(self, storage_reader, data_location, lcid):
@@ -358,7 +363,9 @@ class WinevtResourcesHelper:
         self._language_tag = language_tag.lower()
         self._lcid = lcid or self.DEFAULT_LCID
         self._message_string_cache = collections.OrderedDict()
+        self._message_string_indexes = {}
         self._missing_message_strings_cache = set()
+        self._number_of_message_string_queries = collections.Counter()
         self._resource_file_helper = resource_files.WindowsResourceFileHelper
         self._storage_reader = None
         self._windows_eventlog_message_files = None
@@ -550,17 +557,62 @@ class WinevtResourcesHelper:
                 "windows_eventlog_message_table", filter_expression=filter_expression
             ):
                 message_table_identifier = message_table.GetIdentifier()
+                message_strings.extend(
+                    self._GetMessageStringsOfMessageTable(
+                        storage_reader,
+                        "windows_eventlog_message_string",
+                        message_table_identifier.CopyToString(),
+                        message_identifier,
+                    )
+                )
+
+        return message_strings
+
+    def _GetMessageStringsOfMessageTable(
+        self,
+        storage_reader,
+        container_type,
+        message_table_identifier,
+        message_identifier,
+    ):
+        """Retrieves the message strings of a specific message table.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+          container_type (str): attribute container type of the message strings.
+          message_table_identifier (str): message table identifier.
+          message_identifier (int): message identifier.
+
+        Returns:
+          list[AttributeContainer]: message string attribute containers.
+        """
+        if container_type not in self._message_string_indexes:
+            self._number_of_message_string_queries[container_type] += 1
+
+            if (
+                self._number_of_message_string_queries[container_type]
+                <= self._MAXIMUM_MESSAGE_STRING_QUERIES
+            ):
                 filter_expression = (
                     f"_message_table_identifier == '{message_table_identifier:s}' and "
                     f"message_identifier == {message_identifier:d}"
                 )
-                for message_string in storage_reader.GetAttributeContainers(
-                    "windows_eventlog_message_string",
-                    filter_expression=filter_expression,
-                ):
-                    message_strings.append(message_string)
+                return list(
+                    storage_reader.GetAttributeContainers(
+                        container_type, filter_expression=filter_expression
+                    )
+                )
 
-        return message_strings
+            self._message_string_indexes[container_type] = (
+                self._ReadMessageStringIndexes(storage_reader, container_type)
+            )
+
+        lookup_key = (message_table_identifier, message_identifier)
+        indexes = self._message_string_indexes[container_type].get(lookup_key, [])
+        return [
+            storage_reader.GetAttributeContainerByIndex(container_type, index)
+            for index in indexes
+        ]
 
     def _GetMessageStringsWithMessageTable(
         self, storage_reader, message_file_identifiers, message_identifier
@@ -591,18 +643,18 @@ class WinevtResourcesHelper:
                 identifier = message_table.GetIdentifier()
                 message_table_identifier = identifier.CopyToString()
 
-                filter_expression = (
-                    f"_message_table_identifier == '{message_table_identifier:s}' and "
-                    f"message_identifier == {message_identifier:d}"
-                )
                 identifier = message_table.GetMessageFileIdentifier()
                 message_file_identifier = identifier.CopyToString()
 
-                for message_string in storage_reader.GetAttributeContainers(
-                    "winevtrc_message_string", filter_expression=filter_expression
-                ):
-                    if message_file_identifier in message_file_identifiers:
-                        message_strings.append(message_string)
+                if message_file_identifier in message_file_identifiers:
+                    message_strings.extend(
+                        self._GetMessageStringsOfMessageTable(
+                            storage_reader,
+                            "winevtrc_message_string",
+                            message_table_identifier,
+                            message_identifier,
+                        )
+                    )
 
         return message_strings
 
@@ -876,6 +928,31 @@ class WinevtResourcesHelper:
             return None
 
         return message_strings[0].string
+
+    def _ReadMessageStringIndexes(self, storage_reader, container_type):
+        """Reads the indexes of the message strings per message table and message.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+          container_type (str): attribute container type of the message strings.
+
+        Returns:
+          dict[tuple[str, int], list[int]]: indexes of the message strings per message
+              table identifier and message identifier.
+        """
+        indexes = {}
+        for index, message_string in enumerate(
+            storage_reader.GetAttributeContainers(container_type)
+        ):
+            identifier = message_string.GetMessageTableIdentifier()
+            if identifier:
+                lookup_key = (
+                    identifier.CopyToString(),
+                    message_string.message_identifier,
+                )
+                indexes.setdefault(lookup_key, []).append(index)
+
+        return indexes
 
     def _ReadParameterMessageString(
         self, storage_reader, provider_identifier, log_source, message_identifier
