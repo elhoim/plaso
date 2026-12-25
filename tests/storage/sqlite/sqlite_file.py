@@ -298,12 +298,13 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             for timestamp in range(3)
         ]
         test_store = sqlite_file.SQLiteStorageFile()
-        test_store._MAXIMUM_CACHED_DATE_TIME_VALUES = 2
 
-        date_times = [
-            test_store._DeserializeDateTimeValues(serialized_value)
-            for serialized_value in serialized_values
-        ]
+        with mock.patch.object(test_store, "_MAXIMUM_CACHED_DATE_TIME_VALUES", 2):
+            date_times = [
+                test_store._DeserializeDateTimeValues(serialized_value)
+                for serialized_value in serialized_values
+            ]
+
         self.assertEqual([date_time.timestamp for date_time in date_times], [0, 1, 2])
 
         # Test that the size of the cache is limited.
