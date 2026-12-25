@@ -246,6 +246,12 @@ class DtFabricHelper:
                 structure_values_object = data_type_map.MapByteStream(
                     data, context=context
                 )
+                # The size hint of a sequence of strings can be larger than the size of
+                # the strings.
+                if context.byte_size is not None and context.byte_size < data_size:
+                    data_size = context.byte_size
+                    file_object.seek(file_offset + data_size, os.SEEK_SET)
+
                 return structure_values_object, data_size
 
             except dtfabric_errors.ByteStreamTooSmallError:

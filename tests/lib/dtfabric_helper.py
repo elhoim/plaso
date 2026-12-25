@@ -100,6 +100,30 @@ members:
   type: sequence
   element_data_type: point3d
   number_of_elements: shape3d.number_of_points
+---
+name: byte
+type: integer
+attributes:
+  size: 1
+  units: bytes
+---
+name: cstring
+type: string
+encoding: ascii
+element_data_type: byte
+elements_terminator: "\\x00"
+---
+name: strings
+type: structure
+attributes:
+  byte_order: little-endian
+members:
+- name: number_of_strings
+  data_type: uint32
+- name: strings
+  type: sequence
+  element_data_type: cstring
+  number_of_elements: strings.number_of_strings
 """
 
     _DATA_TYPE_FABRIC = dtfabric_fabric.DataTypeFabric(
@@ -258,6 +282,17 @@ members:
 
         data_type_map = self._DATA_TYPE_FABRIC.CreateDataTypeMap("shape3d")
         test_helper._ReadStructureFromFileObject(file_object, 0, data_type_map)
+
+        # Test with a string that is shorter than the one before.
+        file_object = io.BytesIO(b"\x02\x00\x00\x00/bin/ssh\x00-v\x00trailing data")
+
+        data_type_map = self._DATA_TYPE_FABRIC.CreateDataTypeMap("strings")
+        structure, data_size = test_helper._ReadStructureFromFileObject(
+            file_object, 0, data_type_map
+        )
+        self.assertEqual(structure.strings, ("/bin/ssh", "-v"))
+        self.assertEqual(data_size, 16)
+        self.assertEqual(file_object.tell(), 16)
 
 
 if __name__ == "__main__":
