@@ -1591,7 +1591,7 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
         self.CheckEventData(event_data, expected_event_values)
 
     def testProcessSshdUnsupportedReasonCode(self):
-        """Tests the Process function with an unsupported sshd disconnect reason code."""
+        """Tests the Process function with an unsupported sshd reason code."""
         plugin = syslog.TraditionalSyslogTextPlugin()
 
         data = (
