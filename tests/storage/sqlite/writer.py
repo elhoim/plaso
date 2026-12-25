@@ -261,6 +261,31 @@ class SQLiteStorageWriterTest(test_lib.StorageTestCase):
             finally:
                 storage_writer.Close()
 
+    def testPrefetchAttributeContainers(self):
+        """Tests the PrefetchAttributeContainers function."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            storage_writer = sqlite_writer.SQLiteStorageWriter()
+            storage_writer.Open(path=test_path)
+
+            event_data = events.EventData(data_type="test:event")
+            storage_writer.AddAttributeContainer(event_data)
+            storage_writer.Close()
+
+            storage_writer.Open(path=test_path)
+            try:
+                identifier = event_data.GetIdentifier()
+                storage_writer.PrefetchAttributeContainers(
+                    event_data.CONTAINER_TYPE, [identifier]
+                )
+                self.assertIsNotNone(
+                    storage_writer._store._GetCachedAttributeContainer(
+                        event_data.CONTAINER_TYPE, identifier.sequence_number - 1
+                    )
+                )
+            finally:
+                storage_writer.Close()
+
     def testOpenClose(self):
         """Tests the Open and Close functions."""
         with shared_test_lib.TempDirectory() as temp_directory:

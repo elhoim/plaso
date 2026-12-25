@@ -140,3 +140,14 @@ class SQLiteStorageWriter(writer.StorageWriter):
         )
         self._first_written_event_source_index = number_of_containers
         self._written_event_source_index = self._first_written_event_source_index
+
+    def PrefetchAttributeContainers(self, container_type, identifiers):
+        """Reads specific attribute containers into the read cache.
+
+        Args:
+          container_type (str): attribute container type.
+          identifiers (list[AttributeContainerIdentifier]): attribute container
+              identifiers.
+        """
+        indexes = [identifier.sequence_number - 1 for identifier in identifiers]
+        self._store.PrefetchAttributeContainers(container_type, indexes)
