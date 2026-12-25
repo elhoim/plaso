@@ -1606,6 +1606,12 @@ attribute_mappings:
   description: 'Start Time'
 place_holder_event: true
 ---
+data_type: 'tomcat:log:entry'
+attribute_mappings:
+- name: 'recorded_time'
+  description: 'Recorded Time'
+place_holder_event: true
+---
 data_type: 'viminfo:history'
 attribute_mappings:
 - name: 'recorded_time'

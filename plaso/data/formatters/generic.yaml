@@ -1299,6 +1299,20 @@ source: 'TeamViewer outgoing connections log'
 short_source: 'LOG'
 ---
 type: 'conditional'
+data_type: 'tomcat:log:entry'
+message:
+- 'Level: {level}'
+- 'Thread: {thread}'
+- 'Source class: {source_class}'
+- 'Source method: {source_method}'
+- 'Message: {message_body}'
+short_message:
+- 'Level: {level}'
+- 'Message: {message_body}'
+short_source: 'LOG'
+source: 'Apache Tomcat Log'
+---
+type: 'conditional'
 data_type: 'viminfo:history'
 message:
 - '['

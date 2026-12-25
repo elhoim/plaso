@@ -200,8 +200,9 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 
 * Advanced Packaging Tool (APT) History log file
 * Android logcat file
-* Apache access log (access.log) file
+* Apache access log (access.log) file, including the Apache Tomcat access log
 * Apache error log (error.log) file
+* [Apache Tomcat log (catalina.out, catalina.log, localhost.log) file](https://tomcat.apache.org/tomcat-11.0-doc/logging.html)
 * Atlassian Bitbucket access log (atlassian-bitbucket-access.log) file
 * Atlassian Bitbucket audit log (atlassian-bitbucket-audit.log) file
 * Atlassian Bitbucket log file

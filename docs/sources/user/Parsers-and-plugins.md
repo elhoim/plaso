@@ -242,6 +242,7 @@ syslog_traditional | Parser for Traditional system log (syslog) files.
 teamviewer_application_log | Parser for TeamViewer application log file parser.
 teamviewer_connections_incoming | Parser for TeamViewer connections_incoming.txt log files.
 teamviewer_connections_outgoing | Parser for TeamViewer connections.txt log files.
+tomcat | Parser for Apache Tomcat log (catalina.out, catalina.log, localhost.log) files.
 viminfo | Parser for Viminfo files.
 vsftpd | Parser for vsftpd log files.
 winfirewall | Parser for Windows Firewall log files.
