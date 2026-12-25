@@ -730,9 +730,10 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
         else:
             event_data = SyslogAnacronJobEndEventData()
 
-            exit_status = structure.get("exit_status")
-            if exit_status is not None:
-                event_data.exit_status = int(exit_status, 10)
+            if structure.get("exit_status") is not None:
+                event_data.exit_status = self._GetDecimalValueFromStructure(
+                    structure, "exit_status"
+                )
             elif not structure.get("signal") and not structure.get("abnormal"):
                 # anacron only writes a job as terminated without a status when the
                 # status is 0.
