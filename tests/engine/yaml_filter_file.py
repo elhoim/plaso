@@ -42,6 +42,9 @@ class YAMLFilterFileTest(shared_test_lib.BaseTestCase):
             test_filter_file._ReadFilterDefinition({"bogus": "error"})
 
         with self.assertRaises(errors.ParseError):
+            test_filter_file._ReadFilterDefinition({1: "error"})
+
+        with self.assertRaises(errors.ParseError):
             test_filter_file._ReadFilterDefinition("bogus")
 
         with self.assertRaises(errors.ParseError):

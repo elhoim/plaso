@@ -9,6 +9,7 @@ from plaso.cli import tools
 from plaso.cli.helpers import filter_file
 from plaso.lib import errors
 
+from tests import test_lib as shared_test_lib
 from tests.cli import test_lib as cli_test_lib
 
 
@@ -79,6 +80,15 @@ Test argument parser.
         with self.assertRaises(errors.BadConfigOption):
             filter_file.FilterFileArgumentsHelper.ParseOptions(options, test_tool)
 
+        # Test with a filter file that has a key that is not a string.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.file_filter = os.path.join(temp_directory, "filter.yaml")
+            with open(options.file_filter, "w", encoding="utf-8") as file_object:
+                file_object.write("1: foo\n")
+
+            with self.assertRaises(errors.BadConfigOption):
+                filter_file.FilterFileArgumentsHelper.ParseOptions(options, test_tool)
+
         # A filter file that does not exist is looked up in the data location.
         options.file_filter = os.path.join("bogus", "format_test.yaml")
 
@@ -103,6 +113,25 @@ Test argument parser.
         filter_file.FilterFileArgumentsHelper.ParseOptions(options, test_tool)
 
         self.assertIsNone(test_tool._filter_file)
+
+    @unittest.skipIf(
+        not hasattr(os, "geteuid") or os.geteuid() == 0,
+        "requires a non-root user on a POSIX system",
+    )
+    def testParseOptionsWithUnreadableFile(self):
+        """Tests the ParseOptions function with a file that cannot be read."""
+        options = cli_test_lib.TestOptions()
+        test_tool = tools.CLITool()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.file_filter = os.path.join(temp_directory, "filter.yaml")
+            with open(options.file_filter, "w", encoding="utf-8") as file_object:
+                file_object.write("type: include\npaths: ['/usr/bin']\n")
+
+            os.chmod(options.file_filter, 0)
+
+            with self.assertRaises(errors.BadConfigOption):
+                filter_file.FilterFileArgumentsHelper.ParseOptions(options, test_tool)
 
 
 if __name__ == "__main__":

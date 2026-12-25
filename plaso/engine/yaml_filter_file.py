@@ -59,7 +59,7 @@ class YAMLFilterFile:
 
         different_keys = set(filter_definition_values) - self._SUPPORTED_KEYS
         if different_keys:
-            different_keys = ", ".join(different_keys)
+            different_keys = ", ".join(f"{key!s}" for key in different_keys)
             raise errors.ParseError(f"Undefined keys: {different_keys:s}")
 
         filter_type = filter_definition_values.get("type")
