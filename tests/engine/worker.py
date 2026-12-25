@@ -435,6 +435,31 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
 
         storage_writer.Close()
 
+    def testIsEncryptedZIPEntry(self):
+        """Tests the _IsEncryptedZIPEntry function."""
+        extraction_worker = worker.EventExtractionWorker()
+
+        path_spec = self._GetTestFilePathSpec(["encrypted.zip"])
+        for location, expected_result in (
+            ("/", False),
+            ("/encrypted.txt", True),
+            ("/plain.txt", False),
+        ):
+            zip_path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_ZIP,
+                location=location,
+                parent=path_spec,
+            )
+            file_entry = path_spec_resolver.Resolver.OpenFileEntry(zip_path_spec)
+
+            result = extraction_worker._IsEncryptedZIPEntry(file_entry)
+            self.assertEqual(result, expected_result)
+
+        file_entry = self._GetTestFileEntry(["syslog.tgz"])
+
+        result = extraction_worker._IsEncryptedZIPEntry(file_entry)
+        self.assertFalse(result)
+
     def testIsMetadataFile(self):
         """Tests the _IsMetadataFile function."""
         extraction_worker = worker.EventExtractionWorker()
@@ -960,6 +985,46 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
             expected_event_data_counts,
             archive_types_string="tar,zip",
         )
+
+    def testProcessPathSpecEncryptedZIPEntry(self):
+        """Tests the ProcessPathSpec function on an encrypted ZIP archive entry."""
+        path_spec = self._GetTestFilePathSpec(["encrypted.zip"])
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_ZIP,
+            location="/encrypted.txt",
+            parent=path_spec,
+        )
+
+        # The metadata of the entry is extracted with and without hashing.
+        for hasher_names_string in ("none", "sha256"):
+            configuration = configurations.ExtractionConfiguration()
+            configuration.hasher_names_string = hasher_names_string
+
+            extraction_worker = worker.EventExtractionWorker()
+            extraction_worker.SetExtractionConfiguration(configuration)
+
+            storage_writer = fake_writer.FakeStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+
+            storage_writer.Open()
+
+            try:
+                extraction_worker.ProcessPathSpec(parser_mediator, path_spec)
+
+                self.CheckEventDataCounts(storage_writer, {"fs:stat": 1})
+
+                extraction_warnings = list(
+                    storage_writer.GetAttributeContainers("extraction_warning")
+                )
+                self.assertEqual(len(extraction_warnings), 1)
+                self.assertEqual(
+                    extraction_warnings[0].message,
+                    "unable to read contents of encrypted ZIP archive entry",
+                )
+                self.assertEqual(extraction_warnings[0].path_spec, path_spec)
+
+            finally:
+                storage_writer.Close()
 
     def testProcessPathSpecDMG(self):
         """Tests the ProcessPathSpec function on a DMG image."""
