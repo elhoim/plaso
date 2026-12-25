@@ -14,8 +14,8 @@ from plaso.cli import tools
 from plaso.cli import views
 from plaso.cli.helpers import manager as helpers_manager
 from plaso.containers import counts
-from plaso.containers import events
 from plaso.containers import event_sources
+from plaso.containers import events
 from plaso.containers import reports
 from plaso.containers import warnings
 from plaso.engine import path_helper
@@ -1329,7 +1329,7 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
 
                 json_string = (
                     json_serializer.JSONAttributeContainerSerializer.WriteSerialized(
-                        configuration.system_configuration
+                        configuration
                     )
                 )
                 self._output_writer.Write(f'"system_configuration": {json_string:s}')
@@ -1451,7 +1451,9 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
                         source
                     )
                 )
-                self._output_writer.Write(f'"source": {json_string:s}')
+                identifier = source.GetIdentifier()
+                identifier_string = identifier.CopyToString()
+                self._output_writer.Write(f'"{identifier_string:s}": {json_string:s}')
 
             elif self._output_format in ("markdown", "text"):
                 if self._verbose or "sources" in self._sections:
