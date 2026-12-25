@@ -26,6 +26,7 @@ jsonl | Parser for JSON-L log files.
 lnk | Parser for Windows Shortcut (LNK) files.
 locate_database | Parser for Locate database file (updatedb).
 mac_keychain | Parser for MacOS keychain database files.
+mbox | Parser for mbox mailbox files.
 mcafee_protection | Parser for McAfee Anti-Virus access protection log files.
 mft | Parser for NTFS $MFT metadata files.
 msiecf | Parser for Microsoft Internet Explorer (MSIE) 4 - 9 cache (index.dat) files.

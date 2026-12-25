@@ -1104,6 +1104,12 @@ attribute_mappings:
   description: 'Added Time'
 place_holder_event: true
 ---
+data_type: 'mbox:message'
+attribute_mappings:
+- name: 'sent_time'
+  description: 'Sent Time'
+place_holder_event: true
+---
 data_type: 'microsoft365:audit_log:entry'
 attribute_mappings:
 - name: 'recorded_time'
