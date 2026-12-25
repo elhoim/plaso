@@ -19,6 +19,7 @@ from plaso.engine import path_filters
 from plaso.engine import processing_status
 from plaso.engine import profilers
 from plaso.engine import yaml_filter_file
+from plaso.lib import definitions
 from plaso.lib import errors
 from plaso.preprocessors import manager as preprocess_manager
 from plaso.preprocessors import mediator as preprocess_mediator
@@ -192,6 +193,7 @@ class BaseEngine:
         artifact_filter_names=None,
         filter_file_path=None,
         enable_artifacts_map=False,
+        system_configurations=None,
     ):
         """Builds collection filters from artifacts or filter file if available.
 
@@ -205,6 +207,9 @@ class BaseEngine:
           filter_file_path (Optional[str]): path of filter file.
           enable_artifacts_map (Optional[bool]): True if the artifacts path map
               should be generated. Defaults to False.
+          system_configurations (Optional[list[SystemConfigurationArtifact]]):
+              system configurations, whose operating systems are used to skip
+              artifact definitions that do not support them.
 
         Raises:
           InvalidFilter: if no valid file system find specifications are built.
@@ -215,6 +220,12 @@ class BaseEngine:
             names = ", ".join(artifact_filter_names)
             logger.debug(f"building find specification based on artifacts: {names:s}")
 
+            operating_systems = {
+                system_configuration.operating_system
+                or definitions.OPERATING_SYSTEM_FAMILY_UNKNOWN
+                for system_configuration in system_configurations or []
+            }
+
             filters_helper = artifact_filters.ArtifactDefinitionsFiltersHelper(
                 self._artifacts_registry
             )
@@ -223,6 +234,7 @@ class BaseEngine:
                 environment_variables=environment_variables,
                 user_accounts=user_accounts,
                 enable_artifacts_map=enable_artifacts_map,
+                operating_systems=operating_systems,
             )
 
             # If the user selected Windows Registry artifacts we have to ensure

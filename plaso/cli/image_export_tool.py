@@ -458,8 +458,6 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
                 logger.error(f"Unable to preprocess with error: {exception!s}")
 
         # TODO: use system_configurations instead of knowledge base
-        _ = system_configurations
-
         environment_variables = (
             extraction_engine.knowledge_base.GetEnvironmentVariables()
         )
@@ -472,6 +470,7 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
                 artifact_filter_names=artifact_filters,
                 filter_file_path=filter_file,
                 enable_artifacts_map=self._enable_artifacts_map,
+                system_configurations=system_configurations,
             )
         except errors.InvalidFilter as exception:
             raise errors.BadConfigOption(

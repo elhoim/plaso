@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the artifacts file filter functions."""
 
+import io
 import os
 import unittest
 
@@ -18,6 +19,7 @@ from dfwinreg import registry_searcher as dfwinreg_registry_searcher
 
 from plaso.containers import artifacts
 from plaso.engine import artifact_filters
+from plaso.lib import definitions
 
 from tests import test_lib as shared_test_lib
 
@@ -274,6 +276,89 @@ class ArtifactDefinitionsFiltersHelperTest(shared_test_lib.BaseTestCase):
         self.assertEqual(
             test_filters_helper.file_system_artifact_names, {"TestAliasedFiles"}
         )
+
+    def testBuildFindSpecsWithOperatingSystems(self):
+        """Tests the BuildFindSpecs function with operating systems."""
+        registry = artifacts_registry.ArtifactDefinitionsRegistry()
+        reader = artifacts_reader.YamlArtifactsReader()
+
+        file_object = io.StringIO(
+            "name: TestLinuxFile\n"
+            "doc: Definition that supports a single operating system.\n"
+            "sources:\n"
+            "- type: FILE\n"
+            "  attributes: {paths: ['/linux']}\n"
+            "supported_os: [Linux]\n"
+            "---\n"
+            "name: TestESXiFile\n"
+            "doc: Definition that supports an operating system that is not detected.\n"
+            "sources:\n"
+            "- type: FILE\n"
+            "  attributes: {paths: ['/esxi']}\n"
+            "supported_os: [ESXi]\n"
+            "---\n"
+            "name: TestAnyFile\n"
+            "doc: Definition without supported operating systems.\n"
+            "sources:\n"
+            "- type: FILE\n"
+            "  attributes: {paths: ['/any']}\n"
+            "---\n"
+            "name: TestSources\n"
+            "doc: Definition with sources that support different operating systems.\n"
+            "sources:\n"
+            "- type: FILE\n"
+            "  attributes: {paths: ['/source_darwin']}\n"
+            "  supported_os: [Darwin]\n"
+            "- type: FILE\n"
+            "  attributes: {paths: ['/source_windows']}\n"
+            "  supported_os: [Windows]\n"
+            "supported_os: [Darwin, Windows]\n"
+            "---\n"
+            "name: TestGroup\n"
+            "doc: Group.\n"
+            "sources:\n"
+            "- type: ARTIFACT_GROUP\n"
+            "  attributes:\n"
+            "    names: [TestLinuxFile, TestESXiFile, TestAnyFile, TestSources]\n"
+        )
+        for definition in reader.ReadFileObject(file_object):
+            registry.RegisterDefinition(definition)
+
+        all_locations = ["any", "esxi", "linux", "source_darwin", "source_windows"]
+
+        for operating_systems, expected_locations in (
+            (None, all_locations),
+            (set(), all_locations),
+            ({definitions.OPERATING_SYSTEM_FAMILY_UNKNOWN}, all_locations),
+            ({definitions.OPERATING_SYSTEM_FAMILY_LINUX}, ["any", "esxi", "linux"]),
+            (
+                {definitions.OPERATING_SYSTEM_FAMILY_MACOS},
+                ["any", "esxi", "source_darwin"],
+            ),
+            (
+                {definitions.OPERATING_SYSTEM_FAMILY_WINDOWS_NT},
+                ["any", "esxi", "source_windows"],
+            ),
+            (
+                {
+                    definitions.OPERATING_SYSTEM_FAMILY_LINUX,
+                    definitions.OPERATING_SYSTEM_FAMILY_WINDOWS_NT,
+                },
+                ["any", "esxi", "linux", "source_windows"],
+            ),
+        ):
+            test_filters_helper = artifact_filters.ArtifactDefinitionsFiltersHelper(
+                registry
+            )
+            test_filters_helper.BuildFindSpecs(
+                ["TestGroup"], operating_systems=operating_systems
+            )
+
+            locations = sorted(
+                find_spec._location_segments[0]
+                for find_spec in test_filters_helper.file_system_find_specs
+            )
+            self.assertEqual(locations, expected_locations)
 
     def testBuildFindSpecsWithUndefinedName(self):
         """Tests the BuildFindSpecs function with an undefined name."""
