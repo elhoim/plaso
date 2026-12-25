@@ -259,6 +259,8 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
                 )
                 if message_body:
                     self._command_history.append(message_body)
+                    # Commands after a footer are from a transcript that was appended.
+                    self._has_footer = False
 
             elif key == "separator_line":
                 event_data = copy.deepcopy(self._event_data)
@@ -279,12 +281,12 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
                     return
 
                 # The footer starts with a line that contains "Windows PowerShell"
-                # such as "Windows PowerShell transcript end", followed by the end
-                # time, which is not a command start time.
+                # such as "Windows PowerShell transcript end". The header of
+                # an appended transcript starts with a similar line.
                 if "Windows PowerShell" in message_body:
                     self._has_footer = True
 
-                elif ":" in message_body and not self._has_footer:
+                elif ":" in message_body:
                     date_time_structure = message_body.rsplit(":", maxsplit=1)[
                         -1
                     ].strip()

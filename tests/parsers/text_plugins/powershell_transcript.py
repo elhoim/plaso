@@ -261,6 +261,34 @@ class PowerShellTranscriptLogTextPluginTest(test_lib.TextPluginTestCase):
 
         self.assertIsNotNone(plugin._event_data.start_time)
 
+    def testParseRecordWithAppendedTranscript(self):
+        """Tests the _ParseRecord function with a transcript after a footer."""
+        # pylint: disable=protected-access
+        plugin = powershell_transcript.PowerShellTranscriptLogTextPlugin()
+        plugin._event_data = powershell_transcript.PowerShellTranscriptLogEventData()
+
+        for line in (
+            "Windows PowerShell transcript end\n",
+            "End time: 20230402101530\n",
+            "Windows PowerShell transcript start\n",
+            "Start time: 20230402111530\n",
+        ):
+            structure = plugin._LOG_LINE.parse_string(line)
+            plugin._ParseRecord(None, "log_line", structure)
+
+        self.assertTrue(plugin._has_footer)
+        self.assertEqual(
+            plugin._event_data.start_time.CopyToDateTimeString(),
+            "2023-04-02 11:15:30",
+        )
+
+        plugin._in_command_history = True
+
+        structure = plugin._LOG_LINE.parse_string("PS C:\\Users\\user> whoami\n")
+        plugin._ParseRecord(None, "log_line", structure)
+
+        self.assertFalse(plugin._has_footer)
+
 
 if __name__ == "__main__":
     unittest.main()
