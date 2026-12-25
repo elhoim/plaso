@@ -485,6 +485,46 @@ class EventDataTimelinerTest(test_lib.EngineTestCase):
 
         self.assertEqual(event_data_timeliner.number_of_produced_events, 0)
 
+    def testHasDateLessValues(self):
+        """Tests the HasDateLessValues function."""
+        event_data_timeliner = timeliner.EventDataTimeliner(
+            data_location=shared_test_lib.TEST_DATA_PATH
+        )
+        event_data = TestEventData1()
+        self.assertFalse(event_data_timeliner.HasDateLessValues(event_data))
+
+        date_time = dfdatetime_time_elements.TimeElements(
+            time_elements_tuple=(2010, 8, 12, 20, 6, 31)
+        )
+        event_data.access_time = date_time
+        self.assertFalse(event_data_timeliner.HasDateLessValues(event_data))
+
+        date_time = dfdatetime_time_elements.TimeElements(
+            is_delta=True, time_elements_tuple=(0, 8, 12, 20, 6, 31)
+        )
+        event_data.access_time = date_time
+        self.assertTrue(event_data_timeliner.HasDateLessValues(event_data))
+
+        event_data.access_time = [date_time]
+        self.assertTrue(event_data_timeliner.HasDateLessValues(event_data))
+
+    def testReset(self):
+        """Tests the Reset function."""
+        event_data_timeliner = timeliner.EventDataTimeliner(
+            data_location=shared_test_lib.TEST_DATA_PATH
+        )
+        event_data_timeliner._base_dates = {"event_data_stream.1": (2012, 0, 0)}
+        event_data_timeliner.data_types_counter["total"] = 1
+        event_data_timeliner.event_labels_counter["total"] = 1
+        event_data_timeliner.parsers_counter["total"] = 1
+
+        event_data_timeliner.Reset()
+
+        self.assertEqual(event_data_timeliner._base_dates, {})
+        self.assertEqual(len(event_data_timeliner.data_types_counter), 0)
+        self.assertEqual(len(event_data_timeliner.event_labels_counter), 0)
+        self.assertEqual(len(event_data_timeliner.parsers_counter), 0)
+
     def testSetPreferredTimeZone(self):
         """Tests the SetPreferredTimeZone function."""
         event_data_timeliner = timeliner.EventDataTimeliner(

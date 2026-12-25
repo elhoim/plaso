@@ -11,11 +11,14 @@ from dfvfs.helpers import file_system_searcher
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 
+from plaso.containers import counts
 from plaso.containers import event_sources
+from plaso.containers import events
 from plaso.containers import sessions
 from plaso.containers import warnings
 from plaso.lib import definitions
 from plaso.engine import configurations
+from plaso.engine import timeliner
 from plaso.multi_process import extraction_engine
 from plaso.multi_process import zeromq_queue
 from plaso.storage import factory as storage_factory
@@ -482,6 +485,28 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                     process.join()
 
                 test_engine._task_queue.Close(abort=True)
+
+    def testInternalMergeEventCount(self):
+        """Tests the _MergeEventCount function."""
+        # pylint: disable=protected-access
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        test_engine._event_data_timeliner = timeliner.EventDataTimeliner(
+            data_location=shared_test_lib.TEST_DATA_PATH
+        )
+        for _ in range(2):
+            for container in (
+                counts.DataTypeCount(name="test:fs:stat", number_of_events=2),
+                counts.EventLabelCount(label="recovered", number_of_events=3),
+                counts.ParserCount(name="filestat", number_of_events=4),
+            ):
+                self.assertTrue(test_engine._MergeEventCount(container))
+
+        self.assertFalse(test_engine._MergeEventCount(events.EventDataStream()))
+
+        event_data_timeliner = test_engine._event_data_timeliner
+        self.assertEqual(event_data_timeliner.data_types_counter["test:fs:stat"], 4)
+        self.assertEqual(event_data_timeliner.event_labels_counter["recovered"], 6)
+        self.assertEqual(event_data_timeliner.parsers_counter["filestat"], 8)
 
     def testInternalProcessEventSourcesWithFailedTask(self):
         """Tests the _ProcessEventSources function with a failed task."""

@@ -20,6 +20,26 @@ class SQLiteStorageWriter(writer.StorageWriter):
         self._written_event_data_index = 0
         self._written_event_source_index = 0
 
+    def CreateEventDataMerger(self, task_storage_reader, event_data_stream_numbers):
+        """Creates an event data merger.
+
+        Args:
+          task_storage_reader (SQLiteStorageReader): task storage reader.
+          event_data_stream_numbers (dict[int, int]): sequence numbers of the event
+              data streams in the session store per sequence number in the task store.
+
+        Returns:
+          SQLiteEventDataMerger: event data merger.
+
+        Raises:
+          OSError: when the storage writer is closed.
+        """
+        self._RaiseIfNotWritable()
+
+        return task_storage_reader.CreateEventDataMerger(
+            self._store, event_data_stream_numbers
+        )
+
     def GetFirstWrittenEventData(self):
         """Retrieves the first event data that was written after open.
 
@@ -119,7 +139,7 @@ class SQLiteStorageWriter(writer.StorageWriter):
         if self._store:
             raise OSError("Storage writer already opened.")
 
-        self._store = sqlite_file.SQLiteStorageFile()
+        self._store = sqlite_file.SQLiteStorageFile(storage_type=self._storage_type)
 
         if self._serializers_profiler:
             self._store.SetSerializersProfiler(self._serializers_profiler)

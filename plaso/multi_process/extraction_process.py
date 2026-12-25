@@ -4,6 +4,7 @@ from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver as path_spec_resolver
 
+from plaso.engine import timeliner
 from plaso.engine import worker
 from plaso.lib import definitions
 from plaso.lib import errors
@@ -48,6 +49,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         self._abort = False
         self._buffer_size = 0
         self._current_display_name = ""
+        self._event_data_timeliner = None
         self._extraction_worker = None
         self._file_system_cache = []
         self._number_of_consumed_sources = 0
@@ -80,6 +82,29 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             # recently file system object.
             self._file_system_cache.remove(file_system)
             self._file_system_cache.append(file_system)
+
+    def _CreateEventDataTimeliner(
+        self, processing_configuration, system_configurations
+    ):
+        """Creates an event data timeliner.
+
+        Args:
+          processing_configuration (ProcessingConfiguration): processing configuration.
+          system_configurations (list[SystemConfigurationArtifact]): system
+              configurations.
+
+        Returns:
+          EventDataTimeliner: event data timeliner.
+        """
+        event_data_timeliner = timeliner.EventDataTimeliner(
+            data_location=processing_configuration.data_location,
+            preferred_year=processing_configuration.preferred_year,
+            system_configurations=system_configurations,
+        )
+        event_data_timeliner.SetPreferredTimeZone(
+            processing_configuration.preferred_time_zone
+        )
+        return event_data_timeliner
 
     def _CreateParserMediator(
         self,
@@ -202,6 +227,15 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             self._system_configurations,
             self._windows_event_log_providers,
         )
+        # The foreman generates the events when Redis is used for the task storage.
+        if self._processing_configuration.task_storage_format == (
+            definitions.STORAGE_FORMAT_SQLITE
+        ):
+            self._event_data_timeliner = self._CreateEventDataTimeliner(
+                self._processing_configuration, self._system_configurations
+            )
+            self._parser_mediator.SetEventDataTimeliner(self._event_data_timeliner)
+
         # We need to initialize the parser and hasher objects after the process
         # has forked otherwise on Windows the "fork" will fail with
         # a PickleError for Python modules that cannot be pickled.
@@ -273,6 +307,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         self._StopProfiling()
         self._parser_mediator.StopProfiling()
 
+        self._event_data_timeliner = None
         self._extraction_worker = None
         self._file_system_cache = []
         self._parser_mediator = None
@@ -381,6 +416,10 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                 if self._abort:
                     break
 
+            if self._event_data_timeliner:
+                self._parser_mediator.TimelineDateLessEventData()
+                self._WriteEventCounters(task_storage_writer)
+
         finally:
             task.aborted = self._abort
             task_storage_writer.UpdateAttributeContainer(task)
@@ -402,6 +441,23 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             self._tasks_profiler.Sample(task, "processing_completed")
 
         logger.debug(f"Completed processing task: {task.identifier:s}.")
+
+    def _WriteEventCounters(self, task_storage_writer):
+        """Writes the event counters of a task to the task storage.
+
+        Args:
+          task_storage_writer (StorageWriter): task storage writer.
+        """
+        task_storage_writer.UpdateDataTypesCounter(
+            {}, self._event_data_timeliner.data_types_counter
+        )
+        task_storage_writer.UpdateParsersCounter(
+            {}, self._event_data_timeliner.parsers_counter
+        )
+        task_storage_writer.UpdateEventLabelsCounter(
+            {}, self._event_data_timeliner.event_labels_counter
+        )
+        self._event_data_timeliner.Reset()
 
     def SignalAbort(self):
         """Signals the process to abort."""

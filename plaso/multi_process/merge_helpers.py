@@ -2,6 +2,7 @@
 
 from plaso.containers import analysis_results
 from plaso.containers import artifacts
+from plaso.containers import counts
 from plaso.containers import event_sources
 from plaso.containers import events
 from plaso.containers import reports
@@ -125,3 +126,58 @@ class ExtractionTaskMergeHelper(BaseTaskMergeHelper):
         artifacts.WindowsEventLogMessageStringArtifact.CONTAINER_TYPE,
         artifacts.WindowsWevtTemplateEvent.CONTAINER_TYPE,
     )
+
+
+class TimelinedExtractionTaskMergeHelper(ExtractionTaskMergeHelper):
+    """Assists in merging attribute containers of a timelined extraction task.
+
+    The extraction worker process already generated the events of the event data. Event
+    data, events and event tags are merged by the event data merger.
+
+    Attributes:
+      event_data_merger (EventDataMerger): event data merger or None if not set.
+    """
+
+    _CONTAINER_TYPES = (
+        event_sources.EventSource.CONTAINER_TYPE,
+        events.EventDataStream.CONTAINER_TYPE,
+        events.DateLessLogHelper.CONTAINER_TYPE,
+        warnings.ExtractionWarning.CONTAINER_TYPE,
+        warnings.RecoveryWarning.CONTAINER_TYPE,
+        warnings.TimeliningWarning.CONTAINER_TYPE,
+        artifacts.WindowsEventLogMessageFileArtifact.CONTAINER_TYPE,
+        artifacts.WindowsEventLogMessageStringArtifact.CONTAINER_TYPE,
+        artifacts.WindowsWevtTemplateEvent.CONTAINER_TYPE,
+        counts.DataTypeCount.CONTAINER_TYPE,
+        counts.EventLabelCount.CONTAINER_TYPE,
+        counts.ParserCount.CONTAINER_TYPE,
+    )
+
+    def __init__(self, task_storage_reader, task_identifier):
+        """Initialize a helper for merging task related attribute containers.
+
+        Args:
+          task_storage_reader (StorageReader): task storage reader.
+          task_identifier (str): identifier of the task that is merged.
+        """
+        super().__init__(task_storage_reader, task_identifier)
+        self.event_data_merger = None
+
+    def CreateEventDataMerger(self, storage_writer):
+        """Creates the event data merger.
+
+        This method needs to be called after the event data streams were merged.
+
+        Args:
+          storage_writer (StorageWriter): storage writer to merge into.
+        """
+        event_data_stream_numbers = {}
+        for lookup_key, identifier in self._container_identifier_mappings.items():
+            container_type, _, sequence_number = lookup_key.partition(".")
+            if container_type == events.EventDataStream.CONTAINER_TYPE:
+                sequence_number = int(sequence_number, 10)
+                event_data_stream_numbers[sequence_number] = identifier.sequence_number
+
+        self.event_data_merger = storage_writer.CreateEventDataMerger(
+            self._task_storage_reader, event_data_stream_numbers
+        )

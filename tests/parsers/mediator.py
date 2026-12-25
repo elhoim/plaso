@@ -3,15 +3,19 @@
 
 import unittest
 
+from dfdatetime import time_elements as dfdatetime_time_elements
+
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver as path_spec_resolver
 
 from plaso.containers import event_sources
 from plaso.containers import events
+from plaso.engine import timeliner
 from plaso.parsers import mediator
 from plaso.storage.fake import writer as fake_writer
 
+from tests import test_lib as shared_test_lib
 from tests.parsers import test_lib
 
 
@@ -386,6 +390,58 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
         parser_mediator.SetStorageWriter(storage_writer)
 
         parser_mediator.SignalAbort()
+
+    def testTimelineDateLessEventData(self):
+        """Tests the TimelineDateLessEventData function."""
+        parser_mediator = mediator.ParserMediator()
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        parser_mediator.SetStorageWriter(storage_writer)
+        parser_mediator.SetEventDataTimeliner(
+            timeliner.EventDataTimeliner(data_location=shared_test_lib.TEST_DATA_PATH)
+        )
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_FAKE, location="/test.log"
+        )
+        event_data_stream = events.EventDataStream()
+        event_data_stream.path_spec = path_spec
+        parser_mediator.ProduceEventDataStream(event_data_stream)
+
+        for is_delta, year in ((False, 2010), (True, 0)):
+            event_data = events.EventData(data_type="test:fs:stat")
+            event_data.access_time = dfdatetime_time_elements.TimeElements(
+                is_delta=is_delta, time_elements_tuple=(year, 8, 12, 20, 6, 31)
+            )
+            parser_mediator.ProduceEventData(event_data)
+
+        # The event of the event data without a year is not generated until the
+        # date-less log helper is available.
+        number_of_events = storage_writer.GetNumberOfAttributeContainers("event")
+        self.assertEqual(number_of_events, 1)
+
+        date_less_log_helper = events.DateLessLogHelper()
+        date_less_log_helper.earliest_date = (2012, 3, 30)
+        date_less_log_helper.last_relative_date = (0, 0, 0)
+        parser_mediator.AddDateLessLogHelper(date_less_log_helper)
+
+        parser_mediator.TimelineDateLessEventData()
+
+        test_events = list(storage_writer.GetAttributeContainers("event"))
+        self.assertEqual(len(test_events), 2)
+        self.assertEqual(test_events[0].date_time.year, 2010)
+        self.assertEqual(test_events[1].date_time.year, 2012)
+
+        # Test that events are not generated again.
+        parser_mediator.TimelineDateLessEventData()
+
+        number_of_events = storage_writer.GetNumberOfAttributeContainers("event")
+        self.assertEqual(number_of_events, 2)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "timelining_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
 
 
 if __name__ == "__main__":

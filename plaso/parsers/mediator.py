@@ -56,10 +56,12 @@ class ParserMediator:
         self._event_data_stream = None
         self._event_data_stream_hash_attributes = None
         self._event_data_stream_identifier = None
+        self._event_data_timeliner = None
         self._extract_winevt_resources = True
         self._extract_winreg_binary_values = False
         self._file_entry = None
         self._format_checks_cpu_time_profiler = None
+        self._has_date_less_event_data = False
         self._language_tag = None
         self._last_event_data_hash = None
         self._last_event_data_identifier = None
@@ -204,6 +206,27 @@ class ParserMediator:
             return None
 
         return self._environment_variables_per_path_spec.get(path_spec.parent)
+
+    def _TimelineEventData(self, event_data, event_data_stream):
+        """Generates events from event data.
+
+        Args:
+          event_data (EventData): event data.
+          event_data_stream (EventDataStream): event data stream or None if not
+              available.
+        """
+        try:
+            self._event_data_timeliner.ProcessEventData(
+                self._storage_writer, event_data, event_data_stream
+            )
+
+        # All exceptions need to be caught here to prevent a value that cannot be
+        # timelined from stopping the parser.
+        except Exception as exception:  # pylint: disable=broad-except
+            self.ProduceWarning(
+                f"unable to timeline event data with error: {exception!s}",
+                path_spec=getattr(event_data_stream, "path_spec", None),
+            )
 
     def AddDateLessLogHelper(self, date_less_log_helper):
         """Adds a date-less log helper.
@@ -533,6 +556,12 @@ class ParserMediator:
         self._storage_writer.AddAttributeContainer(event_data)
         self._number_of_event_data += 1
 
+        if self._event_data_timeliner:
+            if self._event_data_timeliner.HasDateLessValues(event_data):
+                self._has_date_less_event_data = True
+            else:
+                self._TimelineEventData(event_data, self._event_data_stream)
+
         self.last_activity_timestamp = time.time()
 
     def ProduceEventDataStream(self, event_data_stream):
@@ -743,6 +772,15 @@ class ParserMediator:
         self._language_tag = language_tag
         self._lcid = lcid
 
+    def SetEventDataTimeliner(self, event_data_timeliner):
+        """Sets the event data timeliner.
+
+        Args:
+          event_data_timeliner (EventDataTimeliner): event data timeliner, which is
+              used to generate events when event data is produced.
+        """
+        self._event_data_timeliner = event_data_timeliner
+
     def SetStorageWriter(self, storage_writer):
         """Sets the storage writer.
 
@@ -750,6 +788,8 @@ class ParserMediator:
           storage_writer (StorageWriter): storage writer.
         """
         self._storage_writer = storage_writer
+
+        self._has_date_less_event_data = False
 
         # Reset the last event data information. Each storage file should
         # contain event data for their events.
@@ -817,3 +857,37 @@ class ParserMediator:
             self._parsers_memory_profiler = None
 
         self._process_information = None
+
+    def TimelineDateLessEventData(self):
+        """Generates events from event data without a full date.
+
+        This method needs to be called after the event data and date-less log helpers of
+        all file entries were written to the storage.
+        """
+        if not self._has_date_less_event_data:
+            return
+
+        for event_data in self._storage_writer.GetAttributeContainers(
+            events.EventData.CONTAINER_TYPE
+        ):
+            if self._abort:
+                break
+
+            if not self._event_data_timeliner.HasDateLessValues(event_data):
+                continue
+
+            event_data_stream = None
+            event_data_stream_identifier = event_data.GetEventDataStreamIdentifier()
+            if event_data_stream_identifier:
+                event_data_stream = (
+                    self._storage_writer.GetAttributeContainerByIdentifier(
+                        events.EventDataStream.CONTAINER_TYPE,
+                        event_data_stream_identifier,
+                    )
+                )
+
+            self._TimelineEventData(event_data, event_data_stream)
+
+            self.last_activity_timestamp = time.time()
+
+        self._has_date_less_event_data = False

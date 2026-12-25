@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the multi-processing worker process."""
 
+import os
 import unittest
 
 from dfvfs.lib import definitions as dfvfs_definitions
@@ -14,6 +15,8 @@ from plaso.lib import definitions
 from plaso.multi_process import extraction_process
 from plaso.multi_process import plaso_queue
 from plaso.multi_process import zeromq_queue
+from plaso.parsers import mediator as parsers_mediator
+from plaso.storage import factory as storage_factory
 
 from tests import test_lib as shared_test_lib
 from tests.multi_process import test_lib
@@ -181,6 +184,72 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
             )
             task = tasks.Task(session_identifier=session.identifier)
             test_process._ProcessTask(task)
+
+    def testProcessTaskWithEventDataTimeliner(self):
+        """Tests the _ProcessTask function with an event data timeliner."""
+        test_file_path = self._GetTestFilePath(["syslog", "syslog"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+        session = sessions.Session()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            os.mkdir(os.path.join(temp_directory, "processed"))
+
+            configuration = configurations.ProcessingConfiguration()
+            configuration.data_location = shared_test_lib.DATA_PATH
+            configuration.preferred_year = 2016
+            configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+            configuration.task_storage_path = temp_directory
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                None, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._parser_mediator = parsers_mediator.ParserMediator()
+            test_process._event_data_timeliner = test_process._CreateEventDataTimeliner(
+                configuration, []
+            )
+            test_process._parser_mediator.SetEventDataTimeliner(
+                test_process._event_data_timeliner
+            )
+            test_process._extraction_worker = worker.EventExtractionWorker(
+                parser_filter_expression="filestat,text/syslog_traditional"
+            )
+            for _ in range(2):
+                task = tasks.Task(session_identifier=session.identifier)
+                task.path_specs = [path_spec]
+
+                test_process._ProcessTask(task)
+
+                storage_reader = storage_factory.StorageFactory.CreateTaskStorageReader(
+                    definitions.STORAGE_FORMAT_SQLITE,
+                    task,
+                    os.path.join(
+                        temp_directory, "processed", f"{task.identifier:s}.plaso"
+                    ),
+                )
+                try:
+                    number_of_events = storage_reader.GetNumberOfAttributeContainers(
+                        "event"
+                    )
+                    number_of_warnings = storage_reader.GetNumberOfAttributeContainers(
+                        "timelining_warning"
+                    )
+                    parsers_counter = {
+                        parser_count.name: parser_count.number_of_events
+                        for parser_count in storage_reader.GetAttributeContainers(
+                            "parser_count"
+                        )
+                    }
+                finally:
+                    storage_reader.Close()
+
+                self.assertEqual(number_of_warnings, 0)
+                self.assertEqual(parsers_counter["total"], number_of_events)
+                self.assertGreater(parsers_counter["filestat"], 0)
+                self.assertGreater(parsers_counter["syslog_traditional"], 0)
 
     def testProcessTaskWithMultiplePathSpecs(self):
         """Tests the _ProcessTask function with multiple path specifications."""
