@@ -355,16 +355,19 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
         test_engine = output_engine.OutputAndFormattingMultiProcessEngine(
             number_of_worker_processes=number_of_worker_processes
         )
-        test_engine._MINIMUM_EVENTS_FOR_WORKER_PROCESSES = 1
-        test_engine._WORKER_OUTPUT_BUFFER_SIZE = 16
-        test_engine._WORKER_TASK_SIZE = 2
         test_engine.SetStatusUpdateInterval(0.01)
 
         statuses = []
         storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(path)
         try:
             # The test events use the default message formatter.
-            with mock.patch.object(test_engine, "_ReadMessageFormatters"):
+            with mock.patch.multiple(
+                test_engine,
+                _MINIMUM_EVENTS_FOR_WORKER_PROCESSES=1,
+                _ReadMessageFormatters=mock.DEFAULT,
+                _WORKER_OUTPUT_BUFFER_SIZE=16,
+                _WORKER_TASK_SIZE=2,
+            ):
                 test_engine.ExportEvents(
                     storage_reader,
                     output_module,
