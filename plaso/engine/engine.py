@@ -389,8 +389,6 @@ class BaseEngine:
           list[SystemConfigurationArtifact]: system configurations found in
               the source.
         """
-        mediator = preprocess_mediator.PreprocessMediator(storage_writer)
-
         detected_operating_systems = []
         system_configurations = []
         for path_spec in file_system_path_specs:
@@ -402,15 +400,16 @@ class BaseEngine:
                 logger.error(exception)
                 continue
 
+            # Use a mediator per volume so that values do not carry over to
+            # the next volume.
+            mediator = preprocess_mediator.PreprocessMediator(storage_writer)
+
             preprocess_manager.PreprocessPluginsManager.RunPlugins(
                 self._artifacts_registry, file_system, mount_point, mediator
             )
 
             operating_system = mediator.GetValue("operating_system")
             if not operating_system:
-                # Make sure values found on this volume do not carry over to
-                # the next volume.
-                mediator.Reset()
                 continue
 
             detected_operating_systems.append(operating_system)
@@ -441,8 +440,6 @@ class BaseEngine:
                 system_configuration.time_zone = mediator.time_zone.zone
 
             system_configurations.append(system_configuration)
-
-            mediator.Reset()
 
         if system_configurations:
             # TODO: kept for backwards compatibility.

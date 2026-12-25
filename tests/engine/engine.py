@@ -25,20 +25,30 @@ from tests import test_lib as shared_test_lib
 class TestEngine(engine.BaseEngine):
     """Class that defines the processing engine for testing."""
 
-    def __init__(self):
-        """Initialize a test engine object."""
-        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
-        test_file_path = shared_test_lib.GetTestFilePath(["SOFTWARE"])
-        file_system_builder.AddFileReadData(
-            "/Windows/System32/config/SOFTWARE", test_file_path
-        )
-        test_file_path = shared_test_lib.GetTestFilePath(["SYSTEM"])
-        file_system_builder.AddFileReadData(
-            "/Windows/System32/config/SYSTEM", test_file_path
-        )
+    def __init__(self, file_systems=None):
+        """Initialize a test engine object.
+
+        Args:
+          file_systems (Optional[dict[str, dfvfs.FileSystem]]): file systems per
+              volume location, where None represents a single Windows file system
+              that is used for every location.
+        """
+        file_system = None
+        if file_systems is None:
+            file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+            test_file_path = shared_test_lib.GetTestFilePath(["SOFTWARE"])
+            file_system_builder.AddFileReadData(
+                "/Windows/System32/config/SOFTWARE", test_file_path
+            )
+            test_file_path = shared_test_lib.GetTestFilePath(["SYSTEM"])
+            file_system_builder.AddFileReadData(
+                "/Windows/System32/config/SYSTEM", test_file_path
+            )
+            file_system = file_system_builder.file_system
 
         super().__init__()
-        self._file_system = file_system_builder.file_system
+        self._file_system = file_system
+        self._file_systems = file_systems
         self._mount_point = path_spec_factory.Factory.NewPathSpec(
             dfvfs_definitions.TYPE_INDICATOR_FAKE, location="/"
         )
@@ -61,41 +71,10 @@ class TestEngine(engine.BaseEngine):
                 searcher (FileSystemSearcher) to indicate the base location of
                 the file system
         """
-        return self._file_system, self._mount_point
+        if self._file_systems is None:
+            return self._file_system, self._mount_point
 
-
-class MultiVolumeTestEngine(engine.BaseEngine):
-    """Class that defines a processing engine with multiple volumes for testing."""
-
-    def __init__(self, file_systems):
-        """Initialize a test engine object.
-
-        Args:
-          file_systems (dict[str, dfvfs.FileSystem]): file systems per volume
-              location.
-        """
-        super().__init__()
-        self._file_systems = file_systems
-        self._mount_point = path_spec_factory.Factory.NewPathSpec(
-            dfvfs_definitions.TYPE_INDICATOR_FAKE, location="/"
-        )
-
-    def GetSourceFileSystem(self, file_system_path_spec, resolver_context=None):
-        """Retrieves the file system of the source.
-
-        Args:
-          file_system_path_spec (dfvfs.PathSpec): path specifications of
-              the source file system to process.
-          resolver_context (dfvfs.Context): resolver context.
-
-        Returns:
-          tuple: containing:
-
-            dfvfs.FileSystem: file system
-            path.PathSpec: mount point path specification.
-        """
-        location = getattr(file_system_path_spec, "location", None)
-        return self._file_systems[location], self._mount_point
+        return self._file_systems[file_system_path_spec.location], self._mount_point
 
 
 class BaseEngineTest(shared_test_lib.BaseTestCase):
@@ -361,7 +340,7 @@ class BaseEngineTest(shared_test_lib.BaseTestCase):
         file_system_builder.AddFile("/etc/hostname", b"plaso.example.com\n")
         second_file_system = file_system_builder.file_system
 
-        test_engine = MultiVolumeTestEngine(
+        test_engine = TestEngine(
             {"/volume1": first_file_system, "/volume2": second_file_system}
         )
         test_engine.BuildArtifactsRegistry(test_artifacts_path, None)
@@ -388,25 +367,20 @@ class BaseEngineTest(shared_test_lib.BaseTestCase):
 
     def testPreprocessSourceWithMultipleOperatingSystems(self):
         """Tests the PreprocessSource function with multiple operating systems."""
-        test_file_path = self._GetTestFilePath(["SOFTWARE"])
-        self._SkipIfPathNotExists(test_file_path)
-
-        test_file_path = self._GetTestFilePath(["SYSTEM"])
-        self._SkipIfPathNotExists(test_file_path)
-
         test_artifacts_path = shared_test_lib.GetTestFilePath(["artifacts"])
         self._SkipIfPathNotExists(test_artifacts_path)
 
         # The first volume contains a Windows operating system and the second
         # volume contains a Linux operating system.
-        windows_test_engine = TestEngine()
-        first_file_system = windows_test_engine._file_system
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/Windows/System32/ntoskrnl.exe", b"")
+        first_file_system = file_system_builder.file_system
 
         file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
         file_system_builder.AddFile("/etc/hostname", b"plaso.example.com\n")
         second_file_system = file_system_builder.file_system
 
-        test_engine = MultiVolumeTestEngine(
+        test_engine = TestEngine(
             {"/volume1": first_file_system, "/volume2": second_file_system}
         )
         test_engine.BuildArtifactsRegistry(test_artifacts_path, None)
