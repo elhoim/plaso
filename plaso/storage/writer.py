@@ -39,6 +39,7 @@ class StorageWriter(reader.StorageReader):
         self._attribute_containers_counter = collections.Counter()
         self._event_tag_per_event_identifier = collections.OrderedDict()
         self._storage_type = storage_type
+        self._tagged_event_sequence_numbers = None
 
     def _CacheEventTagByEventIdentifier(self, event_tag, event_identifier):
         """Caches a specific event tag.
@@ -73,6 +74,11 @@ class StorageWriter(reader.StorageReader):
 
         event_tag = self._event_tag_per_event_identifier.get(lookup_key)
         if not event_tag:
+            # Note that the store commits event tags that were added before it can be
+            # queried, hence only query the store if there is an event tag.
+            if not self._HasEventTag(event_identifier):
+                return None
+
             generator = self._store.GetAttributeContainers(
                 self._CONTAINER_TYPE_EVENT_TAG,
                 filter_expression=f'_event_identifier == "{lookup_key:s}"',
@@ -93,6 +99,25 @@ class StorageWriter(reader.StorageReader):
             self._event_tag_per_event_identifier.move_to_end(lookup_key, last=False)
 
         return event_tag
+
+    def _HasEventTag(self, event_identifier):
+        """Determines if an event has an event tag.
+
+        Args:
+          event_identifier (AttributeContainerIdentifier): event identifier.
+
+        Returns:
+          bool: True if the event has an event tag.
+        """
+        if self._tagged_event_sequence_numbers is None:
+            self._tagged_event_sequence_numbers = {
+                event_tag.GetEventIdentifier().sequence_number
+                for event_tag in self._store.GetAttributeContainers(
+                    self._CONTAINER_TYPE_EVENT_TAG
+                )
+            }
+
+        return event_identifier.sequence_number in self._tagged_event_sequence_numbers
 
     def _RaiseIfNotWritable(self):
         """Raises if the storage writer is not writable.
@@ -136,6 +161,7 @@ class StorageWriter(reader.StorageReader):
             self.AddAttributeContainer(event_tag)
 
             self._CacheEventTagByEventIdentifier(event_tag, event_identifier)
+            self._tagged_event_sequence_numbers.add(event_identifier.sequence_number)
 
         else:
             if not set(existing_event_tag.labels).issubset(event_tag.labels):
@@ -156,6 +182,8 @@ class StorageWriter(reader.StorageReader):
 
         self._store.Close()
         self._store = None
+
+        self._tagged_event_sequence_numbers = None
 
     @abc.abstractmethod
     def GetFirstWrittenEventData(self):
