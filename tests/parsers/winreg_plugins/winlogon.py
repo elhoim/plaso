@@ -256,11 +256,11 @@ class WinlogonPluginTest(test_lib.RegistryPluginTestCase):
         )
         secret_malware_key.AddValue(registry_value)
 
-        value_data = "secretEventSmartCardLogonNotify".encode("utf_16_le")
+        value_data = b"\x01\x00\x00\x00"
         registry_value = dfwinreg_fake.FakeWinRegistryValue(
             "SmartCardLogonNotify",
             data=value_data,
-            data_type=dfwinreg_definitions.REG_SZ,
+            data_type=dfwinreg_definitions.REG_DWORD,
         )
         secret_malware_key.AddValue(registry_value)
 
@@ -311,7 +311,7 @@ class WinlogonPluginTest(test_lib.RegistryPluginTestCase):
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
         )
-        self.assertEqual(number_of_event_data, 14)
+        self.assertEqual(number_of_event_data, 13)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
@@ -348,8 +348,8 @@ class WinlogonPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3)
         self.CheckEventData(event_data, expected_event_values)
 
-    def testProcessWithUnsupportedHandlerDataType(self):
-        """Tests the Process function with an unsupported handler data type."""
+    def testProcessWithUnsupportedDataType(self):
+        """Tests the Process function with unsupported value data types."""
         filetime = dfdatetime_filetime.Filetime()
         filetime.CopyFromDateTimeString("2013-01-30 10:47:57")
         registry_key = dfwinreg_fake.FakeWinRegistryKey(
@@ -359,6 +359,12 @@ class WinlogonPluginTest(test_lib.RegistryPluginTestCase):
             offset=153,
             relative_key_path="Microsoft\\Windows NT\\CurrentVersion",
         )
+
+        value_data = b"\x01\x00\x00\x00"
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "Shell", data=value_data, data_type=dfwinreg_definitions.REG_DWORD
+        )
+        registry_key.AddValue(registry_value)
 
         notify_key_name = "Notify"
         notify_key = dfwinreg_fake.FakeWinRegistryKey(notify_key_name)
@@ -405,7 +411,7 @@ class WinlogonPluginTest(test_lib.RegistryPluginTestCase):
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
         )
-        self.assertEqual(number_of_warnings, 2)
+        self.assertEqual(number_of_warnings, 3)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "recovery_warning"
