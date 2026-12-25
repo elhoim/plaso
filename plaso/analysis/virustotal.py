@@ -16,7 +16,7 @@ class VirusTotalAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
     """An analysis plugin for looking up hashes in VirusTotal."""
 
     # TODO: Check if there are other file types worth checking VirusTotal for.
-    DATA_TYPES = frozenset(["pe", "pe:compilation:compilation_time"])
+    DATA_TYPES = frozenset(["pe_coff:dll_import", "pe_coff:file", "pe_coff:resource"])
 
     NAME = "virustotal"
 
@@ -143,11 +143,12 @@ class VirusTotalAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
         Returns:
           str: URL parameter with the partially redacted API key.
         """
+        prefix = match.group(1)
         api_key = match.group(2)
         if len(api_key) <= 12:
-            return f"{match.group(1):s}[redacted]"
+            return f"{prefix:s}[redacted]"
 
-        return f"{match.group(1):s}{api_key[:4]:s}...{api_key[-4:]:s}"
+        return f"{prefix:s}{api_key[:4]:s}...{api_key[-4:]:s}"
 
     def SetAPIKey(self, api_key):
         """Sets the VirusTotal API key to use in queries.
