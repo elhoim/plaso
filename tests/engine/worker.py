@@ -32,6 +32,99 @@ from tests.analyzers import manager as analyzers_manager_test
 from tests import test_lib as shared_test_lib
 
 
+class _TestEventExtractionWorkerWithoutInMemorySize(worker.EventExtractionWorker):
+    """Event extraction worker for testing that reads no data stream into memory."""
+
+    _MAXIMUM_IN_MEMORY_SIZE = 0
+
+
+class _TestFileEntry:
+    """File entry for testing."""
+
+    # pylint: disable=unused-argument
+
+    def __init__(self, file_object):
+        """Initializes a file entry for testing.
+
+        Args:
+          file_object (_TestFileIO): file-like object of the data streams.
+        """
+        super().__init__()
+        self._file_object = file_object
+
+    def GetFileObject(self, data_stream_name=""):
+        """Retrieves a file-like object of a data stream.
+
+        Args:
+          data_stream_name (Optional[str]): name of the data stream.
+
+        Returns:
+          _TestFileIO: file-like object.
+        """
+        return self._file_object
+
+
+class _TestFileIO:
+    """File-like object for testing of which the data cannot be read entirely."""
+
+    # pylint: disable=invalid-name,unused-argument
+
+    def __init__(self, error=None):
+        """Initializes a file-like object for testing.
+
+        Args:
+          error (Optional[Exception]): error to raise on read, where None represents
+              that incomplete data is returned.
+        """
+        super().__init__()
+        self._error = error
+        self._offset = 0
+
+    def get_offset(self):
+        """Retrieves the current offset.
+
+        Returns:
+          int: current offset.
+        """
+        return self._offset
+
+    def get_size(self):
+        """Retrieves the size.
+
+        Returns:
+          int: size.
+        """
+        return 16
+
+    def read(self, size=None):
+        """Reads data.
+
+        Args:
+          size (Optional[int]): number of bytes to read.
+
+        Returns:
+          bytes: incomplete data.
+
+        Raises:
+          BackEndError: if set as the error to raise.
+          OSError: if set as the error to raise.
+        """
+        self._offset = 10
+        if self._error:
+            raise self._error
+
+        return b"incomplete"
+
+    def seek(self, offset, whence=os.SEEK_SET):
+        """Seeks an offset.
+
+        Args:
+          offset (int): offset.
+          whence (Optional[int]): value that indicates how to interpret the offset.
+        """
+        self._offset = offset
+
+
 class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
     """Tests for the event extraction worker."""
 
@@ -323,22 +416,22 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
         self.assertIsNone(extraction_worker._OpenDataStream(file_entry, "bogus"))
 
         # A data stream larger than the maximum size should not be read.
-        with mock.patch.object(
-            extraction_worker, "_MAXIMUM_IN_MEMORY_SIZE", file_size - 1
-        ):
-            file_object = extraction_worker._OpenDataStream(file_entry, "")
-            self.assertNotIsInstance(file_object, memory_file_io.MemoryFileIO)
+        extraction_worker = _TestEventExtractionWorkerWithoutInMemorySize()
+
+        file_object = extraction_worker._OpenDataStream(file_entry, "")
+        self.assertNotIsInstance(file_object, memory_file_io.MemoryFileIO)
+
+    def testOpenDataStreamWithReadError(self):
+        """Tests the _OpenDataStream function with data that cannot be read."""
+        extraction_worker = worker.EventExtractionWorker()
 
         # A data stream that cannot be read entirely should be read by the analyzers
         # and parsers.
-        for keyword_arguments in (
-            {"return_value": b"incomplete"},
-            {"side_effect": OSError},
-            {"side_effect": dfvfs_errors.BackEndError},
-        ):
-            with mock.patch.object(file_object, "read", **keyword_arguments):
-                result = extraction_worker._OpenDataStream(file_entry, "")
+        for error in (None, OSError(), dfvfs_errors.BackEndError()):
+            file_object = _TestFileIO(error=error)
+            file_entry = _TestFileEntry(file_object)
 
+            result = extraction_worker._OpenDataStream(file_entry, "")
             self.assertIs(result, file_object)
             self.assertEqual(result.get_offset(), 0)
 
