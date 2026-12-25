@@ -61,6 +61,28 @@ class EventSourceHeapTest(shared_test_lib.BaseTestCase):
         self.assertEqual(len(event_source_heap), 1)
 
 
+class TestFileEntry:
+    """File entry for testing."""
+
+    def __init__(self, size=None):
+        """Initializes a file entry for testing.
+
+        Args:
+          size (Optional[int|Exception]): size or exception to raise when the size is
+              retrieved.
+        """
+        super().__init__()
+        self._size = size
+
+    @property
+    def size(self):
+        """int: size of the file entry."""
+        if isinstance(self._size, Exception):
+            raise self._size
+
+        return self._size
+
+
 class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
     """Tests for the task-based multi-process extraction engine."""
 
@@ -431,6 +453,25 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         )
 
         storage_writer.Close()
+
+    def testInternalGetTaskDataSize(self):
+        """Tests the _GetTaskDataSize function."""
+        # pylint: disable=protected-access
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+
+        file_entry = TestFileEntry(size=1234)
+        self.assertEqual(test_engine._GetTaskDataSize(file_entry), 1234)
+
+        file_entry = TestFileEntry(size=None)
+        self.assertEqual(test_engine._GetTaskDataSize(file_entry), 0)
+
+        # Test with a file entry of which the size cannot be determined.
+        file_entry = TestFileEntry(size=OSError("Unable to retrieve size"))
+        self.assertEqual(
+            test_engine._GetTaskDataSize(file_entry),
+            test_engine._MAXIMUM_TASK_DATA_SIZE,
+        )
 
     def testInternalCheckStatusWorkerProcessWithKilledWorker(self):
         """Tests the _CheckStatusWorkerProcess function with a killed worker."""
