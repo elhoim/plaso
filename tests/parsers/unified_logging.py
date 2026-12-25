@@ -7,6 +7,8 @@ import os
 import unittest
 import uuid
 
+import lz4.block
+
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver as path_spec_resolver
@@ -3967,6 +3969,70 @@ class TraceV3FileTest(shared_test_lib.BaseTestCase):
         program_counter = test_file._CalculateProgramCounter(tracepoint_data_object, 0)
         self.assertEqual(program_counter, 0x8008ECF707E9)
 
+    def testDecompressLZ4Data(self):
+        """Tests the _DecompressLZ4Data function."""
+        test_file = unified_logging.TraceV3File()
+
+        first_block = bytes(range(256)) * 4
+        second_block = b"uncompressed block"
+        third_block = first_block + second_block
+
+        first_compressed_data = lz4.block.compress(first_block, store_size=False)
+        first_compressed_block = b"".join(
+            [
+                b"bv41",
+                len(first_block).to_bytes(4, "little"),
+                len(first_compressed_data).to_bytes(4, "little"),
+                first_compressed_data,
+            ]
+        )
+        second_uncompressed_block = b"".join(
+            [b"bv4-", len(second_block).to_bytes(4, "little"), second_block]
+        )
+        # The data of the third block refers to data of the first and second block.
+        third_compressed_data = lz4.block.compress(
+            third_block, dict=first_block + second_block, store_size=False
+        )
+        third_compressed_block = b"".join(
+            [
+                b"bv41",
+                len(third_block).to_bytes(4, "little"),
+                len(third_compressed_data).to_bytes(4, "little"),
+                third_compressed_data,
+            ]
+        )
+        with self.assertRaises(lz4.block.LZ4BlockError):
+            lz4.block.decompress(
+                third_compressed_data, uncompressed_size=len(third_block)
+            )
+
+        # Test with a single compressed block.
+        uncompressed_data = test_file._DecompressLZ4Data(
+            first_compressed_block + b"bv4$", 0
+        )
+        self.assertEqual(uncompressed_data, first_block)
+
+        # Test with a single uncompressed block.
+        uncompressed_data = test_file._DecompressLZ4Data(
+            second_uncompressed_block + b"bv4$", 0
+        )
+        self.assertEqual(uncompressed_data, second_block)
+
+        # Test with multiple blocks.
+        compressed_data = b"".join(
+            [first_compressed_block, second_uncompressed_block, third_compressed_block]
+        )
+        uncompressed_data = test_file._DecompressLZ4Data(compressed_data + b"bv4$", 0)
+        self.assertEqual(uncompressed_data, first_block + second_block + third_block)
+
+        # Test with a missing end of LZ4 compressed stream marker.
+        with self.assertRaises(errors.ParseError):
+            test_file._DecompressLZ4Data(compressed_data, 0)
+
+        # Test with an unsupported block marker.
+        with self.assertRaises(errors.ParseError):
+            test_file._DecompressLZ4Data(first_compressed_block + b"bv42", 0)
+
     def testReadCatalog(self):
         """Tests the _ReadCatalog function."""
         test_file_path = "/private/var/db/Diagnostics/Signpost/0000000000000001.tracev3"
@@ -4019,6 +4085,53 @@ class TraceV3FileTest(shared_test_lib.BaseTestCase):
 
         chunk_header = test_file._ReadChunkHeader(file_object, 0x00000670)
         test_file._ReadChunkSet(file_object, 0x00000680, chunk_header, {})
+
+    def testReadChunkSetWithMultipleLZ4Blocks(self):
+        """Tests the _ReadChunkSet function with multiple LZ4 compressed blocks."""
+        test_file = unified_logging.TraceV3File()
+
+        # An oversize chunk that is stored across 2 LZ4 compressed blocks.
+        chunk_data = self._OVERSIZE_CHUNK_DATA
+        uncompressed_data = b"".join(
+            [
+                test_file._CHUNK_TAG_OVERSIZE.to_bytes(4, "little"),
+                bytes(4),
+                len(chunk_data).to_bytes(8, "little"),
+                chunk_data,
+            ]
+        )
+        compressed_data = []
+        for block in (uncompressed_data[:24], uncompressed_data[24:]):
+            compressed_block = lz4.block.compress(block, store_size=False)
+            compressed_data.extend(
+                [
+                    b"bv41",
+                    len(block).to_bytes(4, "little"),
+                    len(compressed_block).to_bytes(4, "little"),
+                    compressed_block,
+                ]
+            )
+        compressed_data.append(b"bv4$")
+        compressed_data = b"".join(compressed_data)
+
+        file_object = io.BytesIO(
+            b"".join(
+                [
+                    test_file._CHUNK_TAG_CHUNK_SET.to_bytes(4, "little"),
+                    bytes(4),
+                    len(compressed_data).to_bytes(8, "little"),
+                    compressed_data,
+                ]
+            )
+        )
+        chunk_header = test_file._ReadChunkHeader(file_object, 0)
+
+        oversize_chunks = {}
+        log_entries = list(
+            test_file._ReadChunkSet(file_object, 16, chunk_header, oversize_chunks)
+        )
+        self.assertEqual(len(log_entries), 0)
+        self.assertEqual(len(oversize_chunks), 1)
 
     def testReadBacktraceData(self):
         """Tests the _ReadBacktraceData function."""
