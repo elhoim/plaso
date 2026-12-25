@@ -409,6 +409,7 @@ class SQLiteEventDataMerger:
               are no more attribute containers to merge.
 
         Raises:
-          OSError: when there is an error querying a store.
+          OSError: when there is an error querying a store or when the identifiers of
+              the task store cannot be trusted.
         """
         return next(self._generator, 0)
