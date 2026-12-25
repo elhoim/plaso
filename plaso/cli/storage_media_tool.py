@@ -39,7 +39,24 @@ class StorageMediaToolVolumeScannerOptions(dfvfs_volume_scanner.VolumeScannerOpt
 
 
 class StorageMediaToolMediator(dfvfs_command_line.CLIVolumeScannerMediator):
-    """Mediator between the storage media tool and user input."""
+    """Mediator between the storage media tool and user input.
+
+    Attributes:
+      vss_volume_name (str): name of the partition or volume that contains the Volume
+          Shadow Snapshots (VSS), such as "p1", or None if not available.
+    """
+
+    def __init__(self, input_reader=None, output_writer=None):
+        """Initializes a storage media tool mediator.
+
+        Args:
+          input_reader (Optional[InputReader]): input reader, where None indicates
+              that the stdin input reader should be used.
+          output_writer (Optional[OutputWriter]): output writer, where None indicates
+              that the stdout output writer should be used.
+        """
+        super().__init__(input_reader=input_reader, output_writer=output_writer)
+        self.vss_volume_name = None
 
     def _PrintAPFSVolumeIdentifiersOverview(self, volume_system, volume_identifiers):
         """Prints an overview of APFS volume identifiers.
@@ -94,8 +111,14 @@ class StorageMediaToolMediator(dfvfs_command_line.CLIVolumeScannerMediator):
           dfvfs.ScannerError: if a volume cannot be resolved from the volume
               identifier.
         """
+        self._PrintVSSVolumeName()
         super()._PrintVSSStoreIdentifiersOverview(volume_system, volume_identifiers)
         self._output_writer.Write("\n")
+
+    def _PrintVSSVolumeName(self):
+        """Prints the name of the volume that contains the VSS, if available."""
+        if self.vss_volume_name:
+            self._output_writer.Write(f"Volume: {self.vss_volume_name:s}\n")
 
     # pylint: disable=arguments-differ
     # TODO: replace this method by the one defined by CLIVolumeScannerMediator
@@ -127,6 +150,7 @@ class StorageMediaToolMediator(dfvfs_command_line.CLIVolumeScannerMediator):
           bool: True if the current volume with VSS should be processed.
         """
         while True:
+            self._PrintVSSVolumeName()
             self._output_writer.Write(
                 "Volume Shadow Snapshots (VSS) were selected also process current\n"
                 "volume? [yes, no]\n"
@@ -216,6 +240,29 @@ class StorageMediaToolVolumeScanner(dfvfs_volume_scanner.VolumeScanner):
 
         return base_path_specs
 
+    def _GetParentVolumeName(self, path_spec):
+        """Retrieves the name of the partition or volume that contains a volume system.
+
+        Args:
+          path_spec (dfvfs.PathSpec): path specification of the volume system.
+
+        Returns:
+          str: name of the parent partition or volume, such as "p1" or "p2/lvm1", or
+              None if not available.
+        """
+        volume_names = []
+        while path_spec.HasParent():
+            path_spec = path_spec.parent
+            if path_spec.type_indicator in (
+                dfvfs_definitions.VOLUME_SYSTEM_TYPE_INDICATORS
+            ):
+                location = getattr(path_spec, "location", None) or ""
+                volume_name = location.strip("/")
+                if volume_name:
+                    volume_names.append(volume_name)
+
+        return "/".join(reversed(volume_names)) or None
+
     def _ScanEncryptedVolume(self, scan_context, scan_node, options):
         """Scans an encrypted volume scan node for volume and file systems.
 
@@ -301,6 +348,11 @@ class StorageMediaToolVolumeScanner(dfvfs_volume_scanner.VolumeScanner):
 
         elif scan_node.type_indicator == dfvfs_definitions.TYPE_INDICATOR_VSHADOW:
             volume_system = vshadow_volume_system.VShadowVolumeSystem()
+
+            if self._mediator:
+                self._mediator.vss_volume_name = self._GetParentVolumeName(
+                    scan_node.path_spec
+                )
 
             try:
                 volume_system.Open(scan_node.path_spec)

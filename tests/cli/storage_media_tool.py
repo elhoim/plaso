@@ -242,6 +242,41 @@ class StorageMediaToolMediatorTest(test_lib.CLIToolTestCase):
 
         self.assertEqual(output_data.split(b"\n"), expected_output_data)
 
+    def testPrintVSSStoreIdentifiersOverviewWithVolumeName(self):
+        """Tests the _PrintVSSStoreIdentifiersOverview function with a volume name."""
+        test_file_path = self._GetTestFilePath(["vsstest.qcow2"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        test_os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+        test_qcow_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_QCOW, parent=test_os_path_spec
+        )
+        test_vss_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_VSHADOW, parent=test_qcow_path_spec
+        )
+        volume_system = vshadow_volume_system.VShadowVolumeSystem()
+        volume_system.Open(test_vss_path_spec)
+
+        file_object = io.BytesIO()
+        test_output_writer = tools.FileObjectOutputWriter(file_object)
+
+        test_mediator = storage_media_tool.StorageMediaToolMediator(
+            output_writer=test_output_writer
+        )
+        test_mediator.vss_volume_name = "p1"
+        test_mediator._PrintVSSStoreIdentifiersOverview(volume_system, ["vss1", "vss2"])
+
+        output_lines = file_object.getvalue().split(b"\n")
+        self.assertEqual(
+            output_lines[:2],
+            [
+                b"Volume: p1",
+                b"The following Volume Shadow Snapshots (VSS) were found:",
+            ],
+        )
+
     def testParseVolumeIdentifiersString(self):
         """Tests the ParseVolumeIdentifiersString function."""
         test_mediator = storage_media_tool.StorageMediaToolMediator()
@@ -592,6 +627,25 @@ class StorageMediaToolMediatorTest(test_lib.CLIToolTestCase):
 
             number_of_retries = output_data.count(b"Unsupported option")
             self.assertEqual(number_of_retries, input_data.count(b"bogus"))
+
+    def testPromptUserForVSSCurrentVolumeWithVolumeName(self):
+        """Tests the PromptUserForVSSCurrentVolume function with a volume name."""
+        input_file_object = io.BytesIO(b"yes\n")
+        test_input_reader = tools.FileObjectInputReader(input_file_object)
+
+        output_file_object = io.BytesIO()
+        test_output_writer = tools.FileObjectOutputWriter(output_file_object)
+
+        test_mediator = storage_media_tool.StorageMediaToolMediator(
+            input_reader=test_input_reader, output_writer=test_output_writer
+        )
+        test_mediator.vss_volume_name = "p1"
+        self.assertTrue(test_mediator.PromptUserForVSSCurrentVolume())
+
+        output_data = output_file_object.getvalue()
+        self.assertTrue(
+            output_data.startswith(b"Volume: p1\nVolume Shadow Snapshots (VSS)")
+        )
 
     def testGetVSSStoreIdentifiers(self):
         """Tests the GetVSSStoreIdentifiers function."""
@@ -950,6 +1004,63 @@ class StorageMediaToolVolumeScannerTest(test_lib.CLIToolTestCase):
         self.assertEqual(
             scan_node.type_indicator, dfvfs_definitions.PREFERRED_NTFS_BACK_END
         )
+
+    def testGetParentVolumeName(self):
+        """Tests the _GetParentVolumeName function."""
+        test_scanner = storage_media_tool.StorageMediaToolVolumeScanner()
+
+        test_raw_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_RAW,
+            parent=path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/image.raw"
+            ),
+        )
+        test_vss_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_VSHADOW,
+            location="/",
+            parent=test_raw_path_spec,
+        )
+        volume_name = test_scanner._GetParentVolumeName(test_vss_path_spec)
+        self.assertIsNone(volume_name)
+
+        test_partition_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_TSK_PARTITION,
+            location="/p2",
+            parent=test_raw_path_spec,
+        )
+        test_vss_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_VSHADOW,
+            location="/",
+            parent=test_partition_path_spec,
+        )
+        volume_name = test_scanner._GetParentVolumeName(test_vss_path_spec)
+        self.assertEqual(volume_name, "p2")
+
+        # Test with an encrypted volume inside a partition.
+        test_bde_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_BDE, parent=test_partition_path_spec
+        )
+        test_vss_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_VSHADOW,
+            location="/",
+            parent=test_bde_path_spec,
+        )
+        volume_name = test_scanner._GetParentVolumeName(test_vss_path_spec)
+        self.assertEqual(volume_name, "p2")
+
+        # Test with a logical volume inside a partition.
+        test_lvm_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_LVM,
+            location="/lvm1",
+            parent=test_partition_path_spec,
+        )
+        test_vss_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_VSHADOW,
+            location="/",
+            parent=test_lvm_path_spec,
+        )
+        volume_name = test_scanner._GetParentVolumeName(test_vss_path_spec)
+        self.assertEqual(volume_name, "p2/lvm1")
 
     def testScanEncryptedVolumeOnBDE(self):
         """Tests the _ScanEncryptedVolume function on a BDE image."""
