@@ -13,6 +13,8 @@ The number after the timestamp (420 in the example) is a 'serial number' that ca
 used to correlate multiple logs generated from the same event.
 """
 
+import re
+
 import pyparsing
 
 from dfdatetime import posix_time as dfdatetime_posix_time
@@ -147,20 +149,18 @@ class SELinuxTextPlugin(interface.TextPlugin):
         lambda tokens: int(tokens[0], 10)
     )
 
+    # A key value pair, such as: comm="httpd". A value is the longest of a quoted
+    # string and a string of printable characters, hence a quoted string is only
+    # matched as such if it contains a character that is not printable or a space.
     # Values are deliberately not unquoted when parsed, so that a quoted value,
     # which is a literal, can be distinguished from an unquoted value, which is
     # hex-encoded.
-    _KEY_VALUE_GROUP = pyparsing.Group(
-        pyparsing.Word(pyparsing.alphanums + "-_")
-        + pyparsing.Suppress("=")
-        + (
-            pyparsing.QuotedString('"', unquote_results=False)
-            ^ pyparsing.QuotedString("'", unquote_results=False)
-            ^ pyparsing.Word(pyparsing.printables)
-        )
+    _KEY_VALUE_REGEX = re.compile(
+        r"[ \n\r]*([0-9A-Za-z_-]+)[ \n\r]*=[ \n\r]*("
+        r"\"[!#-~]*[^!-~\n\r][^\"\n\r]*\"|"
+        r"'[!-&(-~]*[^!-~\n\r][^'\n\r]*'|"
+        r"[!-~]+)"
     )
-
-    _KEY_VALUE_DICT = pyparsing.Dict(pyparsing.ZeroOrMore(_KEY_VALUE_GROUP))
 
     # The message body of an AVC record starts with an access vector decision,
     # such as: avc:  denied  { getattr } for  pid=5962 comm="httpd" …
@@ -255,6 +255,27 @@ class SELinuxTextPlugin(interface.TextPlugin):
             )
             return decoded_bytes.decode("utf-8", errors="backslashreplace"), True
 
+    def _GetKeyValuePairs(self, string):
+        """Retrieves the key value pairs at the start of a string.
+
+        Args:
+          string (str): string.
+
+        Returns:
+          dict[str, str]: value per field name, where a quoted value is kept quoted
+              and the last value is used if a field name is repeated.
+        """
+        values = {}
+
+        string = string.expandtabs()
+        match = self._KEY_VALUE_REGEX.match(string)
+        while match:
+            name, value = match.groups()
+            values[name] = value
+            match = self._KEY_VALUE_REGEX.match(string, match.end())
+
+        return values
+
     def _GetValues(self, body):
         """Retrieves the values of the fields in a message body.
 
@@ -270,13 +291,11 @@ class SELinuxTextPlugin(interface.TextPlugin):
           dict[str, str]: value per field name, where a value of a quoted field is
               kept quoted.
         """
-        values = self._KEY_VALUE_DICT.parse_string(body).as_dict()
+        values = self._GetKeyValuePairs(body)
 
         nested_body = values.get("msg", None)
         if nested_body and nested_body[0] == "'":
-            values.update(
-                self._KEY_VALUE_DICT.parse_string(nested_body[1:-1]).as_dict()
-            )
+            values.update(self._GetKeyValuePairs(nested_body[1:-1]))
 
         return values
 
@@ -542,7 +561,7 @@ class SELinuxTextPlugin(interface.TextPlugin):
             # Fields such as "acct", "op" and "res" are stored either at the top
             # level of the message body or inside a nested "msg" field, hence the
             # values of a nested "msg" field are merged into the values.
-            top_level_values = self._KEY_VALUE_DICT.parse_string(values_body).as_dict()
+            top_level_values = self._GetKeyValuePairs(values_body)
             values = self._GetValues(values_body)
             enriched_values = self._GetValues(enriched_body)
 

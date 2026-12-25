@@ -541,6 +541,35 @@ class SELinuxTextPluginTest(test_lib.TextPluginTestCase):
         )
         self.CheckEventData(event_data, expected_event_values)
 
+    def testGetKeyValuePairs(self):
+        """Tests the _GetKeyValuePairs function."""
+        plugin = selinux.SELinuxTextPlugin()
+
+        self.assertEqual(plugin._GetKeyValuePairs(""), {})
+        self.assertEqual(plugin._GetKeyValuePairs("no key value pairs"), {})
+
+        values = plugin._GetKeyValuePairs(
+            ' pid=5962 comm="my program" exe="/bin/a" msg=\'op=x acct="a b"\' '
+            "ses = 3 pid=4"
+        )
+        expected_values = {
+            "comm": '"my program"',
+            "exe": '"/bin/a"',
+            "msg": "'op=x acct=\"a b\"'",
+            "pid": "4",
+            "ses": "3",
+        }
+        self.assertEqual(values, expected_values)
+
+        # A quoted string that is directly followed by printable characters or that
+        # has no closing quote is a string of printable characters.
+        values = plugin._GetKeyValuePairs('a="b"c d="e f')
+        self.assertEqual(values, {"a": '"b"c', "d": '"e'})
+
+        # Text after the first string that is not a key value pair is ignored.
+        values = plugin._GetKeyValuePairs("a=1 b c=2")
+        self.assertEqual(values, {"a": "1"})
+
     def testGetArgumentsWithLargeArgumentCount(self):
         """Tests the _GetArguments function with a large argument count.
 
