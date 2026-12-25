@@ -134,7 +134,23 @@ class DSVParser(interface.FileObjectParser):
             line_reader.readline(self._maximum_line_length)
         return line_reader
 
-    def _HasExpectedLineLength(self, file_object, encoding=None):
+    def _GetSampleDataSize(self):
+        """Determines the size of the sample data.
+
+        Returns:
+          int: size of the sample data, which does not exceed the maximum line length
+              so that the complete lines in the sample data are the lines the line
+              reader returns.
+        """
+        # pylint: disable=protected-access
+        maximum_read_buffer_size = text_file.TextFile._MAXIMUM_READ_BUFFER_SIZE
+
+        if self._maximum_line_length > maximum_read_buffer_size:
+            self._maximum_line_length = maximum_read_buffer_size - 1
+
+        return min(self._SAMPLE_DATA_SIZE, self._maximum_line_length)
+
+    def _HasExpectedLineLength(self, file_object, encoding=None, sample_data=None):
         """Determines if a file begins with lines of the expected length.
 
         As we know the maximum length of valid lines in the DSV file, the presence of
@@ -145,13 +161,17 @@ class DSVParser(interface.FileObjectParser):
           file_object (dfvfs.FileIO): file-like object.
           encoding (Optional[str]): encoding used in the DSV file, where None indicates
               the code page of the parser mediator should be used.
+          sample_data (Optional[bytes]): sample data at the start of the file, where
+              None indicates it should be read from the file-like object.
 
         Returns:
           bool: True if the file has lines of the expected length.
         """
         original_file_position = file_object.tell()
 
-        result = self._HasExpectedLineLengthInSampleData(file_object, encoding)
+        result = self._HasExpectedLineLengthInSampleData(
+            file_object, encoding, sample_data=sample_data
+        )
         if result is None:
             result = True
 
@@ -168,7 +188,9 @@ class DSVParser(interface.FileObjectParser):
         file_object.seek(original_file_position, os.SEEK_SET)
         return result
 
-    def _HasExpectedLineLengthInSampleData(self, file_object, encoding):
+    def _HasExpectedLineLengthInSampleData(
+        self, file_object, encoding, sample_data=None
+    ):
         """Determines if the sample data begins with lines of the expected length.
 
         Reading data of the maximum line length, which can be several MiB, is costly
@@ -179,6 +201,8 @@ class DSVParser(interface.FileObjectParser):
         Args:
           file_object (dfvfs.FileIO): file-like object.
           encoding (str): encoding used in the DSV file.
+          sample_data (Optional[bytes]): sample data at the start of the file, where
+              None indicates it should be read from the file-like object.
 
         Returns:
           bool: True if the file has lines of the expected length or None if
@@ -188,22 +212,11 @@ class DSVParser(interface.FileObjectParser):
         Raises:
           UnicodeDecodeError: if a line cannot be read with the specified encoding.
         """
-        # pylint: disable=protected-access
-        maximum_read_buffer_size = text_file.TextFile._MAXIMUM_READ_BUFFER_SIZE
-
-        if self._maximum_line_length > maximum_read_buffer_size:
-            self._maximum_line_length = maximum_read_buffer_size - 1
+        if sample_data is None:
+            sample_data = self._ReadSampleData(file_object)
 
         end_of_line = self._end_of_line.encode(encoding)
         number_of_lines = self.NUMBER_OF_HEADER_LINES + self._NUMBER_OF_SAMPLE_LINES
-
-        # The sample data size must not exceed the maximum line length so that the
-        # complete lines in the sample data are the lines the line reader returns.
-        sample_data_size = min(self._SAMPLE_DATA_SIZE, self._maximum_line_length)
-
-        # The line reader also reads from the start of the file.
-        file_object.seek(0, os.SEEK_SET)
-        sample_data = file_object.read(sample_data_size)
 
         # The last value contains the remaining data, which is not a complete line.
         lines = sample_data.split(end_of_line, number_of_lines)
@@ -214,6 +227,12 @@ class DSVParser(interface.FileObjectParser):
             b"".join([line, end_of_line]).decode(encoding)
 
         if len(lines) > number_of_lines:
+            return True
+
+        # The sample data contains the entire file, hence the remaining data is the
+        # last line, which is also not longer than the maximum line length.
+        if len(sample_data) < self._GetSampleDataSize():
+            lines[-1].decode(encoding)
             return True
 
         return None
@@ -255,7 +274,9 @@ class DSVParser(interface.FileObjectParser):
                 f"Verification failed."
             )
 
-    def _CheckFirstRowInSampleData(self, parser_mediator, file_object, encoding):
+    def _CheckFirstRowInSampleData(
+        self, parser_mediator, file_object, encoding, sample_data=None
+    ):
         """Checks if the first row in the sample data is in the expected format.
 
         The line reader reads data of up to 16 MiB to return the first row, which is
@@ -269,21 +290,18 @@ class DSVParser(interface.FileObjectParser):
               other components, such as storage and dfVFS.
           file_object (dfvfs.FileIO): file-like object.
           encoding (str): encoding used in the DSV file.
+          sample_data (Optional[bytes]): sample data at the start of the file, where
+              None indicates it should be read from the file-like object.
+
+        Returns:
+          bool: True if the first row was checked or False if it cannot be determined
+              from the sample data.
 
         Raises:
           WrongParser: when the first row is not in the expected format.
         """
-        # The sample data size must not exceed the maximum line length so that the
-        # complete lines in the sample data are the lines the line reader returns.
-        sample_data_size = min(self._SAMPLE_DATA_SIZE, self._maximum_line_length)
-
-        original_file_position = file_object.tell()
-
-        # The line reader also reads from the start of the file.
-        file_object.seek(0, os.SEEK_SET)
-        sample_data = file_object.read(sample_data_size)
-
-        file_object.seek(original_file_position, os.SEEK_SET)
+        if sample_data is None:
+            sample_data = self._ReadSampleData(file_object)
 
         sample_line_reader = self._ReadCompleteLinesInSampleData(sample_data, encoding)
 
@@ -295,7 +313,7 @@ class DSVParser(interface.FileObjectParser):
             row = next(reader)
 
         except _InsufficientSampleDataError:
-            return
+            return False
 
         except (StopIteration, UnicodeDecodeError, csv.Error) as exception:
             display_name = parser_mediator.GetDisplayName()
@@ -305,6 +323,7 @@ class DSVParser(interface.FileObjectParser):
             )
 
         self._CheckFirstRow(parser_mediator, row)
+        return True
 
     def _ReadCompleteLinesInSampleData(self, sample_data, encoding):
         """Reads the complete lines in the sample data.
@@ -340,6 +359,25 @@ class DSVParser(interface.FileObjectParser):
         # Note that ending the iteration here would cause the csv module to return
         # an incomplete row, which can differ from the row the line reader returns.
         raise _InsufficientSampleDataError()
+
+    def _ReadSampleData(self, file_object):
+        """Reads the sample data at the start of the file.
+
+        Args:
+          file_object (dfvfs.FileIO): file-like object.
+
+        Returns:
+          bytes: sample data.
+        """
+        original_file_position = file_object.tell()
+
+        # The line reader also reads from the start of the file.
+        file_object.seek(0, os.SEEK_SET)
+        sample_data = file_object.read(self._GetSampleDataSize())
+
+        file_object.seek(original_file_position, os.SEEK_SET)
+
+        return sample_data
 
     def _CheckForByteOrderMark(self, file_object):
         """Check if the file contains a byte-order-mark (BOM).
@@ -424,8 +462,12 @@ class DSVParser(interface.FileObjectParser):
 
         file_object.seek(text_offset, os.SEEK_SET)
 
+        sample_data = self._ReadSampleData(file_object)
+
         try:
-            if not self._HasExpectedLineLength(file_object, encoding=encoding):
+            if not self._HasExpectedLineLength(
+                file_object, encoding=encoding, sample_data=sample_data
+            ):
                 display_name = parser_mediator.GetDisplayName()
                 raise errors.WrongParser(
                     f"[{self.NAME:s}] Unable to parse DSV file: {display_name:s} with "
@@ -439,7 +481,9 @@ class DSVParser(interface.FileObjectParser):
                 f"error: {exception!s}."
             )
 
-        self._CheckFirstRowInSampleData(parser_mediator, file_object, encoding)
+        first_row_checked = self._CheckFirstRowInSampleData(
+            parser_mediator, file_object, encoding, sample_data=sample_data
+        )
 
         try:
             line_reader = self._CreateLineReader(file_object, encoding=encoding)
@@ -453,7 +497,8 @@ class DSVParser(interface.FileObjectParser):
                 f"error: {exception!s}."
             )
 
-        self._CheckFirstRow(parser_mediator, row)
+        if not first_row_checked:
+            self._CheckFirstRow(parser_mediator, row)
 
         self.ParseRow(parser_mediator, row_offset, row)
         row_offset = line_reader.tell()

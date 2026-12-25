@@ -10,12 +10,44 @@ from plaso.parsers import dsv_parser
 from tests.parsers import test_lib
 
 
+class TestFileObject(io.BytesIO):
+    """File-like object for testing that tracks the sizes of the reads.
+
+    Attributes:
+      read_sizes (list[int]): number of bytes requested per read.
+    """
+
+    def __init__(self, data):
+        """Initializes a file-like object.
+
+        Args:
+          data (bytes): data of the file-like object.
+        """
+        super().__init__(data)
+        self.read_sizes = []
+
+    # pylint: disable=invalid-name
+    def read(self, size=-1):
+        """Reads data.
+
+        Args:
+          size (Optional[int]): number of bytes to read, where -1 is all
+              remaining data.
+
+        Returns:
+          bytes: data read.
+        """
+        self.read_sizes.append(size)
+        return super().read(size)
+
+
 class TestDSVParser(dsv_parser.DSVParser):
     """Delimiter separated values (DSV) parser parser for testing.
 
     Attribute:
       row_offsets[list[int]: offsets of the rows extracted by the DSV parser.
       row[list[dict[str, str]]]: rows extracted by the DSV parser.
+      verified_rows[list[dict[str, str]]]: rows verified by the DSV parser.
     """
 
     COLUMNS = ["place", "user", "password"]
@@ -28,6 +60,7 @@ class TestDSVParser(dsv_parser.DSVParser):
         super().__init__()
         self.row_offsets = []
         self.rows = []
+        self.verified_rows = []
 
     # pylint: disable=unused-argument
     def ParseRow(self, parser_mediator, row_offset, row):
@@ -54,6 +87,7 @@ class TestDSVParser(dsv_parser.DSVParser):
         Returns:
           bool: True if this is the correct parser, False otherwise.
         """
+        self.verified_rows.append(row)
         return True
 
 
@@ -130,7 +164,10 @@ class DSVParserTest(test_lib.ParserTestCase):
         test_file_object = self._CreateFileObject(
             "first_row.csv", b"place,user,password\nbank,joesmith,superrich\n"
         )
-        parser._CheckFirstRowInSampleData(parser_mediator, test_file_object, "utf-8")
+        result = parser._CheckFirstRowInSampleData(
+            parser_mediator, test_file_object, "utf-8"
+        )
+        self.assertTrue(result)
 
         # Near-miss first rows that must not match.
         for data in (
@@ -154,9 +191,37 @@ class DSVParserTest(test_lib.ParserTestCase):
             b'place,user,password\n"bank\n',
         ):
             test_file_object = self._CreateFileObject("first_row.csv", data)
-            parser._CheckFirstRowInSampleData(
+            result = parser._CheckFirstRowInSampleData(
                 parser_mediator, test_file_object, "utf-8"
             )
+            self.assertFalse(result)
+
+    def testParseFileObjectReads(self):
+        """Tests the number of reads and checks of the ParseFileObject function."""
+        storage_writer = self._CreateStorageWriter()
+        test_file_entry = self._GetTestFileEntry(["password.csv"])
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=test_file_entry
+        )
+
+        # A small file that is not a DSV file is rejected after reading the
+        # byte-order-mark and the sample data once.
+        parser = TestDSVParser()
+        test_file_object = TestFileObject(b"[section]\nkey = value\n")
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, test_file_object)
+
+        self.assertEqual(test_file_object.read_sizes, [4, parser._SAMPLE_DATA_SIZE])
+
+        # The first row of a DSV file is verified once.
+        parser = TestDSVParser()
+        test_file_object = TestFileObject(
+            b"place,user,password\nbank,joesmith,superrich\n"
+        )
+        parser.ParseFileObject(parser_mediator, test_file_object)
+
+        self.assertEqual(len(parser.rows), 1)
+        self.assertEqual(len(parser.verified_rows), 1)
 
     def testParseFileObjectWithFirstRowBeyondSampleData(self):
         """Tests the ParseFileObject function with a long first row."""
@@ -177,6 +242,7 @@ class DSVParserTest(test_lib.ParserTestCase):
         self.assertEqual(len(parser.rows), 1)
         self.assertEqual(parser.row_offsets, [20])
         self.assertEqual(len(parser.rows[0]["password"]), parser._SAMPLE_DATA_SIZE)
+        self.assertEqual(len(parser.verified_rows), 1)
 
     def testReadCompleteLinesInSampleData(self):
         """Tests the _ReadCompleteLinesInSampleData function."""
@@ -260,12 +326,26 @@ class DSVParserTest(test_lib.ParserTestCase):
         with self.assertRaises(UnicodeDecodeError):
             parser._HasExpectedLineLengthInSampleData(test_file_object, "utf-8")
 
+        # The sample data contains the entire file, which has less than 20 lines after
+        # the header lines.
+        test_file_object = self._CreateFileObject("short_lines.csv", short_lines[:210])
+        result = parser._HasExpectedLineLengthInSampleData(test_file_object, "utf-8")
+        self.assertTrue(result)
+
+        test_file_object = self._CreateFileObject(
+            "short_lines.csv", b"".join([short_lines[:200], b"\xff"])
+        )
+        with self.assertRaises(UnicodeDecodeError):
+            parser._HasExpectedLineLengthInSampleData(test_file_object, "utf-8")
+
         # The sample data contains less than 20 lines after the header lines.
-        test_file_object = self._CreateFileObject("short_lines.csv", short_lines[:200])
+        long_line = b"a" * parser._SAMPLE_DATA_SIZE
+        test_file_object = self._CreateFileObject(
+            "long_line.csv", b"".join([short_lines[:200], long_line])
+        )
         result = parser._HasExpectedLineLengthInSampleData(test_file_object, "utf-8")
         self.assertIsNone(result)
 
-        long_line = b"a" * parser._SAMPLE_DATA_SIZE
         test_file_object = self._CreateFileObject(
             "long_line.csv", b"".join([long_line, short_lines])
         )
