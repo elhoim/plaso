@@ -490,6 +490,39 @@ short_source: 'REG'
 source: 'Registry Key'
 ---
 type: 'conditional'
+data_type: 'windows:registry:group_policy_history'
+custom_helpers:
+- identifier: 'windows_registry_values'
+  output_attribute: 'values'
+enumeration_helpers:
+- input_attribute: 'link_type'
+  output_attribute: 'link_type'
+  default_value: 'UNKNOWN'
+  values:
+    0: 'No link information (0)'
+    1: 'Machine (1)'
+    2: 'Site (2)'
+    3: 'Domain (3)'
+    4: 'Organizational unit (4)'
+message:
+- '[{key_path}]'
+- 'Display name: {display_name}'
+- 'Name: {name}'
+- 'Version: {version}'
+- 'Extension: {extension_identifier}'
+- 'File system path: {file_system_path}'
+- 'Directory service path: {directory_service_path}'
+- 'Link: {link}'
+- 'Link type: {link_type}'
+- '{values}'
+short_message:
+- 'Display name: {display_name}'
+- 'Name: {name}'
+- 'Link: {link}'
+short_source: 'REG'
+source: 'Group Policy History Registry Key'
+---
+type: 'conditional'
 data_type: 'windows:registry:installation'
 message:
 - '{product_name}'
