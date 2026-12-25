@@ -230,8 +230,8 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         event,
         event_data,
         event_data_stream,
-        event_tag=None,
         deduplicate_events=True,
+        event_tag=None,
         resolve_event_tag=True,
     ):
         """Exports an event using an output module.
@@ -242,10 +242,10 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
           event (EventObject): event.
           event_data (EventData): event data.
           event_data_stream (EventDataStream): event data stream.
-          event_tag (Optional[EventTag]): event tag, or None if the event tag
-              should be resolved when the export buffer is flushed.
           deduplicate_events (Optional[bool]): True if events should be
               deduplicated.
+          event_tag (Optional[EventTag]): event tag, or None if the event tag
+              should be resolved when the export buffer is flushed.
           resolve_event_tag (Optional[bool]): True if the event tag should be
               resolved when the export buffer is flushed.
         """
@@ -313,10 +313,20 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         filter_limit = getattr(event_filter, "limit", None)
         forward_entries = 0
 
+        # Events with timestamps that cannot match the event filter are not read
+        # if there is no time slice, since a time slice buffer needs these events.
+        time_range = time_slice_range
+        if event_filter and not time_slice:
+            time_range = event_filter.GetTimestampRange()
+
+        number_of_events = 0
+
         self._events_status.number_of_filtered_events = 0
         self._events_status.number_of_events_from_time_slice = 0
 
-        for event in self._GetSortedEvents(storage_reader, time_range=time_slice_range):
+        for event in self._GetSortedEvents(storage_reader, time_range=time_range):
+            number_of_events += 1
+
             event_data_identifier = event.GetEventDataIdentifier()
             event_data = storage_reader.GetAttributeContainerByIdentifier(
                 events.EventData.CONTAINER_TYPE, event_data_identifier
@@ -427,6 +437,15 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                     and filter_limit == self._number_of_consumed_events
                 ):
                     break
+
+        else:
+            if time_range and not time_slice:
+                # Count the events that were not read since they cannot match
+                # the event filter.
+                self._events_status.number_of_filtered_events += (
+                    storage_reader.GetNumberOfAttributeContainers("event")
+                    - number_of_events
+                )
 
         self._FlushExportBuffer(
             storage_reader, output_module, resolve_event_tag=resolve_event_tag
