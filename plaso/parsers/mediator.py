@@ -51,6 +51,7 @@ class ParserMediator:
         """
         super().__init__()
         self._abort = False
+        self._cached_display_name = None
         self._cached_parser_chain = None
         self._environment_variables_per_path_spec = None
         self._event_data_stream = None
@@ -322,13 +323,24 @@ class ParserMediator:
         if file_entry is None:
             raise ValueError("Missing file entry")
 
+        # The display name of the active file entry is requested multiple times for
+        # every parser that is tried, hence it is cached.
+        is_active_file_entry = file_entry is self._file_entry
+        if is_active_file_entry and self._cached_display_name is not None:
+            return self._cached_display_name
+
         path_spec = getattr(file_entry, "path_spec", None)
 
         relative_path = path_helper.PathHelper.GetRelativePathForPathSpec(path_spec)
         if not relative_path:
-            return file_entry.name
+            display_name = file_entry.name
+        else:
+            display_name = path_helper.PathHelper.GetDisplayNameForPathSpec(path_spec)
 
-        return path_helper.PathHelper.GetDisplayNameForPathSpec(path_spec)
+        if is_active_file_entry:
+            self._cached_display_name = display_name
+
+        return display_name
 
     def GetDisplayNameForPathSpec(self, path_spec):
         """Retrieves the display name for a path specification.
@@ -633,6 +645,7 @@ class ParserMediator:
 
     def ResetFileEntry(self):
         """Resets the active file entry."""
+        self._cached_display_name = None
         self._file_entry = None
 
     def SampleFormatCheckStartTiming(self, parser_name):
@@ -705,6 +718,7 @@ class ParserMediator:
         Args:
           file_entry (dfvfs.FileEntry): file entry.
         """
+        self._cached_display_name = None
         self._event_data_stream = None
         self._event_data_stream_hash_attributes = None
         self._event_data_stream_identifier = None
