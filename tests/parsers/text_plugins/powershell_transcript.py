@@ -241,6 +241,26 @@ class PowerShellTranscriptLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseRecordWithEmptyLine(self):
+        """Tests the _ParseRecord function with an empty line between separators."""
+        # pylint: disable=protected-access
+        plugin = powershell_transcript.PowerShellTranscriptLogTextPlugin()
+        plugin._event_data = powershell_transcript.PowerShellTranscriptLogEventData()
+
+        for line in ("\n", "  \n"):
+            structure = plugin._LOG_LINE.parse_string(line)
+            plugin._ParseRecord(None, "log_line", structure)
+
+        self.assertFalse(plugin._has_footer)
+        self.assertIsNone(plugin._event_data.start_time)
+
+        structure = plugin._LOG_LINE.parse_string(
+            "Command start time: 20230402101530\n"
+        )
+        plugin._ParseRecord(None, "log_line", structure)
+
+        self.assertIsNotNone(plugin._event_data.start_time)
+
 
 if __name__ == "__main__":
     unittest.main()

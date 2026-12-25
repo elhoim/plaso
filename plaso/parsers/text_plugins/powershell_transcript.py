@@ -154,10 +154,9 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
         """
         if self._event_data and not self._has_footer:
             if self._in_command_history and self._command_history:
-                event_data = copy.deepcopy(self._event_data)
-                event_data.commands = "; ".join(self._command_history)
+                self._event_data.commands = "; ".join(self._command_history)
 
-                parser_mediator.ProduceEventData(event_data)
+                parser_mediator.ProduceEventData(self._event_data)
 
             parser_mediator.ProduceWarning(
                 "missing PowerShell transcript footer, file is likely incomplete."
@@ -276,6 +275,9 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
                 message_body = self._GetStringValueFromStructure(
                     structure, "message_body"
                 )
+                if not message_body:
+                    return
+
                 # The footer starts with a line that contains "Windows PowerShell"
                 # such as "Windows PowerShell transcript end", followed by the end
                 # time, which is not a command start time.
