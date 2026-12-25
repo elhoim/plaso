@@ -162,6 +162,99 @@ class SyslogCronTaskRunEventData(SyslogCronTaskEventData):
     DATA_TYPE = "syslog:cron:task_run"
 
 
+class SyslogHAProxyEventData(SyslogLineEventData):
+    """Syslog HAProxy event data.
+
+    Attributes:
+      frontend_name (str): name of the frontend, with the suffix "~" if the
+          connection was received over TLS.
+      last_written_time (dfdatetime.DateTimeValues): entry last written date and time.
+      source_ip_address (str): IP address of the client or "unix" for a UNIX socket.
+      source_port (int): port of the client or the socket identifier for a UNIX
+          socket.
+    """
+
+    def __init__(self):
+        """Initializes event data."""
+        super().__init__(data_type=self.DATA_TYPE)
+        self.frontend_name = None
+        self.last_written_time = None
+        self.source_ip_address = None
+        self.source_port = None
+
+
+class SyslogHAProxyConnectionEventData(SyslogHAProxyEventData):
+    """Syslog HAProxy connection event data, of the default log format.
+
+    Attributes:
+      destination_ip_address (str): IP address the client connected to.
+      destination_port (int): port the client connected to.
+      mode (str): mode of the frontend, either "HTTP" or "TCP".
+    """
+
+    DATA_TYPE = "syslog:haproxy:connection"
+
+    def __init__(self):
+        """Initializes event data."""
+        super().__init__()
+        self.destination_ip_address = None
+        self.destination_port = None
+        self.mode = None
+
+
+class SyslogHAProxySessionEventData(SyslogHAProxyEventData):
+    """Syslog HAProxy session event data, of the TCP log format.
+
+    Attributes:
+      backend_name (str): name of the backend.
+      bytes_sent (int): number of bytes sent to the client.
+      server_name (str): name of the server, or "<NOSRV>" if no server was reached.
+      start_time (dfdatetime.DateTimeValues): date and time the connection was
+          accepted.
+      termination_state (str): condition the session ended in.
+    """
+
+    DATA_TYPE = "syslog:haproxy:session"
+
+    def __init__(self):
+        """Initializes event data."""
+        super().__init__()
+        self.backend_name = None
+        self.bytes_sent = None
+        self.server_name = None
+        self.start_time = None
+        self.termination_state = None
+
+
+class SyslogHAProxyRequestEventData(SyslogHAProxySessionEventData):
+    """Syslog HAProxy request event data, of the HTTP and HTTPS log formats.
+
+    Attributes:
+      captured_headers (str): captured request and response headers, as logged.
+      http_request (str): HTTP request line.
+      http_response_code (int): HTTP response code sent to the client, or -1 if
+          none was sent.
+      start_time (dfdatetime.DateTimeValues): date and time the first byte of the
+          request was received.
+      tls_cipher (str): TLS cipher.
+      tls_server_name (str): server name indication (SNI) sent by the client.
+      tls_version (str): TLS version.
+    """
+
+    DATA_TYPE = "syslog:haproxy:request"
+
+    def __init__(self):
+        """Initializes event data."""
+        super().__init__()
+        self.captured_headers = None
+        self.http_request = None
+        self.http_response_code = None
+        self.start_time = None
+        self.tls_cipher = None
+        self.tls_server_name = None
+        self.tls_version = None
+
+
 class SyslogRunPartsScriptEventData(SyslogLineEventData):
     """Syslog run-parts script event data.
 
@@ -376,6 +469,72 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
     # CRON and CROND, the daemon's own messages under the lower case name, and
     # the crontab command its records under crontab.
     _CRON_REPORTERS = frozenset(["CRON", "CROND", "cron", "crond", "crontab"])
+
+    # HAProxy log formats, see section 8.2 of:
+    # https://docs.haproxy.org/3.2/configuration.html#8.2
+    # An IPv6 address is written without brackets, hence the port is the part after
+    # the last colon. The values that are converted to an integer have a maximum
+    # number of digits, since Python limits the size of the conversion. The port can
+    # be a 32-bit UNIX socket identifier.
+    _HAPROXY_CONNECTION = pyparsing.Regex(
+        r"Connect from (?P<source_ip_address>\S+):(?P<source_port>\d{1,10}) "
+        r"to (?P<destination_ip_address>\S+):(?P<destination_port>\d{1,5}) "
+        r"\((?P<frontend_name>[^\s/]+)/(?P<mode>HTTP|TCP)\)$"
+    )
+
+    _HAPROXY_PREFIX = (
+        r"(?P<source_ip_address>\S+):(?P<source_port>\d{1,10}) "
+        r"\[(?P<day_of_month>\d{2})/(?P<month>[A-Z][a-z]{2})/(?P<year>\d{4})"
+        r":(?P<hours>\d{2}):(?P<minutes>\d{2}):(?P<seconds>\d{2})"
+        r"\.(?P<milliseconds>\d{3})\] "
+        r"(?P<frontend_name>\S+) (?P<backend_name>[^\s/]+)/(?P<server_name>\S+) "
+    )
+
+    # A value can have the prefix "+" if the entry was logged before the session
+    # ended, or in case of the number of retries if the session was redispatched.
+    _HAPROXY_COUNTERS = r"\d+/\d+/\d+/\d+/\+?\d+ \d+/\d+"
+
+    _HAPROXY_SESSION = pyparsing.Regex(
+        f"{_HAPROXY_PREFIX:s}"
+        r"-?\d+/-?\d+/[+-]?\d+ \+?(?P<bytes_sent>\d{1,20}) "
+        r"(?P<termination_state>\S{2}) "
+        f"{_HAPROXY_COUNTERS:s}$"
+    )
+
+    # Captured headers can contain spaces, but quotes in the request and braces in
+    # the captured headers are escaped. The request has no closing quote if the
+    # entry was truncated. The HTTPS log format adds the last 2 fields.
+    _HAPROXY_REQUEST = pyparsing.Regex(
+        f"{_HAPROXY_PREFIX:s}"
+        r"-?\d+/-?\d+/-?\d+/-?\d+/[+-]?\d+ (?P<http_response_code>-?\d{1,3}) "
+        r"\+?(?P<bytes_sent>\d{1,20}) \S+ \S+ (?P<termination_state>\S{4}) "
+        f"{_HAPROXY_COUNTERS:s}"
+        r"(?: (?P<captured_headers>\{[^{}]*\}(?: \{[^{}]*\})?))?"
+        r" \"(?P<http_request>[^\"]*)"
+        r"(?:\"(?: (?:[^\s/]*/){4}[^\s/]* (?P<tls_server_name>[^\s/]*)"
+        r"/(?P<tls_version>[^\s/]*)/(?P<tls_cipher>[^\s/]*))?)?$"
+    )
+
+    _HAPROXY_MESSAGE = (
+        pyparsing.Group(_HAPROXY_CONNECTION).set_results_name("connection")
+        | pyparsing.Group(_HAPROXY_SESSION).set_results_name("session")
+        | pyparsing.Group(_HAPROXY_REQUEST).set_results_name("request")
+    )
+
+    _HAPROXY_MONTHS = {
+        "Jan": 1,
+        "Feb": 2,
+        "Mar": 3,
+        "Apr": 4,
+        "May": 5,
+        "Jun": 6,
+        "Jul": 7,
+        "Aug": 8,
+        "Sep": 9,
+        "Oct": 10,
+        "Nov": 11,
+        "Dec": 12,
+    }
 
     # run-parts writes the start and end of every script it runs from a cron
     # directory, see run-parts in crontabs.
@@ -752,6 +911,91 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
         if self._sudo_command_event_data:
             parser_mediator.ProduceEventData(self._sudo_command_event_data)
             self._sudo_command_event_data = None
+
+    def _ParseHAProxyDateTime(self, structure):
+        """Parses the date and time of a HAProxy session or request.
+
+        Args:
+          structure (pyparsing.ParseResults): tokens from a parsed message body.
+
+        Returns:
+          dfdatetime.TimeElementsInMilliseconds: date and time value or None if the
+              date and time is invalid.
+        """
+        time_elements_tuple = (
+            int(structure.get("year"), 10),
+            self._HAPROXY_MONTHS.get(structure.get("month"), 0),
+            int(structure.get("day_of_month"), 10),
+            int(structure.get("hours"), 10),
+            int(structure.get("minutes"), 10),
+            int(structure.get("seconds"), 10),
+            int(structure.get("milliseconds"), 10),
+        )
+
+        try:
+            date_time = dfdatetime_time_elements.TimeElementsInMilliseconds(
+                time_elements_tuple=time_elements_tuple
+            )
+        except ValueError as exception:
+            logger.debug(
+                f"Unable to parse HAProxy date and time with error: {exception!s}"
+            )
+            return None
+
+        date_time.is_local_time = True
+        return date_time
+
+    def _ParseHAProxyMessageBody(self, message_body):
+        """Parses a HAProxy syslog message body.
+
+        Args:
+          message_body (str): syslog message body.
+
+        Returns:
+          SyslogHAProxyEventData: event data or None if not available, such as for a
+              custom log format.
+        """
+        try:
+            structure = self._HAPROXY_MESSAGE.parse_string(message_body)
+        except pyparsing.ParseException as exception:
+            logger.debug(
+                f"Unable to parse HAProxy message body with error: {exception!s}"
+            )
+            return None
+
+        key = list(structure.keys())[0]
+        structure = structure[0]
+
+        if key == "connection":
+            event_data = SyslogHAProxyConnectionEventData()
+            event_data.destination_ip_address = structure.get("destination_ip_address")
+            event_data.destination_port = int(structure.get("destination_port"), 10)
+            event_data.mode = structure.get("mode")
+        else:
+            if key == "session":
+                event_data = SyslogHAProxySessionEventData()
+            else:
+                event_data = SyslogHAProxyRequestEventData()
+                event_data.captured_headers = structure.get("captured_headers")
+                event_data.http_request = structure.get("http_request")
+                event_data.http_response_code = int(
+                    structure.get("http_response_code"), 10
+                )
+                event_data.tls_cipher = structure.get("tls_cipher")
+                event_data.tls_server_name = structure.get("tls_server_name")
+                event_data.tls_version = structure.get("tls_version")
+
+            event_data.backend_name = structure.get("backend_name")
+            event_data.bytes_sent = int(structure.get("bytes_sent"), 10)
+            event_data.server_name = structure.get("server_name")
+            event_data.start_time = self._ParseHAProxyDateTime(structure)
+            event_data.termination_state = structure.get("termination_state")
+
+        event_data.frontend_name = structure.get("frontend_name")
+        event_data.source_ip_address = structure.get("source_ip_address")
+        event_data.source_port = int(structure.get("source_port"), 10)
+
+        return event_data
 
     def _ParseRunPartsMessageBody(self, message_body):
         """Parses a run-parts syslog message body.
@@ -1167,6 +1411,8 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
             event_data = self._ParseCronMessageBody(message_body)
         elif reporter == "anacron":
             event_data = self._ParseAnacronMessageBody(message_body)
+        elif reporter == "haproxy":
+            event_data = self._ParseHAProxyMessageBody(message_body)
         elif reporter == "run-parts":
             event_data = self._ParseRunPartsMessageBody(message_body)
         elif reporter in self._SSHD_REPORTERS:
@@ -1462,6 +1708,8 @@ class TraditionalSyslogTextPlugin(
             event_data = self._ParseCronMessageBody(message_body)
         elif reporter == "anacron":
             event_data = self._ParseAnacronMessageBody(message_body)
+        elif reporter == "haproxy":
+            event_data = self._ParseHAProxyMessageBody(message_body)
         elif reporter == "run-parts":
             event_data = self._ParseRunPartsMessageBody(message_body)
         elif reporter in self._SSHD_REPORTERS:

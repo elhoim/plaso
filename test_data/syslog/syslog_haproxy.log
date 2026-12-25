@@ -1,0 +1,8 @@
+2026-02-06T12:12:09.123456+00:00 proxy1 haproxy[14385]: Connect from 192.0.2.10:33312 to 198.51.100.5:8012 (www/HTTP)
+2026-02-06T12:12:10.123456+00:00 proxy1 haproxy[14385]: Connect from 2001:db8::10:33313 to 2001:db8::5:8012 (www/TCP)
+2026-02-06T12:12:56.123456+00:00 proxy1 haproxy[14385]: 192.0.2.10:33314 [06/Feb/2026:12:12:51.443] mail mail-pool/server1 0/0/5007 212 -- 0/0/0/0/3 0/0
+2026-02-06T12:14:14.123456+00:00 proxy1 haproxy[14385]: 192.0.2.11:33317 [06/Feb/2026:12:14:14.655] http-in static/server1 10/0/30/69/109 200 2750 - - ---- 1/1/1/1/0 0/0 {www.example.com|Example Agent/1.0 (test)} {} "GET /index.html HTTP/1.1"
+2026-02-06T12:14:15.123456+00:00 proxy1 haproxy[14385]: 2001:db8::11:33318 [06/Feb/2026:12:14:15.001] https-in~ static/server1 9/0/7/14/+30 200 +243 - - ---- 3/3/3/1/+1 0/0 "GET /image.iso HTTP/1.1" 0/0/0/0/0 www.example.com/TLSv1.3/TLS_AES_256_GCM_SHA384
+2026-02-06T12:15:14.123456+00:00 proxy1 haproxy[14385]: 192.0.2.12:33319 [06/Feb/2026:12:15:06.103] http-in http-in/<NOSRV> -1/-1/-1/-1/8490 -1 0 - - CR-- 2/2/2/0/0 0/0 ""
+2026-02-06T12:15:15.123456+00:00 proxy1 haproxy[14385]: 192.0.2.13:33320 [06/Feb/2026:12:15:10.380] https-in/1: Connection error during SSL handshake
+2026-02-06T12:15:16.123456+00:00 proxy1 haproxy[14385]: Proxy http-in started.

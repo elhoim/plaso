@@ -14,6 +14,8 @@ from tests.parsers.text_plugins import test_lib
 class SyslogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the syslog text parser plugin."""
 
+    # pylint: disable=protected-access
+
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
         plugin = syslog.SyslogTextPlugin()
@@ -289,6 +291,201 @@ class SyslogTextPluginTest(test_lib.TextPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 14)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessHAProxy(self):
+        """Tests the Process function with HAProxy messages."""
+        plugin = syslog.SyslogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(
+            ["syslog", "syslog_haproxy.log"], plugin
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 8)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        # Unsupported messages, such as the error log format, are generic lines.
+        expected_data_types = [
+            "syslog:haproxy:connection",
+            "syslog:haproxy:connection",
+            "syslog:haproxy:session",
+            "syslog:haproxy:request",
+            "syslog:haproxy:request",
+            "syslog:haproxy:request",
+            "syslog:line",
+            "syslog:line",
+        ]
+        data_types = [
+            event_data.data_type
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+        self.assertEqual(data_types, expected_data_types)
+
+        expected_event_values = {
+            "data_type": "syslog:haproxy:connection",
+            "destination_ip_address": "198.51.100.5",
+            "destination_port": 8012,
+            "frontend_name": "www",
+            "hostname": "proxy1",
+            "last_written_time": "2026-02-06T12:12:09.123456+00:00",
+            "mode": "HTTP",
+            "pid": 14385,
+            "reporter": "haproxy",
+            "source_ip_address": "192.0.2.10",
+            "source_port": 33312,
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "syslog:haproxy:connection",
+            "destination_ip_address": "2001:db8::5",
+            "destination_port": 8012,
+            "mode": "TCP",
+            "source_ip_address": "2001:db8::10",
+            "source_port": 33313,
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "backend_name": "mail-pool",
+            "bytes_sent": 212,
+            "data_type": "syslog:haproxy:session",
+            "frontend_name": "mail",
+            "last_written_time": "2026-02-06T12:12:56.123456+00:00",
+            "server_name": "server1",
+            "source_ip_address": "192.0.2.10",
+            "source_port": 33314,
+            "start_time": "2026-02-06T12:12:51.443",
+            "termination_state": "--",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "backend_name": "static",
+            "bytes_sent": 2750,
+            "captured_headers": "{www.example.com|Example Agent/1.0 (test)} {}",
+            "data_type": "syslog:haproxy:request",
+            "frontend_name": "http-in",
+            "http_request": "GET /index.html HTTP/1.1",
+            "http_response_code": 200,
+            "last_written_time": "2026-02-06T12:14:14.123456+00:00",
+            "server_name": "server1",
+            "source_ip_address": "192.0.2.11",
+            "source_port": 33317,
+            "start_time": "2026-02-06T12:14:14.655",
+            "termination_state": "----",
+            "tls_version": None,
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "bytes_sent": 243,
+            "captured_headers": None,
+            "data_type": "syslog:haproxy:request",
+            "frontend_name": "https-in~",
+            "http_request": "GET /image.iso HTTP/1.1",
+            "source_ip_address": "2001:db8::11",
+            "tls_cipher": "TLS_AES_256_GCM_SHA384",
+            "tls_server_name": "www.example.com",
+            "tls_version": "TLSv1.3",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 4)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "syslog:haproxy:request",
+            "http_request": "",
+            "http_response_code": -1,
+            "server_name": "<NOSRV>",
+            "termination_state": "CR--",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 5)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "syslog:line",
+            "message_body": "Proxy http-in started.",
+            "reporter": "haproxy",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 7)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testParseHAProxyMessageBody(self):
+        """Tests the _ParseHAProxyMessageBody function."""
+        plugin = syslog.SyslogTextPlugin()
+
+        prefix = "192.0.2.10:33317 [06/Feb/2026:12:14:14.655] http-in static/server1"
+
+        # Test with a request that was truncated.
+        event_data = plugin._ParseHAProxyMessageBody(
+            f'{prefix:s} 1/0/3/6/10 200 27 - - ---- 1/1/1/1/0 0/0 "GET /index'
+        )
+        self.assertEqual(event_data.data_type, "syslog:haproxy:request")
+        self.assertEqual(event_data.http_request, "GET /index")
+
+        # Test with a UNIX socket.
+        event_data = plugin._ParseHAProxyMessageBody(
+            "unix:1 [06/Feb/2026:12:14:14.655] mail mail/server1 0/0/50 21 cD "
+            "0/0/0/0/0 0/0"
+        )
+        self.assertEqual(event_data.data_type, "syslog:haproxy:session")
+        self.assertEqual(event_data.source_ip_address, "unix")
+
+        # Test with an invalid date.
+        event_data = plugin._ParseHAProxyMessageBody(
+            "192.0.2.10:33317 [31/Feb/2026:12:14:14.655] mail mail/server1 0/0/50 "
+            "21 -- 0/0/0/0/0 0/0"
+        )
+        self.assertEqual(event_data.data_type, "syslog:haproxy:session")
+        self.assertIsNone(event_data.start_time)
+
+        # Test with values that are too large to be converted to an integer.
+        number = "1" * 5000
+        for message_body in (
+            f"Connect from 192.0.2.10:{number:s} to 198.51.100.5:80 (www/HTTP)",
+            f"Connect from 192.0.2.10:33312 to 198.51.100.5:{number:s} (www/HTTP)",
+            f"{prefix:s} 0/0/50 {number:s} -- 0/0/0/0/0 0/0",
+            f'{prefix:s} 1/0/3/6/10 {number:s} 27 - - ---- 1/1/1/1/0 0/0 "GET /"',
+            f'{prefix:s} 1/0/3/6/10 200 {number:s} - - ---- 1/1/1/1/0 0/0 "GET /"',
+        ):
+            self.assertIsNone(plugin._ParseHAProxyMessageBody(message_body))
+
+        # Test with an oversized timer, which is not converted to an integer.
+        event_data = plugin._ParseHAProxyMessageBody(
+            f"{prefix:s} 0/0/{number:s} 21 -- 0/0/0/0/0 0/0"
+        )
+        self.assertEqual(event_data.data_type, "syslog:haproxy:session")
+
+        # Test with custom log formats.
+        self.assertIsNone(
+            plugin._ParseHAProxyMessageBody(f"{prefix:s} 1/0/3/6/10 200 27")
+        )
+        self.assertIsNone(
+            plugin._ParseHAProxyMessageBody(
+                f"{prefix:s} 0/0/50 21 -- 0/0/0/0/0 0/0 custom"
+            )
+        )
 
     def testProcessRsyslog(self):
         """Tests the Process function with a rsyslog file."""
@@ -1168,6 +1365,74 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
             "severity": None,
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessHAProxy(self):
+        """Tests the Process function with HAProxy messages."""
+        plugin = syslog.TraditionalSyslogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(
+            ["syslog", "syslog_haproxy_traditional.log"], plugin
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 8)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "data_type": "syslog:haproxy:connection",
+            "destination_ip_address": "198.51.100.5",
+            "destination_port": 8012,
+            "frontend_name": "www",
+            "hostname": "proxy1",
+            "last_written_time": "0000-02-06T12:12:09",
+            "mode": "HTTP",
+            "pid": 14385,
+            "reporter": "haproxy",
+            "source_ip_address": "192.0.2.10",
+            "source_port": 33312,
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "backend_name": "static",
+            "bytes_sent": 2750,
+            "captured_headers": "{www.example.com|Example Agent/1.0 (test)} {}",
+            "data_type": "syslog:haproxy:request",
+            "frontend_name": "http-in",
+            "http_request": "GET /index.html HTTP/1.1",
+            "http_response_code": 200,
+            "last_written_time": "0000-02-06T12:14:14",
+            "server_name": "server1",
+            "source_ip_address": "192.0.2.11",
+            "source_port": 33317,
+            "start_time": "2026-02-06T12:14:14.655",
+            "termination_state": "----",
+            "tls_version": None,
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "syslog:line",
+            "message_body": "Proxy http-in started.",
+            "reporter": "haproxy",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 7)
         self.CheckEventData(event_data, expected_event_values)
 
     def testProcessRsyslogSysklogd(self):
