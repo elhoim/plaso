@@ -30,6 +30,11 @@ class TestHashTaggingAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
         ["2d79fcc6b02a2e183a0cb30e0e25d103f42badda9fbf86bbee06f93aa3855aff"]
     )
 
+    def __init__(self):
+        """Initializes a hash tagging analysis plugin for testing."""
+        super().__init__()
+        self.number_of_failures = 0
+
     def _Analyze(self, hashes):
         """Analyzes a list of hashes.
 
@@ -39,6 +44,10 @@ class TestHashTaggingAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
         Returns:
           list[HashAnalysis]: list of results of analyzing the hashes.
         """
+        if self.number_of_failures:
+            self.number_of_failures -= 1
+            return []
+
         hash_analyses = []
         for digest in hashes:
             response = bool(digest in self._TEST_HASH_SET)
@@ -216,6 +225,38 @@ class HashTaggingAnalysisPluginTest(test_lib.AnalysisPluginTestCase):
             second_event.GetIdentifier().CopyToString(),
         }
         self.assertEqual(event_identifiers, expected_event_identifiers)
+
+    def testExamineEventWithFailedLookup(self):
+        """Tests the ExamineEvent function with a hash lookup that fails once."""
+        plugin = TestHashTaggingAnalysisPlugin()
+        plugin.number_of_failures = 1
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        mediator = analysis_mediator.AnalysisMediator()
+        mediator.SetStorageWriter(storage_writer)
+
+        # Two different data streams with the same hash.
+        for _ in range(2):
+            event, event_data, event_data_stream = (
+                containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+            )
+            storage_writer.AddAttributeContainer(event_data_stream)
+
+            event_data.SetEventDataStreamIdentifier(event_data_stream.GetIdentifier())
+            storage_writer.AddAttributeContainer(event_data)
+
+            event.SetEventDataIdentifier(event_data.GetIdentifier())
+            storage_writer.AddAttributeContainer(event)
+
+            plugin.ExamineEvent(mediator, event, event_data, event_data_stream)
+
+        analysis_report = plugin.CompileReport(mediator)
+
+        # The second lookup of the hash applies to both data streams.
+        expected_analysis_counter = collections.Counter({"hashtag": 2})
+        self.assertEqual(analysis_report.analysis_counter, expected_analysis_counter)
 
     def testSetLookupHash(self):
         """Tests the SetLookupHash function."""

@@ -19,14 +19,18 @@ from tests.analysis import test_lib
 class _MockNsrlsvrSocket:
     """Mock socket object for testing."""
 
-    _EXPECTED_DATA = (
-        b"QUERY 2d79fcc6b02a2e183a0cb30e0e25d103f42badda9fbf86bbee06f93aa3855aff" b"\n"
-    )
+    _PRESENT_HASH = b"2d79fcc6b02a2e183a0cb30e0e25d103f42badda9fbf86bbee06f93aa3855aff"
 
-    def __init__(self):
-        """Initializes a mock socket."""
+    def __init__(self, maximum_number_of_responses=None):
+        """Initializes a mock socket.
+
+        Args:
+          maximum_number_of_responses (Optional[int]): maximum number of responses
+              before the connection is closed or None for no maximum.
+        """
         super().__init__()
-        self._data = None
+        self._maximum_number_of_responses = maximum_number_of_responses
+        self._response = b""
 
     # Note: that the following functions do not follow the style guide
     # because they are part of the socket interface.
@@ -35,17 +39,17 @@ class _MockNsrlsvrSocket:
     # pylint: disable=unused-argument
     def recv(self, buffer_size):
         """Mocks the socket.recv method."""
-        expected_data = self._data == self._EXPECTED_DATA
-        self._data = None
-
-        if expected_data:
-            return b"OK 1"
-
-        return b"OK 0"
+        # Note that a response is not necessarily received at once.
+        data, self._response = self._response[:5], self._response[5:]
+        return data
 
     def sendall(self, data):
         """Mocks the socket.sendall method."""
-        self._data = data
+        responses = [
+            b"OK 1\r\n" if line == b"QUERY " + self._PRESENT_HASH else b"OK 0\r\n"
+            for line in data.splitlines()
+        ]
+        self._response = b"".join(responses[: self._maximum_number_of_responses])
 
     def close(self):
         """Mocks the socket.close method."""
@@ -54,6 +58,8 @@ class _MockNsrlsvrSocket:
 
 class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
     """Tests for the nsrlsvr analysis plugin."""
+
+    # pylint: disable=protected-access
 
     _EVENT_1_HASH = "2d79fcc6b02a2e183a0cb30e0e25d103f42badda9fbf86bbee06f93aa3855aff"
 
@@ -107,6 +113,31 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
         """Cleans up after running an individual test."""
         self._socket_patcher.stop()
 
+    def testAnalyzeWithMissingResponses(self):
+        """Tests the _Analyze function with a connection that is closed early."""
+        plugin = nsrlsvr.NsrlsvrAnalysisPlugin()
+        plugin.SetHost("localhost")
+        plugin.SetPort(9120)
+
+        hashes = [self._EVENT_2_HASH, "b" * 64, "c" * 64, self._EVENT_1_HASH]
+        mock_sockets = [
+            _MockNsrlsvrSocket(maximum_number_of_responses=1),
+            _MockNsrlsvrSocket(maximum_number_of_responses=0),
+            _MockNsrlsvrSocket(),
+        ]
+        # A hash without a response is skipped and the remaining hashes are queried
+        # using a new connection.
+        with mock.patch("socket.create_connection", side_effect=mock_sockets):
+            hash_analyses = plugin._Analyze(hashes)
+
+        self.assertEqual(
+            [
+                (hash_analysis.subject_hash, hash_analysis.hash_information)
+                for hash_analysis in hash_analyses
+            ],
+            [(self._EVENT_2_HASH, False), (self._EVENT_1_HASH, True)],
+        )
+
     def testExamineEventAndCompileReport(self):
         """Tests the ExamineEvent and CompileReport functions."""
         plugin = nsrlsvr.NsrlsvrAnalysisPlugin()
@@ -145,6 +176,20 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
 
         expected_labels = ["nsrl_present"]
         self.assertEqual(labels, expected_labels)
+
+    def testQueryHashes(self):
+        """Tests the _QueryHashes function."""
+        plugin = nsrlsvr.NsrlsvrAnalysisPlugin()
+
+        hashes = [self._EVENT_2_HASH, self._EVENT_1_HASH, self._EVENT_1_HASH]
+
+        results = plugin._QueryHashes(_MockNsrlsvrSocket(), hashes)
+        self.assertEqual(results, [False, True, True])
+
+        # Test with a connection that is closed before all responses are received.
+        mock_socket = _MockNsrlsvrSocket(maximum_number_of_responses=2)
+        results = plugin._QueryHashes(mock_socket, hashes)
+        self.assertEqual(results, [False, True])
 
 
 if __name__ == "__main__":
