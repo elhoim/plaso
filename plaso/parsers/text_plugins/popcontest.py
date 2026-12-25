@@ -151,11 +151,8 @@ class PopularityContestTextPlugin(interface.TextPlugin):
         lambda tokens: int(tokens[0], 10)
     )
 
-    _UNICODE_PRINTABLES = "".join(
-        chr(character) for character in range(65536) if not chr(character).isspace()
-    )
-
-    _MRU = pyparsing.Word(_UNICODE_PRINTABLES).set_results_name("mru")
+    # Printable characters in the Basic Multilingual Plane.
+    _MRU = pyparsing.Regex(r"[^\s\U00010000-\U0010ffff]+").set_results_name("mru")
     _TAG = pyparsing.QuotedString("<", endQuoteChar=">").set_results_name("tag")
 
     _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
