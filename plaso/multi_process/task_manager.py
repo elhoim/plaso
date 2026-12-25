@@ -104,16 +104,28 @@ class TaskManager:
     following states:
 
     * abandoned: a task assumed to be abandoned because a tasks that has been
-        queued or was processing exceeds the maximum inactive time.
+        created, queued or was processing exceeds the maximum inactive time.
+    * created: the task has been created, but the engine has not yet pushed it
+        onto the task queue, for example because the task queue is full.
     * merging: a task that is being merged by the engine.
     * pending_merge: the task has been processed and is ready to be merged with
         the session storage.
     * processed: a worker has completed processing the task, but it is not ready
         to be merged into the session storage.
     * processing: a worker is processing the task.
-    * queued: the task is waiting for a worker to start processing it. It is also
-        possible that a worker has already completed the task, but no status
-        update was collected from the worker while it processed the task.
+    * queued: the engine has pushed the task onto the task queue and it is
+        waiting for a worker to start processing it. It is also possible that
+        a worker has already completed the task, but no status update was
+        collected from the worker while it processed the task.
+
+    The state of a task is changed by the following parts of the foreman:
+
+    * the task scheduler, which runs in the main thread, creates tasks, pushes
+        them onto the task queue, prepares processed tasks to be merged, merges
+        them and abandons inactive tasks.
+    * the status update thread, which marks a task as processing when a worker
+        reports it. A worker can report a task before the task scheduler has
+        marked it as queued, hence a created task can change to processing.
 
     Once the engine reports that a task is completely merged, it is removed
     from the task manager.
@@ -155,13 +167,17 @@ class TaskManager:
             time.time() * definitions.MICROSECONDS_PER_SECOND
         )
 
+        # This dictionary maps task identifiers to tasks that have been created,
+        # but that have not yet been pushed onto the task queue.
+        self._tasks_created = {}
+
         # This dictionary maps task identifiers to tasks that are being merged
         # by the foreman.
         self._tasks_merging = {}
 
         # Use ordered dictionary to preserve the order in which tasks were added.
-        # This dictionary maps task identifiers to tasks that are waiting to be
-        # processed.
+        # This dictionary maps task identifiers to tasks that have been pushed onto
+        # the task queue and are waiting to be processed.
         self._tasks_queued = collections.OrderedDict()
 
         self._tasks_pending_merge = _PendingMergeTaskHeap()
@@ -209,21 +225,23 @@ class TaskManager:
                 del self._tasks_processing[task_identifier]
 
     def _AbandonQueuedTasks(self):
-        """Marks queued tasks abandoned.
+        """Marks created and queued tasks abandoned.
+
+        Created tasks are included so that processing stops when a task was never pushed
+        onto the task queue, for example because of an error.
 
         This method does not lock the manager and should be called by a method holding
         the manager lock.
         """
-        # Abandon all tasks after they're identified so as not to modify the
-        # dict while iterating over it.
-        tasks_to_abandon = []
-        for task_identifier, task in self._tasks_queued.items():
-            logger.debug(f"Abandoned queued task: {task_identifier:s}")
-            tasks_to_abandon.append((task_identifier, task))
+        for tasks_per_identifier, state in (
+            (self._tasks_created, "created"),
+            (self._tasks_queued, "queued"),
+        ):
+            for task_identifier, task in list(tasks_per_identifier.items()):
+                logger.debug(f"Abandoned {state:s} task: {task_identifier:s}")
 
-        for task_identifier, task in tasks_to_abandon:
-            self._tasks_abandoned[task_identifier] = task
-            del self._tasks_queued[task_identifier]
+                self._tasks_abandoned[task_identifier] = task
+                del tasks_per_identifier[task_identifier]
 
     def _GetTaskPendingRetry(self):
         """Retrieves an abandoned task that should be retried.
@@ -280,17 +298,23 @@ class TaskManager:
         )
 
     def _UpdateLatestProcessingTimeIfIdle(self):
-        """Updates the latest processing time when no task is queued or processing.
+        """Updates the latest processing time when there are no active tasks.
 
-        Workers do not report a task when they have nothing to process, hence the
-        task inactive time should only start when a task becomes available.
-        Otherwise a task created after the workers were idle for longer than
-        the task inactive time is abandoned before a worker can process it.
+        Active tasks are tasks that are created, queued or processing.
 
-        This method does not lock the manager and should be called by a method
-        holding the manager lock.
+        Workers do not report a task when they have nothing to process, hence the task
+        inactive time should only start when a task becomes available. Otherwise a task
+        created after the workers were idle for longer than the task inactive time is
+        abandoned before a worker can process it.
+
+        This method does not lock the manager and should be called by a method holding
+        the manager lock.
         """
-        if not self._tasks_queued and not self._tasks_processing:
+        if (
+            not self._tasks_created
+            and not self._tasks_queued
+            and not self._tasks_processing
+        ):
             self._latest_task_processing_time = int(
                 time.time() * definitions.MICROSECONDS_PER_SECOND
             )
@@ -354,7 +378,7 @@ class TaskManager:
 
             self._UpdateLatestProcessingTimeIfIdle()
 
-            self._tasks_queued[retry_task.identifier] = retry_task
+            self._tasks_created[retry_task.identifier] = retry_task
             self._total_number_of_tasks += 1
 
             self.SampleTaskStatus(retry_task, "created_retry")
@@ -383,7 +407,7 @@ class TaskManager:
         with self._lock:
             self._UpdateLatestProcessingTimeIfIdle()
 
-            self._tasks_queued[task.identifier] = task
+            self._tasks_created[task.identifier] = task
             self._total_number_of_tasks += 1
 
             self.SampleTaskStatus(task, "created")
@@ -527,18 +551,18 @@ class TaskManager:
             # when it pops a task from the queue.
 
             # If we believe all the workers are idle for longer than the task
-            # inactive time (timeout) abandon all queued tasks. This ensures
-            # that processing actually stops when the foreman never gets an
-            # update from a worker.
+            # inactive time (timeout) abandon all created and queued tasks. This
+            # ensures that processing actually stops when the foreman never gets
+            # an update from a worker.
 
-            if self._tasks_queued:
+            if self._tasks_created or self._tasks_queued:
                 inactive_time = time.time() - self._TASK_INACTIVE_TIME
                 inactive_time = int(inactive_time * definitions.MICROSECONDS_PER_SECOND)
 
                 if self._latest_task_processing_time < inactive_time:
                     self._AbandonQueuedTasks()
 
-            if self._tasks_queued:
+            if self._tasks_created or self._tasks_queued:
                 return True
 
             if self._tasks_merging:
@@ -660,6 +684,18 @@ class TaskManager:
                 self._UpdateLatestProcessingTime(task_processing)
                 return
 
+            # The worker can report the task before the task scheduler has marked
+            # it as queued.
+            task_created = self._tasks_created.get(task_identifier)
+            if task_created:
+                logger.debug(f"Task {task_identifier:s} was created, now processing.")
+                self._tasks_processing[task_identifier] = task_created
+                del self._tasks_created[task_identifier]
+
+                task_created.UpdateProcessingTime()
+                self._UpdateLatestProcessingTime(task_created)
+                return
+
             task_queued = self._tasks_queued.get(task_identifier)
             if task_queued:
                 logger.debug(f"Task {task_identifier:s} was queued, now processing.")
@@ -698,3 +734,20 @@ class TaskManager:
 
         # If we get here, we don't know what state the tasks is in, so raise.
         raise KeyError(f"Status of task {task_identifier:s} is unknown.")
+
+    def UpdateTaskAsQueued(self, task):
+        """Updates the task manager to reflect the task was pushed onto the task queue.
+
+        This function has no effect if the task is no longer in the created state, for
+        example because a worker already reported the task.
+
+        Args:
+          task (Task): task.
+        """
+        with self._lock:
+            if task.identifier in self._tasks_created:
+                del self._tasks_created[task.identifier]
+
+                self._UpdateLatestProcessingTimeIfIdle()
+
+                self._tasks_queued[task.identifier] = task

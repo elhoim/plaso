@@ -160,6 +160,8 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         test_tasks = [
             manager.CreateTask(self._TEST_SESSION_IDENTIFIER) for _ in range(2)
         ]
+        for task in test_tasks:
+            manager.UpdateTaskAsQueued(task)
 
         for task in test_tasks:
             self.assertIsNotNone(task.start_time)
@@ -183,6 +185,8 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         test_tasks = [
             manager.CreateTask(self._TEST_SESSION_IDENTIFIER) for _ in range(2)
         ]
+        for task in test_tasks:
+            manager.UpdateTaskAsQueued(task)
 
         self.assertEqual(len(manager._tasks_queued), 2)
         self.assertEqual(len(manager._tasks_abandoned), 0)
@@ -208,6 +212,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         test_tasks = []
         for _ in range(2):
             task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+            manager.UpdateTaskAsQueued(task)
             task.storage_file_size = 10
             test_tasks.append(task)
 
@@ -254,6 +259,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with queued task.
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
         task.storage_file_size = 10
 
         self.assertEqual(len(manager._tasks_queued), 1)
@@ -292,6 +298,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with abandoned task that is retried.
         retry_task = manager.CreateRetryTask()
+        manager.UpdateTaskAsQueued(retry_task)
         self.assertIsNotNone(retry_task)
 
         self.assertEqual(len(manager._tasks_queued), 1)
@@ -317,6 +324,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         """Tests the CreateRetryTask function."""
         manager = task_manager.TaskManager()
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
 
         self.assertEqual(len(manager._tasks_queued), 1)
         self.assertEqual(len(manager._tasks_abandoned), 0)
@@ -335,7 +343,8 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(retry_task)
         self.assertNotEqual(retry_task, task)
 
-        self.assertEqual(len(manager._tasks_queued), 1)
+        self.assertEqual(len(manager._tasks_created), 1)
+        self.assertEqual(len(manager._tasks_queued), 0)
         self.assertEqual(len(manager._tasks_abandoned), 1)
 
         self.assertEqual(manager._total_number_of_tasks, 2)
@@ -397,11 +406,14 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         for retry_task in retry_tasks:
             self.assertEqual(retry_task.number_of_retries, 1)
 
-        self.assertEqual(len(manager._tasks_queued), 3)
+        self.assertEqual(len(manager._tasks_created), 3)
         self.assertEqual(manager._total_number_of_tasks, 4)
 
         result = manager.CheckTaskToMerge(task)
         self.assertFalse(result)
+
+        for retry_task in retry_tasks:
+            manager.UpdateTaskAsQueued(retry_task)
 
         # Only the path specification that keeps failing is reported as failed.
         retry_tasks[0].storage_file_size = 10
@@ -423,6 +435,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         """Tests the CreateTask function."""
         manager = task_manager.TaskManager()
 
+        self.assertEqual(len(manager._tasks_created), 0)
         self.assertEqual(len(manager._tasks_queued), 0)
         self.assertEqual(len(manager._tasks_processing), 0)
         self.assertEqual(len(manager._tasks_pending_merge), 0)
@@ -433,7 +446,8 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
 
-        self.assertEqual(len(manager._tasks_queued), 1)
+        self.assertEqual(len(manager._tasks_created), 1)
+        self.assertEqual(len(manager._tasks_queued), 0)
         self.assertEqual(len(manager._tasks_processing), 0)
         self.assertEqual(len(manager._tasks_pending_merge), 0)
         self.assertEqual(len(manager._tasks_merging), 0)
@@ -452,6 +466,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with queued task.
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
         task.storage_file_size = 10
 
         self.assertEqual(len(manager._tasks_queued), 1)
@@ -507,6 +522,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with abandoned task.
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
         task.storage_file_size = 10
 
         manager._AbandonQueuedTasks()
@@ -522,6 +538,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with retry task.
         retry_task = manager.CreateRetryTask()
+        manager.UpdateTaskAsQueued(retry_task)
         self.assertIsNotNone(retry_task)
 
         manager.UpdateTaskAsPendingMerge(retry_task)
@@ -549,6 +566,8 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         test_tasks = [
             manager.CreateTask(self._TEST_SESSION_IDENTIFIER) for _ in range(2)
         ]
+        for task in test_tasks:
+            manager.UpdateTaskAsQueued(task)
 
         self.assertEqual(len(manager._tasks_queued), 2)
         self.assertEqual(len(manager._tasks_abandoned), 0)
@@ -572,6 +591,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         test_tasks = []
         for _ in range(3):
             task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+            manager.UpdateTaskAsQueued(task)
             task.storage_file_size = 10
             test_tasks.append(task)
 
@@ -619,7 +639,13 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
     def testGetStatusInformation(self):
         """Tests the GetStatusInformation function."""
         manager = task_manager.TaskManager()
-        manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+
+        result_status = manager.GetStatusInformation()
+        self.assertEqual(result_status.number_of_queued_tasks, 0)
+        self.assertEqual(result_status.total_number_of_tasks, 1)
+
+        manager.UpdateTaskAsQueued(task)
 
         result_status = manager.GetStatusInformation()
         self.assertIsNotNone(result_status)
@@ -637,6 +663,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         manager = task_manager.TaskManager()
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
         task.storage_file_size = 10
 
         self.assertEqual(len(manager._tasks_queued), 1)
@@ -693,6 +720,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with queued task.
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
         task.storage_file_size = 10
 
         self.assertEqual(len(manager._tasks_queued), 1)
@@ -769,6 +797,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         )
 
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
 
         result = manager.HasPendingTasks()
         self.assertTrue(result)
@@ -788,11 +817,36 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         result = manager.GetFailedTasks()
         self.assertEqual(result, [])
 
+    def testHasPendingTasksWithCreatedTask(self):
+        """Tests the HasPendingTasks function with a task that was not queued."""
+        manager = task_manager.TaskManager()
+
+        task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+
+        result = manager.HasPendingTasks()
+        self.assertTrue(result)
+
+        self.assertEqual(len(manager._tasks_created), 1)
+        self.assertEqual(len(manager._tasks_abandoned), 0)
+
+        # A task that is never pushed onto the task queue does not prevent
+        # processing from stopping.
+        manager._latest_task_processing_time -= int(
+            2 * manager._TASK_INACTIVE_TIME * definitions.MICROSECONDS_PER_SECOND
+        )
+        result = manager.HasPendingTasks()
+        self.assertFalse(result)
+
+        self.assertEqual(len(manager._tasks_created), 0)
+        self.assertEqual(len(manager._tasks_abandoned), 1)
+        self.assertEqual(manager.GetFailedTasks(), [task])
+
     def testHasPendingTasksWithInactiveWorkers(self):
         """Tests the HasPendingTasks function when workers stop reporting."""
         manager = task_manager.TaskManager()
 
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
         manager.UpdateTaskAsProcessingByIdentifier(task.identifier)
 
         # Simulate that no worker reported for longer than the task inactive time.
@@ -809,6 +863,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         self.assertEqual(len(manager._tasks_abandoned), 1)
 
         retry_task = manager.CreateRetryTask()
+        manager.UpdateTaskAsQueued(retry_task)
         self.assertIsNotNone(retry_task)
 
         # The retry task is not abandoned before workers had a chance to process it.
@@ -839,6 +894,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with queued task.
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
         task.storage_file_size = 10
 
         self.assertEqual(len(manager._tasks_queued), 1)
@@ -968,6 +1024,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with queued task.
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
         task.storage_file_size = 10
 
         self.assertEqual(len(manager._tasks_queued), 1)
@@ -984,6 +1041,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with processing task.
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
         task.storage_file_size = 10
 
         self.assertEqual(len(manager._tasks_queued), 1)
@@ -1007,6 +1065,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with abandoned task.
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
         task.storage_file_size = 10
 
         self.assertEqual(len(manager._tasks_queued), 1)
@@ -1037,6 +1096,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with abandoned task that is retried.
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
         task.storage_file_size = 10
 
         self.assertEqual(len(manager._tasks_queued), 1)
@@ -1052,6 +1112,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         self.assertEqual(len(manager._tasks_abandoned), 1)
 
         retry_task = manager.CreateRetryTask()
+        manager.UpdateTaskAsQueued(retry_task)
         self.assertIsNotNone(retry_task)
 
         self.assertEqual(len(manager._tasks_queued), 1)
@@ -1068,6 +1129,7 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         # Test with queued task.
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
         self.assertIsNone(task.last_processing_time)
 
         self.assertEqual(len(manager._tasks_queued), 1)
@@ -1149,10 +1211,12 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         manager = task_manager.TaskManager()
 
         task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        manager.UpdateTaskAsQueued(task)
 
         manager._AbandonQueuedTasks()
 
         retry_task = manager.CreateRetryTask()
+        manager.UpdateTaskAsQueued(retry_task)
         self.assertIsNotNone(retry_task)
         self.assertIn(task.identifier, manager._tasks_retried)
 
@@ -1181,6 +1245,50 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         result = manager.CheckTaskToMerge(retry_task)
         self.assertTrue(result)
+
+    def testUpdateTaskAsProcessingByIdentifierWithCreatedTask(self):
+        """Tests UpdateTaskAsProcessingByIdentifier before the task is queued."""
+        manager = task_manager.TaskManager()
+        task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+
+        # A worker reports the task before it is marked as queued.
+        manager.UpdateTaskAsProcessingByIdentifier(task.identifier)
+
+        self.assertEqual(len(manager._tasks_created), 0)
+        self.assertEqual(len(manager._tasks_processing), 1)
+
+        manager.UpdateTaskAsQueued(task)
+
+        self.assertEqual(len(manager._tasks_created), 0)
+        self.assertEqual(len(manager._tasks_queued), 0)
+        self.assertEqual(len(manager._tasks_processing), 1)
+
+    def testUpdateTaskAsQueued(self):
+        """Tests the UpdateTaskAsQueued function."""
+        manager = task_manager.TaskManager()
+        task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+
+        self.assertEqual(len(manager._tasks_created), 1)
+        self.assertEqual(len(manager._tasks_queued), 0)
+
+        manager.UpdateTaskAsQueued(task)
+
+        self.assertEqual(len(manager._tasks_created), 0)
+        self.assertEqual(len(manager._tasks_queued), 1)
+
+    def testUpdateTaskAsQueuedWithAbandonedTask(self):
+        """Tests the UpdateTaskAsQueued function with an abandoned task."""
+        manager = task_manager.TaskManager()
+        task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+
+        manager._AbandonQueuedTasks()
+        self.assertEqual(len(manager._tasks_abandoned), 1)
+
+        manager.UpdateTaskAsQueued(task)
+
+        self.assertEqual(len(manager._tasks_created), 0)
+        self.assertEqual(len(manager._tasks_queued), 0)
+        self.assertEqual(len(manager._tasks_abandoned), 1)
 
 
 if __name__ == "__main__":
