@@ -1,9 +1,8 @@
 """The parser and parser plugin presets."""
 
-import yaml
-
 from plaso.containers import artifacts
 from plaso.lib import errors
+from plaso.lib import yaml_helper
 from plaso.parsers import logger
 
 
@@ -125,7 +124,7 @@ class ParserPresetsManager:
           MalformedPresetError: if one or more plugin preset definitions are
               malformed.
         """
-        yaml_generator = yaml.safe_load_all(file_object)
+        yaml_generator = yaml_helper.YAMLHelper.ReadDocuments(file_object)
 
         last_preset_definition = None
         for yaml_definition in yaml_generator:

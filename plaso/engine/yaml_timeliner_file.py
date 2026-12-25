@@ -1,8 +1,7 @@
 """YAML-based timeliner configuration file."""
 
-import yaml
-
 from plaso.lib import errors
+from plaso.lib import yaml_helper
 
 
 class TimelinerDefinition:
@@ -105,7 +104,7 @@ class YAMLTimelinerConfigurationFile:
         Yields:
           TimelinerDefinition: a timeliner definition.
         """
-        yaml_generator = yaml.safe_load_all(file_object)
+        yaml_generator = yaml_helper.YAMLHelper.ReadDocuments(file_object)
 
         for yaml_definition in yaml_generator:
             yield self._ReadTimelinerDefinition(yaml_definition)

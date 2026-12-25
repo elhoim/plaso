@@ -1,9 +1,8 @@
 """YAML-based formatters file."""
 
-import yaml
-
 from plaso.formatters import interface
 from plaso.lib import errors
+from plaso.lib import yaml_helper
 
 
 class YAMLFormattersFile:
@@ -291,7 +290,7 @@ class YAMLFormattersFile:
         Yields:
           EventFormatter: an event formatter.
         """
-        yaml_generator = yaml.safe_load_all(file_object)
+        yaml_generator = yaml_helper.YAMLHelper.ReadDocuments(file_object)
 
         for yaml_definition in yaml_generator:
             yield self._ReadFormatterDefinition(yaml_definition)

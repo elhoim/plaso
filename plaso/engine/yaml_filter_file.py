@@ -1,10 +1,10 @@
 """YAML-based filter file."""
 
 import io
-import yaml
 
 from plaso.engine import path_filters
 from plaso.lib import errors
+from plaso.lib import yaml_helper
 
 
 class YAMLFilterFile:
@@ -94,7 +94,7 @@ class YAMLFilterFile:
         Yields:
           PathFilter: path filter.
         """
-        yaml_generator = yaml.safe_load_all(file_object)
+        yaml_generator = yaml_helper.YAMLHelper.ReadDocuments(file_object)
 
         for yaml_definition in yaml_generator:
             yield self._ReadFilterDefinition(yaml_definition)
