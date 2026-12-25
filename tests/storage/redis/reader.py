@@ -5,6 +5,7 @@ import unittest
 
 try:
     # pylint: disable=ungrouped-imports
+    import fakeredis
     import redis
     from plaso.storage.redis import reader
 except ModuleNotFoundError:
@@ -14,7 +15,6 @@ from plaso.containers import sessions
 from plaso.containers import tasks
 
 from tests.storage import test_lib
-from tests.storage.redis import test_lib as redis_test_lib
 
 
 @unittest.skipIf(redis is None, "missing redis support")
@@ -33,7 +33,13 @@ class RedisStorageReaderTest(test_lib.StorageTestCase):
         Returns:
           Redis: a Redis client.
         """
-        return redis_test_lib.CreateRedisClient(redis_url=self._REDIS_URL)
+        try:
+            redis_client = redis.from_url(self._REDIS_URL, socket_timeout=60)
+            redis_client.ping()
+        except redis.exceptions.ConnectionError:
+            redis_client = fakeredis.FakeStrictRedis()
+
+        return redis_client
 
     def testInitialization(self):
         """Tests the __init__ function."""
