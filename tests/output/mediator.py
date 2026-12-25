@@ -95,14 +95,14 @@ class OutputMediatorTest(test_lib.OutputModuleTestCase):
             self.assertEqual(display_name, "TSK:/var/log/syslog.1")
 
             # Test that the size of the cache is limited.
-            output_mediator._MAXIMUM_CACHED_DISPLAY_NAMES = 2
-
-            for index in range(3):
-                path_spec = path_spec_factory.Factory.NewPathSpec(
-                    dfvfs_definitions.TYPE_INDICATOR_FAKE, location=f"/file{index:d}"
-                )
-                display_name = output_mediator.GetDisplayNameForPathSpec(path_spec)
-                self.assertEqual(display_name, f"FAKE:/file{index:d}")
+            with mock.patch.object(output_mediator, "_MAXIMUM_CACHED_DISPLAY_NAMES", 2):
+                for index in range(3):
+                    path_spec = path_spec_factory.Factory.NewPathSpec(
+                        dfvfs_definitions.TYPE_INDICATOR_FAKE,
+                        location=f"/file{index:d}",
+                    )
+                    display_name = output_mediator.GetDisplayNameForPathSpec(path_spec)
+                    self.assertEqual(display_name, f"FAKE:/file{index:d}")
 
             self.assertLessEqual(len(output_mediator._display_name_per_path_spec), 2)
 
