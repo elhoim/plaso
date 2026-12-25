@@ -14,6 +14,7 @@ from dfvfs.path import factory as path_spec_factory
 from plaso.containers import events
 from plaso.lib import definitions
 from plaso.output import kml
+from plaso.serializer import json_serializer
 
 from tests.containers import test_lib as containers_test_lib
 from tests.output import test_lib
@@ -68,6 +69,27 @@ class KMLOutputTest(test_lib.OutputModuleTestCase):
             "username": "root",
         },
     ]
+
+    def testGetEventFilters(self):
+        """Tests the GetEventFilters function."""
+        output_module = kml.KMLOutputModule()
+
+        event_filters = output_module.GetEventFilters()
+        self.assertEqual(len(event_filters), 1)
+
+        serializer = json_serializer.JSONAttributeContainerSerializer
+        for event_values, expected_result in zip(self._TEST_EVENTS, (False, True)):
+            event, event_data, event_data_stream = (
+                containers_test_lib.CreateEventFromValues(event_values)
+            )
+            serialized_data = serializer.WriteSerialized(event_data).encode("utf-8")
+            result = event_filters[0].CanMatch(event_data.data_type, serialized_data)
+            self.assertEqual(result, expected_result)
+
+            result = event_filters[0].Matches(
+                event, event_data, event_data_stream, None
+            )
+            self.assertEqual(result, expected_result)
 
     def testWriteFieldValues(self):
         """Tests the WriteFieldValues function."""

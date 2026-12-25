@@ -9,6 +9,7 @@ from plaso.cli import time_slices
 from plaso.containers import events
 from plaso.engine import configurations
 from plaso.filters import event_filter
+from plaso.filters import filters
 from plaso.lib import definitions
 from plaso.multi_process import output_engine
 from plaso.output import dynamic
@@ -93,6 +94,20 @@ class TestOutputModule(output_interface.OutputModule):
               output modules and other components, such as storage and dfVFS.
         """
         return
+
+
+class TestFilteredOutputModule(TestOutputModule):
+    """Output module for testing that only writes events with geography data."""
+
+    NAME = "psort_test_filtered"
+
+    def GetEventFilters(self):
+        """Retrieves filters to select the events that the output module writes.
+
+        Returns:
+          list[Filter]: event filters.
+        """
+        return [filters.HasEventDataAttributes(arguments=["latitude", "longitude"])]
 
 
 class TestOutputEngine(output_engine.OutputAndFormattingMultiProcessEngine):
@@ -761,6 +776,40 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
 
             self.assertEqual(results[0], results[1], filter_expression)
             self.assertEqual(results[0].count("\n") > 1, has_events, filter_expression)
+
+    def testExportEventsWithEventFiltersOfOutputModule(self):
+        """Tests the ExportEvents function with event filters of an output module."""
+        event_values_list = [
+            {
+                "data_type": "test:event",
+                "latitude": 1.0 if index % 10 == 0 else None,
+                "longitude": 2.0 if index % 5 == 0 else None,
+                "md5_hash": f"{index:032d}",
+                "timestamp": index,
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            }
+            for index in range(1, 51)
+        ]
+        configuration = configurations.ProcessingConfiguration()
+        configuration.data_location = shared_test_lib.DATA_PATH
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            self._CreateTestStorageFile(temp_file, event_values_list=event_values_list)
+
+            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+                temp_file
+            )
+            output_module = TestFilteredOutputModule()
+            test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
+            test_engine.ExportEvents(storage_reader, output_module, configuration)
+            storage_reader.Close()
+
+        expected_events = [
+            {"md5_hash": f"{index:032d}"} for index in (10, 20, 30, 40, 50)
+        ]
+        self.assertEqual(output_module.events, expected_events)
+        self.assertEqual(test_engine._number_of_consumed_events, 50)
 
 
 if __name__ == "__main__":

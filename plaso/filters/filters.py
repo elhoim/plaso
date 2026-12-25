@@ -300,6 +300,54 @@ class IdentityFilter(Operator):
         return True
 
 
+class HasEventDataAttributes(Filter):
+    """Filter that determines if the event data has a value for specific attributes.
+
+    Note that the arguments are the names of the event data attributes.
+    """
+
+    def __init__(self, arguments=None):
+        """Initializes a filter.
+
+        Args:
+          arguments (Optional[list[str]]): names of the event data attributes.
+        """
+        super().__init__(arguments=arguments)
+        self._serialized_attribute_names = [
+            json.dumps(name).encode("utf-8") for name in self.args
+        ]
+
+    def CanMatch(self, data_type, serialized_data=None):
+        """Determines if events of specific event data can match the filter.
+
+        Args:
+          data_type (str): event data type.
+          serialized_data (Optional[bytes]): JSON serialized event data or None if
+              only the event data type should be checked.
+
+        Returns:
+          bool: False if no event of the event data matches the filter, True if
+              an event could match.
+        """
+        return serialized_data is None or all(
+            name in serialized_data for name in self._serialized_attribute_names
+        )
+
+    def Matches(self, event, event_data, event_data_stream, event_tag):
+        """Determines if the event, data and tag match the filter.
+
+        Args:
+          event (EventObject): event to compare against the filter.
+          event_data (EventData): event data to compare against the filter.
+          event_data_stream (EventDataStream): event data stream.
+          event_tag (EventTag): event tag to compare against the filter.
+
+        Returns:
+          bool: True if the event, data and tag match the filter, False otherwise.
+        """
+        return all(getattr(event_data, name, None) is not None for name in self.args)
+
+
 class BinaryOperator(Operator):
     """Interface for binary operators.
 

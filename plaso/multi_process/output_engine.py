@@ -449,12 +449,17 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
 
         else:
             if selection or (time_range and not time_slice):
-                # Count the events that were not read since they cannot match
-                # the event filter.
-                self._events_status.number_of_filtered_events += (
+                number_of_events = (
                     storage_reader.GetNumberOfAttributeContainers("event")
                     - number_of_events
                 )
+                # Count the events that were not read since they cannot match the event
+                # filter as filtered and those that were not read since they are not
+                # supported by the output module as processed.
+                if event_filter:
+                    self._events_status.number_of_filtered_events += number_of_events
+                else:
+                    self._number_of_consumed_events += number_of_events
 
         self._FlushExportBuffer(
             storage_reader, output_module, resolve_event_tag=resolve_event_tag
@@ -713,14 +718,23 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         )
         output_module.WriteHeader(self._output_mediator)
 
+        if event_filter:
+            event_filters = [event_filter]
+            time_range = event_filter.GetTimestampRange()
+        else:
+            event_filters = output_module.GetEventFilters()
+            time_range = None
+
         selection = None
-        if event_filter and not time_slice and not getattr(event_filter, "limit", None):
+        if (
+            event_filters
+            and not time_slice
+            and not getattr(event_filter, "limit", None)
+        ):
             # Note that the selection is made before the status update thread is
             # started since it can start worker processes.
-            selector = event_selector.EventSelector([event_filter])
-            selection = selector.Select(
-                storage_reader, time_range=event_filter.GetTimestampRange()
-            )
+            selector = event_selector.EventSelector(event_filters)
+            selection = selector.Select(storage_reader, time_range=time_range)
 
         self._StartStatusUpdateThread()
 
