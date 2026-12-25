@@ -205,6 +205,40 @@ class WindowsVersionPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedInstallDate(self):
+        """Tests the Process function with an unsupported InstallDate value."""
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "CurrentVersion",
+            key_path_prefix="HKEY_LOCAL_MACHINE\\Software",
+            relative_key_path="Microsoft\\Windows NT\\CurrentVersion",
+        )
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "InstallDate",
+            data="1346443795".encode("utf_16_le"),
+            data_type=dfwinreg_definitions.REG_SZ,
+        )
+        registry_key.AddValue(registry_value)
+
+        plugin = windows_version.WindowsVersionPlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        expected_event_values = {
+            "data_type": "windows:registry:installation",
+            "installation_time": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
 
 if __name__ == "__main__":
     unittest.main()

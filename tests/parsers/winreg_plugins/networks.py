@@ -256,6 +256,70 @@ class NetworksWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedSignatureValues(self):
+        """Tests the Process function with unsupported signature values."""
+        registry_key = self._CreateTestKey()
+
+        signatures_key = registry_key.GetSubkeyByName("Signatures")
+        unmanaged_key = signatures_key.GetSubkeyByName("Unmanaged")
+
+        # The ProfileGuid value of the first signature is not a string.
+        signature_key = dfwinreg_fake.FakeWinRegistryKey("signature1")
+        unmanaged_key.AddSubkey(signature_key.name, signature_key)
+
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "ProfileGuid",
+            data="{B358E985-4464-4ABD-AF99-7D4A0AF66BB7}\x00".encode("utf_16_le"),
+            data_type=dfwinreg_definitions.REG_MULTI_SZ,
+        )
+        signature_key.AddValue(registry_value)
+
+        # The DnsSuffix value of the second signature is not a string.
+        signature_key = dfwinreg_fake.FakeWinRegistryKey("signature2")
+        unmanaged_key.AddSubkey(signature_key.name, signature_key)
+
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "ProfileGuid",
+            data="{B358E985-4464-4ABD-AF99-7D4A0AF66BB7}".encode("utf_16_le"),
+            data_type=dfwinreg_definitions.REG_SZ,
+        )
+        signature_key.AddValue(registry_value)
+
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "DnsSuffix",
+            data=b"\x01\x00\x00\x00",
+            data_type=dfwinreg_definitions.REG_DWORD,
+        )
+        signature_key.AddValue(registry_value)
+
+        plugin = networks.NetworksWindowsRegistryPlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 2)
+
+        expected_event_values = {
+            "data_type": "windows:registry:network",
+            "description": "My Awesome Wifi Hotspot",
+            "dns_suffix": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "windows:registry:network",
+            "dns_suffix": "localdomain",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
 
 if __name__ == "__main__":
     unittest.main()

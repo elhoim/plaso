@@ -71,7 +71,9 @@ class BootVerificationPlugin(interface.WindowsRegistryPlugin):
         image_path = None
         registry_value = registry_key.GetValueByName("ImagePath")
         if registry_value:
-            image_path = registry_value.GetDataAsObject()
+            image_path = self._GetStringValueData(
+                parser_mediator, registry_key, registry_value
+            )
 
         if image_path:
             event_data = WindowsBootVerificationEventData()

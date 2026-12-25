@@ -301,6 +301,48 @@ class WinlogonPluginTest(test_lib.RegistryPluginTestCase):
         )
         self._AssertNotFiltersOnKeyPath(plugin, "HKEY_LOCAL_MACHINE\\Software", "Bogus")
 
+    def testProcessWithUnsupportedCommand(self):
+        """Tests the Process function with an unsupported command value."""
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Winlogon",
+            key_path_prefix="HKEY_LOCAL_MACHINE\\Software",
+            relative_key_path="Microsoft\\Windows NT\\CurrentVersion",
+        )
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "Shell",
+            data=b"\x01\x00\x00\x00",
+            data_type=dfwinreg_definitions.REG_DWORD,
+        )
+        registry_key.AddValue(registry_value)
+
+        registry_value = dfwinreg_fake.FakeWinRegistryValue(
+            "Userinit",
+            data="userinit.exe".encode("utf_16_le"),
+            data_type=dfwinreg_definitions.REG_SZ,
+        )
+        registry_key.AddValue(registry_value)
+
+        plugin = winlogon.WinlogonPlugin()
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        expected_event_values = {
+            "application": "Userinit",
+            "command": "userinit.exe",
+            "data_type": "windows:registry:winlogon",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
     def testProcess(self):
         """Tests the Process function on created key."""
         registry_key = self._CreateTestKey()

@@ -214,6 +214,50 @@ class WindowsRegistryPlugin(plugins.BasePlugin):
     # that should match for the plugin to parse the Windows Registry key or its values.
     FILTERS = frozenset()
 
+    def _GetIntegerValueData(self, parser_mediator, registry_key, registry_value):
+        """Retrieves the data of an integer Windows Registry value.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+          registry_value (dfwinreg.WinRegistryValue): Windows Registry value.
+
+        Returns:
+          int: value data or None if not available or if the value data type is not
+              an integer.
+        """
+        if not registry_value.DataIsInteger():
+            parser_mediator.ProduceWarning(
+                f"unsupported {registry_value.name!s} value data type: "
+                f"{registry_value.data_type_string:s} in key: {registry_key.path:s}"
+            )
+            return None
+
+        return registry_value.GetDataAsObject()
+
+    def _GetStringValueData(self, parser_mediator, registry_key, registry_value):
+        """Retrieves the data of a string Windows Registry value.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+          registry_value (dfwinreg.WinRegistryValue): Windows Registry value.
+
+        Returns:
+          str: value data or None if not available or if the value data type is not
+              a string.
+        """
+        if not registry_value.DataIsString():
+            parser_mediator.ProduceWarning(
+                f"unsupported {registry_value.name!s} value data type: "
+                f"{registry_value.data_type_string:s} in key: {registry_key.path:s}"
+            )
+            return None
+
+        return registry_value.GetDataAsObject()
+
     def _GetValueDataFromKey(self, registry_key, value_name):
         """Retrieves the value data from a Registry value.
 
