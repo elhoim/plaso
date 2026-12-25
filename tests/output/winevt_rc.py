@@ -13,6 +13,50 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
 
     # pylint: disable=protected-access
 
+    def testGetMessageStringsOfMessageTable(self):
+        """Tests the _GetMessageStringsOfMessageTable function."""
+        database_path = self._GetTestFilePath(["winevt-rc.db"])
+        self._SkipIfPathNotExists(database_path)
+
+        test_helper = winevt_rc.WinevtResourcesHelper(
+            None, shared_test_lib.TEST_DATA_PATH, 0x00000409
+        )
+        database_reader = test_helper._GetWinevtRcDatabaseReader()
+
+        expected_message_string = database_reader.GetAttributeContainerByIndex(
+            "winevtrc_message_string", 1000
+        )
+        message_table_identifier = (
+            expected_message_string.GetMessageTableIdentifier().CopyToString()
+        )
+
+        # Test that the result is the same with a query and with the indexes.
+        for number_of_queries in (0, test_helper._MAXIMUM_MESSAGE_STRING_QUERIES):
+            test_helper._number_of_message_string_queries["winevtrc_message_string"] = (
+                number_of_queries
+            )
+
+            message_strings = test_helper._GetMessageStringsOfMessageTable(
+                database_reader,
+                "winevtrc_message_string",
+                message_table_identifier,
+                expected_message_string.message_identifier,
+            )
+            self.assertEqual(
+                [message_string.text for message_string in message_strings],
+                [expected_message_string.text],
+            )
+
+            message_strings = test_helper._GetMessageStringsOfMessageTable(
+                database_reader, "winevtrc_message_string", "bogus", 1
+            )
+            self.assertEqual(message_strings, [])
+
+        # Test that the indexes are kept per attribute container type.
+        self.assertEqual(
+            list(test_helper._message_string_indexes), ["winevtrc_message_string"]
+        )
+
     def testGetWinevtRcDatabaseMessageString(self):
         """Tests the _GetWinevtRcDatabaseMessageString function."""
         database_path = self._GetTestFilePath(["winevt-rc.db"])
