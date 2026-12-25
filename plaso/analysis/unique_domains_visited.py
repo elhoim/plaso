@@ -4,6 +4,7 @@ from urllib import parse as urlparse
 
 from plaso.analysis import interface
 from plaso.analysis import manager
+from plaso.filters import filters
 
 
 class UniqueDomainsVisitedPlugin(interface.AnalysisPlugin):
@@ -54,6 +55,15 @@ class UniqueDomainsVisitedPlugin(interface.AnalysisPlugin):
             domain = getattr(parsed_url, "netloc", None)
             if domain:
                 self._analysis_counter[domain] += 1
+
+    def GetEventFilters(self):
+        """Retrieves event filters of the events that the plugin examines.
+
+        Returns:
+          list[EventObjectFilter|Filter]: event filters, where the plugin ignores
+              events that do not match any of the filters.
+        """
+        return [filters.InSet(["data_type", self._SUPPORTED_EVENT_DATA_TYPES])]
 
 
 manager.AnalysisPluginManager.RegisterPlugin(UniqueDomainsVisitedPlugin)

@@ -5,6 +5,7 @@ from plaso.containers import events
 from plaso.engine import timeliner
 from plaso.parsers import interface as parsers_interface
 from plaso.parsers import mediator as parsers_mediator
+from plaso.serializer import json_serializer
 from plaso.storage.fake import writer as fake_writer
 
 from tests import test_lib as shared_test_lib
@@ -51,12 +52,39 @@ class AnalysisPluginTestCase(shared_test_lib.BaseTestCase):
         mediator.SetStorageWriter(storage_writer)
 
         for event, event_data, event_data_stream in test_events:
-            plugin.ExamineEvent(mediator, event, event_data, event_data_stream)
+            if self._MatchesEventFilters(plugin, event_data):
+                plugin.ExamineEvent(mediator, event, event_data, event_data_stream)
 
         analysis_report = plugin.CompileReport(mediator)
         storage_writer.AddAttributeContainer(analysis_report)
 
         return storage_writer
+
+    def _MatchesEventFilters(self, plugin, event_data):
+        """Determines if an event matches the event filters of an analysis plugin.
+
+        Events that do not match the event filters are not provided to the plugin by
+        the analysis engine.
+
+        Args:
+          plugin (AnalysisPlugin): plugin.
+          event_data (EventData): event data.
+
+        Returns:
+          bool: True if the event matches one of the event filters or if the plugin
+              has no event filters.
+        """
+        event_filters = plugin.GetEventFilters()
+        if event_filters is None:
+            return True
+
+        serialized_data = (
+            json_serializer.JSONAttributeContainerSerializer.WriteSerialized(event_data)
+        )
+        return any(
+            event_filter.CanMatch(event_data.data_type, serialized_data.encode("utf-8"))
+            for event_filter in event_filters
+        )
 
     def _ParseAndAnalyzeFile(self, path_segments, parser, plugin):
         """Parses and analyzes a file using the parser and analysis plugin.
@@ -96,7 +124,8 @@ class AnalysisPluginTestCase(shared_test_lib.BaseTestCase):
                         )
                     )
 
-            plugin.ExamineEvent(mediator, event, event_data, event_data_stream)
+            if self._MatchesEventFilters(plugin, event_data):
+                plugin.ExamineEvent(mediator, event, event_data, event_data_stream)
 
         analysis_report = plugin.CompileReport(mediator)
         storage_writer.AddAttributeContainer(analysis_report)

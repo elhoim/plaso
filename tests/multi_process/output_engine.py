@@ -14,6 +14,7 @@ from plaso.multi_process import output_engine
 from plaso.output import dynamic
 from plaso.output import interface as output_interface
 from plaso.output import mediator as output_mediator
+from plaso.storage import event_selection
 from plaso.storage import factory as storage_factory
 
 from tests import test_lib as shared_test_lib
@@ -495,6 +496,41 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
         ]
         self.assertEqual(output_module.events, expected_events)
 
+    def testInternalExportEventsWithSelection(self):
+        """Tests the _ExportEvents function with an event selection."""
+        test_filter = event_filter.EventObjectFilter()
+        test_filter.CompileFilter('md5_hash contains "A"')
+
+        event_values_list = [
+            {
+                "data_type": "test:event",
+                "md5_hash": f"{index:d}",
+                "timestamp": index,
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            }
+            for index in range(5)
+        ]
+        output_module = TestOutputModule()
+        test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            self._CreateTestStorageFile(temp_file, event_values_list=event_values_list)
+
+            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+                temp_file
+            )
+            test_engine._ExportEvents(
+                storage_reader,
+                output_module,
+                event_filter=test_filter,
+                selection=event_selection.EventSelection(b"\x00\x01\x00\x00\x01"),
+            )
+
+        # Note that the events that are read are still matched against the filter.
+        self.assertEqual(output_module.events, [])
+        self.assertEqual(test_engine._events_status.number_of_filtered_events, 5)
+
     def testInternalExportEventsWithTimestampFilter(self):
         """Tests the _ExportEvents function with a filter on the timestamp."""
         test_events = []
@@ -676,6 +712,55 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
             ]
         )
         self.assertEqual(lines[14], expected_line)
+
+    def testExportEventsWithEventFilterOfOlderStorageFile(self):
+        """Tests the ExportEvents function with an older storage file."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        configuration = configurations.ProcessingConfiguration()
+        configuration.data_location = shared_test_lib.DATA_PATH
+        configuration.preferred_language = "en-US"
+
+        # Note that the storage file does not contain the _corrupted and _recovered
+        # attributes, for which event data has a default value.
+        for filter_expression, has_events in (
+            ("_corrupted == 0", True),
+            ("_corrupted != 1", True),
+            ("_recovered == 0", True),
+            ("_recovered == 1", False),
+            ("tag not contains 'x'", True),
+            ("data_type contains 'syslog'", True),
+            ("filename contains 'syslog'", True),
+            ("missing_value != 1", False),
+        ):
+            test_filter = event_filter.EventObjectFilter()
+            test_filter.CompileFilter(filter_expression)
+
+            results = []
+            for supports_event_selection in (False, True):
+                storage_reader = (
+                    storage_factory.StorageFactory.CreateStorageReaderForFile(
+                        test_file_path
+                    )
+                )
+                storage_reader.SUPPORTS_EVENT_SELECTION = supports_event_selection
+
+                output_module = dynamic.DynamicOutputModule()
+                output_module._file_object = io.StringIO()
+
+                test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
+                test_engine.ExportEvents(
+                    storage_reader,
+                    output_module,
+                    configuration,
+                    event_filter=test_filter,
+                )
+                results.append(output_module._file_object.getvalue())
+                storage_reader.Close()
+
+            self.assertEqual(results[0], results[1], filter_expression)
+            self.assertEqual(results[0].count("\n") > 1, has_events, filter_expression)
 
 
 if __name__ == "__main__":

@@ -9,10 +9,13 @@ import shutil
 import time
 import unittest
 
+from plaso.analysis import browser_search
+from plaso.analysis import sessionize
 from plaso.analysis import tagging
 from plaso.containers import sessions
 from plaso.engine import configurations
 from plaso.engine import process_info
+from plaso.filters import event_filter
 from plaso.lib import definitions
 from plaso.lib import loggers
 from plaso.multi_process import analysis_engine
@@ -143,6 +146,50 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
         self.assertEqual(worker_status.used_memory, 0)
 
         self.assertIn(1, test_engine._process_information_per_pid)
+
+    def testInternalSelectEvents(self):
+        """Tests the _SelectEvents function."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        test_filter = event_filter.EventObjectFilter()
+        test_filter.CompileFilter('data_type is "fs:stat"')
+
+        search_plugin = browser_search.BrowserSearchPlugin()
+        session_plugin = sessionize.SessionizeAnalysisPlugin()
+
+        test_engine = analysis_engine.AnalysisMultiProcessEngine()
+
+        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+            test_file_path
+        )
+        try:
+            selection = test_engine._SelectEvents(
+                storage_reader, {"browser_search": search_plugin}, None
+            )
+            self.assertIsNotNone(selection)
+            self.assertEqual(sum(selection.event_data), 0)
+
+            # Test with an analysis plugin that examines all events.
+            analysis_plugins = {
+                "browser_search": search_plugin,
+                "sessionize": session_plugin,
+            }
+            selection = test_engine._SelectEvents(
+                storage_reader, analysis_plugins, None
+            )
+            self.assertIsNone(selection)
+
+            # Test with an event filter.
+            selection = test_engine._SelectEvents(
+                storage_reader, analysis_plugins, test_filter
+            )
+            self.assertIsNotNone(selection)
+            self.assertGreater(sum(selection.event_data), 0)
+            self.assertLess(sum(selection.event_data), len(selection.event_data))
+
+        finally:
+            storage_reader.Close()
 
     # TODO: add test for _StartAnalysisProcesses.
 

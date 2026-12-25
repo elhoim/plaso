@@ -8,6 +8,7 @@ from plaso.analysis import interface
 from plaso.analysis import logger
 from plaso.analysis import manager
 from plaso.containers import analysis_results
+from plaso.filters import filters
 
 
 class ChromeExtensionPlugin(interface.AnalysisPlugin):
@@ -190,6 +191,24 @@ class ChromeExtensionPlugin(interface.AnalysisPlugin):
         extension_tuple = (extension_string, extension_identifier)
         if extension_tuple not in self._extensions_per_user[username]:
             self._extensions_per_user[username].append(extension_tuple)
+
+    def GetEventFilters(self):
+        """Retrieves event filters of the events that the plugin examines.
+
+        Returns:
+          list[EventObjectFilter|Filter]: event filters, where the plugin ignores
+              events that do not match any of the filters.
+        """
+        # Note that both "chrome" and "chromium" contain "chrom".
+        return [
+            filters.AndFilter(
+                [
+                    filters.InSet(["data_type", self._SUPPORTED_EVENT_DATA_TYPES]),
+                    filters.Contains(["filename", "chrom"]),
+                    filters.Contains(["filename", "extensions"]),
+                ]
+            )
+        ]
 
 
 manager.AnalysisPluginManager.RegisterPlugin(ChromeExtensionPlugin)

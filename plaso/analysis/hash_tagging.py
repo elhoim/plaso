@@ -9,6 +9,7 @@ import requests
 from plaso.analysis import interface
 from plaso.analysis import logger
 from plaso.containers import events
+from plaso.filters import filters
 from plaso.lib import errors
 
 
@@ -294,6 +295,15 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
             self._batch_of_lookup_hashes = []
 
             time.sleep(self._wait_after_analysis)
+
+    def GetEventFilters(self):
+        """Retrieves event filters of the events that the plugin examines.
+
+        Returns:
+          list[EventObjectFilter|Filter]: event filters, where the plugin ignores
+              events that do not match any of the filters.
+        """
+        return [filters.InSet(["data_type", self.DATA_TYPES])]
 
     def SetLookupHash(self, lookup_hash):
         """Sets the hash to query.

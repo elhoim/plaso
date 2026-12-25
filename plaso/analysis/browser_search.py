@@ -8,6 +8,7 @@ from plaso.analysis import interface
 from plaso.analysis import logger
 from plaso.analysis import manager
 from plaso.containers import analysis_results
+from plaso.filters import filters
 
 
 class BrowserSearchPlugin(interface.AnalysisPlugin):
@@ -350,6 +351,15 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
 
             lookup_key = ":".join([engine, search_query])
             self._analysis_counter[lookup_key] += 1
+
+    def GetEventFilters(self):
+        """Retrieves event filters of the events that the plugin examines.
+
+        Returns:
+          list[EventObjectFilter|Filter]: event filters, where the plugin ignores
+              events that do not match any of the filters.
+        """
+        return [filters.InSet(["data_type", self._SUPPORTED_EVENT_DATA_TYPES])]
 
 
 manager.AnalysisPluginManager.RegisterPlugin(BrowserSearchPlugin)

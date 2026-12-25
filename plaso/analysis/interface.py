@@ -94,3 +94,16 @@ class AnalysisPlugin:
           event_data (EventData): event data.
           event_data_stream (EventDataStream): event data stream.
         """
+
+    # pylint: disable=redundant-returns-doc
+    def GetEventFilters(self):
+        """Retrieves event filters of the events that the plugin examines.
+
+        This is used to not read events that the plugin ignores.
+
+        Returns:
+          list[EventObjectFilter|Filter]: event filters, where the plugin ignores
+              events that do not match any of the filters, or None if the plugin
+              examines all events.
+        """
+        return None
