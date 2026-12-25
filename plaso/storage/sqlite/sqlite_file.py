@@ -38,9 +38,13 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
     _CONTAINER_TYPE_EVENT_DATA = events.EventData.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_TAG = events.EventTag.CONTAINER_TYPE
 
+    # Maximum number of deserialized date and time values of events to cache.
+    _MAXIMUM_CACHED_DATE_TIME_VALUES = 1024
+
     def __init__(self):
         """Initializes a SQLite-based storage file."""
         super().__init__()
+        self._date_time_values_cache = {}
         self._serializer = json_serializer.JSONAttributeContainerSerializer
         self._serializers_profiler = None
 
@@ -79,6 +83,9 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         Returns:
           AttributeContainer: attribute container.
         """
+        if container_type == self._CONTAINER_TYPE_EVENT:
+            return self._CreateEventFromRow(column_names, row, first_column_index)
+
         schema = self._GetAttributeContainerSchema(container_type)
         if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
             return super()._CreateAttributeContainerFromRow(
@@ -138,6 +145,39 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             except (sqlite3.InterfaceError, sqlite3.OperationalError) as exception:
                 raise OSError(f"Unable to query storage file with error: {exception!s}")
 
+    def _CreateEventFromRow(self, column_names, row, first_column_index):
+        """Creates an event of a row in the database.
+
+        Events that have the same serialized date and time values share a single
+        date and time values object, which therefore should not be changed.
+
+        Args:
+          column_names (list[str]): names of the columns selected.
+          row (sqlite.Row): row as a result from a SELECT query.
+          first_column_index (int): index of the first column in row.
+
+        Returns:
+          EventObject: event.
+        """
+        event = events.EventObject()
+
+        for column_index, name in enumerate(column_names, start=first_column_index):
+            value = row[column_index]
+            if value is None:
+                continue
+
+            if name == "date_time":
+                value = self._DeserializeDateTimeValues(value)
+
+            elif name == "_event_data_identifier":
+                identifier = containers_interface.AttributeContainerIdentifier()
+                identifier.CopyFromString(value)
+                value = identifier
+
+            setattr(event, name, value)
+
+        return event
+
     def _DeserializeAttributeContainer(self, container_type, serialized_data):
         """Deserializes an attribute container.
 
@@ -184,6 +224,30 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
                 container.SetEventDataStreamIdentifier(event_data_stream_identifier)
 
         return container
+
+    def _DeserializeDateTimeValues(self, serialized_value):
+        """Deserializes the date and time values of an event.
+
+        Args:
+          serialized_value (str): serialized date and time values.
+
+        Returns:
+          dfdatetime.DateTimeValues: date and time values.
+        """
+        date_time_values = self._date_time_values_cache.get(serialized_value)
+        if date_time_values is None:
+            date_time_values = self._schema_helper.DeserializeValue(
+                events.EventObject.SCHEMA["date_time"], serialized_value
+            )
+            if (
+                len(self._date_time_values_cache)
+                >= self._MAXIMUM_CACHED_DATE_TIME_VALUES
+            ):
+                self._date_time_values_cache = {}
+
+            self._date_time_values_cache[serialized_value] = date_time_values
+
+        return date_time_values
 
     def _ReadAndCheckStorageMetadata(self, check_readable_only=False):
         """Reads storage metadata and checks that the values are valid.
