@@ -39,6 +39,13 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
     _CONTAINER_TYPE_EVENT_DATA = events.EventData.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_TAG = events.EventTag.CONTAINER_TYPE
 
+    # Types of attribute containers that other attribute containers refer to.
+    _REFERENCED_CONTAINER_TYPES = (
+        events.EventDataStream.CONTAINER_TYPE,
+        events.EventData.CONTAINER_TYPE,
+        events.EventObject.CONTAINER_TYPE,
+    )
+
     def __init__(self, storage_type=definitions.STORAGE_TYPE_SESSION):
         """Initializes a SQLite-based storage file.
 
@@ -347,6 +354,17 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
                 except sqlite3.ProgrammingError:
                     pass
 
+    def _GetSequenceNumberMetadataKey(self, container_type):
+        """Retrieves the metadata key of the last assigned sequence number.
+
+        Args:
+          container_type (str): attribute container type.
+
+        Returns:
+          str: metadata key.
+        """
+        return f"last_{container_type:s}_number"
+
     def _HasEventDataStreamNumber(self, container_type):
         """Determines if a table has an event data stream number column.
 
@@ -466,20 +484,6 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         if schema and container.CONTAINER_TYPE != self._CONTAINER_TYPE_EVENT_DATA:
             super()._WriteNewAttributeContainer(container)
         else:
-            self._EnsureContainerTypeLoaded(container.CONTAINER_TYPE)
-            next_sequence_number = self._GetAttributeContainerNextSequenceNumber(
-                container.CONTAINER_TYPE
-            )
-            if next_sequence_number == 1 and not self._HasTable(
-                container.CONTAINER_TYPE
-            ):
-                self._CreateAttributeContainerTable(container.CONTAINER_TYPE)
-
-            identifier = containers_interface.AttributeContainerIdentifier(
-                name=container.CONTAINER_TYPE, sequence_number=next_sequence_number
-            )
-            container.SetIdentifier(identifier)
-
             serialized_data = self._SerializeAttributeContainer(container)
 
             has_event_data_stream_number = self._HasEventDataStreamNumber(
@@ -521,9 +525,24 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
                 column_names.append("_event_data_stream_number")
                 values.append(event_data_stream_number)
 
+            if not self.HasAttributeContainers(
+                container.CONTAINER_TYPE
+            ) and not self._HasTable(container.CONTAINER_TYPE):
+                self._CreateAttributeContainerTable(container.CONTAINER_TYPE)
+
             self._CacheAttributeContainerForWrite(
                 container.CONTAINER_TYPE, column_names, values
             )
+            # Only assign a sequence number after the values were cached for write,
+            # since it must match the number of the row in the table.
+            next_sequence_number = self._GetAttributeContainerNextSequenceNumber(
+                container.CONTAINER_TYPE
+            )
+            identifier = containers_interface.AttributeContainerIdentifier(
+                name=container.CONTAINER_TYPE, sequence_number=next_sequence_number
+            )
+            container.SetIdentifier(identifier)
+
             self._CacheAttributeContainerByIndex(container, next_sequence_number - 1)
 
     def AddSerializedAttributeContainers(self, container_type, column_names, rows):
@@ -572,6 +591,74 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
                 self._storage_profiler.StopTiming("write_serialized")
 
         self._SetAttributeContainerNextSequenceNumber(container_type, rows[-1][0])
+
+    def CheckSequenceNumbers(self):
+        """Checks the sequence numbers of the attribute containers of a task store.
+
+        Events and event data refer to other attribute containers by the sequence
+        number that was assigned when they were added, which must match the number of
+        the row in the table.
+
+        Raises:
+          OSError: when the store is closed, when there is an error querying the
+              storage file or when the sequence numbers do not match.
+        """
+        self._RaiseIfNotReadable()
+
+        metadata_values = self._ReadMetadata()
+
+        for container_type in self._REFERENCED_CONTAINER_TYPES:
+            number_of_rows = 0
+            if self.HasAttributeContainers(container_type):
+                quoted_table_name = self._QuoteIdentifier(container_type)
+                try:
+                    self._cursor.execute(f"SELECT COUNT(*) FROM {quoted_table_name:s}")
+                    number_of_rows = self._cursor.fetchone()[0]
+
+                except sqlite3.Error as exception:
+                    raise OSError(
+                        f"Unable to query storage file with error: {exception!s}"
+                    )
+
+            last_row_number = self.GetNumberOfAttributeContainers(container_type)
+            metadata_key = self._GetSequenceNumberMetadataKey(container_type)
+            last_assigned_number = metadata_values.get(metadata_key)
+
+            if (
+                number_of_rows != last_row_number
+                or f"{last_row_number:d}" != last_assigned_number
+            ):
+                raise OSError(
+                    f"Mismatch in {container_type:s} sequence numbers, number of "
+                    f"rows: {number_of_rows:d}, last row: {last_row_number:d}, last "
+                    f"assigned: {last_assigned_number!s}"
+                )
+
+    def Close(self):
+        """Closes the store.
+
+        Raises:
+          OSError: if the store is already closed or cannot be written to.
+        """
+        if (
+            self._storage_type == definitions.STORAGE_TYPE_TASK
+            and self._is_open
+            and not self._read_only
+        ):
+            try:
+                for container_type in self._REFERENCED_CONTAINER_TYPES:
+                    last_assigned_number = self.GetNumberOfAttributeContainers(
+                        container_type
+                    )
+                    self._WriteMetadataValue(
+                        self._GetSequenceNumberMetadataKey(container_type),
+                        f"{last_assigned_number:d}",
+                    )
+            finally:
+                super().Close()
+
+        else:
+            super().Close()
 
     def GetAttributeContainerByIndex(self, container_type, index):
         """Retrieves a specific attribute container.

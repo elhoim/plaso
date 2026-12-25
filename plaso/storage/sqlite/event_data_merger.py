@@ -155,6 +155,7 @@ class SQLiteEventDataMerger:
         self._event_data_stream_numbers = event_data_stream_numbers
         self._event_offsets = IdentifierOffsets()
         self._generator = self._MergeBatches()
+        self._has_skipped = False
         self._session_store = session_store
         self._skipped_event_data = set()
         self._skipped_events = set()
@@ -180,6 +181,27 @@ class SQLiteEventDataMerger:
             container_type
         )
         return number_of_containers + 1 - rows[0][0]
+
+    def _GetReferencedNumber(self, identifier, last_number):
+        """Retrieves the sequence number of an attribute container that is referred to.
+
+        Args:
+          identifier (str): identifier in the task store.
+          last_number (int): last sequence number in the task store.
+
+        Returns:
+          int: sequence number in the task store or None if there is no such attribute
+              container.
+        """
+        try:
+            number = int((identifier or "").rpartition(".")[2], 10)
+        except ValueError:
+            return None
+
+        if not 0 < number <= last_number:
+            return None
+
+        return number
 
     def _GetSuffixes(self, event_data_stream_number):
         """Retrieves the suffixes to replace an event data stream number.
@@ -213,7 +235,13 @@ class SQLiteEventDataMerger:
 
         Yields:
           int: number of attribute containers of the batch.
+
+        Raises:
+          OSError: when there is an error querying a store or when the identifiers of
+              the task store cannot be trusted.
         """
+        self._task_store.CheckSequenceNumbers()
+
         for rows in self._task_store.GetSerializedAttributeContainers(
             self._CONTAINER_TYPE_EVENT_DATA,
             ["_identifier", "_data", "_event_data_stream_number"],
@@ -244,7 +272,7 @@ class SQLiteEventDataMerger:
             self._MergeEventTags(rows)
             yield len(rows)
 
-        self.fully_merged = not self._skipped_event_data
+        self.fully_merged = not self._has_skipped
 
     def _MergeEventData(self, rows):
         """Merges event data.
@@ -272,6 +300,7 @@ class SQLiteEventDataMerger:
                         f"stream: event_data_stream.{event_data_stream_number:d} "
                         f"could not be found."
                     )
+                    self._has_skipped = True
                     self._skipped_event_data.add(identifier)
                     continue
 
@@ -297,10 +326,19 @@ class SQLiteEventDataMerger:
         offset = self._GetOffset(self._CONTAINER_TYPE_EVENT, rows)
         self._event_offsets.AddOffset(rows[0][0], offset)
 
+        last_event_data_number = self._task_store.GetNumberOfAttributeContainers(
+            self._CONTAINER_TYPE_EVENT_DATA
+        )
         session_rows = []
         for identifier, event_data_identifier, *values in rows:
-            event_data_number = int(event_data_identifier.rpartition(".")[2], 10)
-            if event_data_number in self._skipped_event_data:
+            event_data_number = self._GetReferencedNumber(
+                event_data_identifier, last_event_data_number
+            )
+            if (
+                event_data_number is None
+                or event_data_number in self._skipped_event_data
+            ):
+                self._has_skipped = True
                 self._skipped_events.add(identifier)
                 continue
 
@@ -336,10 +374,16 @@ class SQLiteEventDataMerger:
         """
         offset = self._GetOffset(self._CONTAINER_TYPE_EVENT_TAG, rows)
 
+        last_event_number = self._task_store.GetNumberOfAttributeContainers(
+            self._CONTAINER_TYPE_EVENT
+        )
         session_rows = []
         for identifier, event_identifier, labels in rows:
-            event_number = int(event_identifier.rpartition(".")[2], 10)
-            if event_number in self._skipped_events:
+            event_number = self._GetReferencedNumber(
+                event_identifier, last_event_number
+            )
+            if event_number is None or event_number in self._skipped_events:
+                self._has_skipped = True
                 continue
 
             event_number = self._event_offsets.GetSessionNumber(event_number)

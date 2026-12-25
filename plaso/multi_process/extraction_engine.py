@@ -710,7 +710,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     for container in merge_helper.GetEventCounts():
                         self._MergeEventCount(container)
                 else:
-                    error_message = "missing event data streams"
+                    error_message = "missing event data streams, event data or events"
 
         except OSError as exception:
             error_message = f"{exception!s}"

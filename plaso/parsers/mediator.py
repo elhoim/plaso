@@ -265,6 +265,7 @@ class ParserMediator:
                 if self._abort:
                     break
 
+                sequence_number = event_data.GetIdentifier().sequence_number
                 if self._event_data_timeliner.HasDateLessValues(event_data):
                     event_data_stream = self._GetEventDataStreamBySequenceNumber(
                         sequence_number

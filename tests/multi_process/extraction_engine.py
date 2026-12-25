@@ -7,6 +7,8 @@ import os
 import time
 import unittest
 
+from dfdatetime import time_elements as dfdatetime_time_elements
+
 from dfvfs.helpers import file_system_searcher
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
@@ -21,6 +23,7 @@ from plaso.engine import configurations
 from plaso.engine import timeliner
 from plaso.multi_process import extraction_engine
 from plaso.multi_process import zeromq_queue
+from plaso.parsers import mediator as parsers_mediator
 from plaso.storage import factory as storage_factory
 from plaso.storage.fake import writer as fake_writer
 from plaso.storage.sqlite import writer as sqlite_writer
@@ -652,6 +655,121 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 len(test_engine._processing_status.error_path_specs),
                 len(expected_warnings),
             )
+
+    def testInternalProcessEventSourcesWithEventDataWriteError(self):
+        """Tests the _ProcessEventSources function after a write error of a worker."""
+        # pylint: disable=protected-access
+        processing_configuration = configurations.ProcessingConfiguration()
+        processing_configuration.data_location = shared_test_lib.DATA_PATH
+        processing_configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        test_engine._event_data_timeliner = timeliner.EventDataTimeliner(
+            data_location=shared_test_lib.TEST_DATA_PATH
+        )
+        test_engine._processing_configuration = processing_configuration
+        test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        session = sessions.Session()
+        task = test_engine._task_manager.CreateTask(
+            session.identifier, storage_format=definitions.STORAGE_FORMAT_SQLITE
+        )
+        test_engine._task_manager.UpdateTaskAsProcessingByIdentifier(task.identifier)
+
+        parser_mediator = parsers_mediator.ParserMediator()
+        parser_mediator.SetEventDataTimeliner(
+            timeliner.EventDataTimeliner(data_location=shared_test_lib.TEST_DATA_PATH)
+        )
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            test_engine._storage_file_path = temp_file
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+            task_storage_writer = (
+                storage_factory.StorageFactory.CreateTaskStorageWriter(
+                    definitions.STORAGE_FORMAT_SQLITE
+                )
+            )
+            task_storage_writer.Open(
+                path=test_engine._GetProcessedStorageFilePath(task),
+                session_identifier=session.identifier,
+                task_identifier=task.identifier,
+            )
+            parser_mediator.SetStorageWriter(task_storage_writer)
+
+            for file_number in (1, 2, 3):
+                event_data_stream = events.EventDataStream()
+                event_data_stream.path_spec = path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_OS, location=f"/{file_number:d}"
+                )
+                parser_mediator.ProduceEventDataStream(event_data_stream)
+
+                for number in range(6):
+                    is_delta = number % 2 == 0
+                    event_data = events.EventData(data_type="test:fs:stat")
+                    event_data.name = f"/{file_number:d}:{number:d}"
+                    year = 0 if is_delta else 2012
+                    event_data.access_time = dfdatetime_time_elements.TimeElements(
+                        is_delta=is_delta,
+                        time_elements_tuple=(year, 8, 12, 0, file_number, number),
+                    )
+                    if number in (0, 3):
+                        # Add a value that is not supported by the serializer.
+                        event_data.unsupported = [object()]
+                        with self.assertRaises(OSError):
+                            parser_mediator.ProduceEventData(event_data)
+                    else:
+                        parser_mediator.ProduceEventData(event_data)
+
+                date_less_log_helper = events.DateLessLogHelper()
+                date_less_log_helper.earliest_date = (2012, 3, 30)
+                date_less_log_helper.last_relative_date = (0, 0, 0)
+                parser_mediator.AddDateLessLogHelper(date_less_log_helper)
+
+            parser_mediator.TimelineDateLessEventData()
+            task_storage_writer.Close()
+
+            storage_writer = sqlite_writer.SQLiteStorageWriter()
+            storage_writer.Open(path=temp_file)
+            try:
+                test_engine._ProcessEventSources(storage_writer, session.identifier)
+
+                event_values = []
+                for event in storage_writer.GetAttributeContainers("event"):
+                    event_data = storage_writer.GetAttributeContainerByIdentifier(
+                        "event_data", event.GetEventDataIdentifier()
+                    )
+                    event_data_stream = (
+                        storage_writer.GetAttributeContainerByIdentifier(
+                            "event_data_stream",
+                            event_data.GetEventDataStreamIdentifier(),
+                        )
+                    )
+                    location = event_data_stream.path_spec.location
+                    _, minutes, seconds = event.date_time.GetTimeOfDay()
+                    self.assertEqual(event_data.name, f"{location:s}:{seconds:d}")
+                    self.assertEqual(location, f"/{minutes:d}")
+
+                    event_values.append(event_data.name)
+
+                number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                    "extraction_warning"
+                )
+            finally:
+                storage_writer.Close()
+
+            test_engine._StopTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, session.identifier, abort=True
+            )
+
+        expected_event_values = [
+            f"/{file_number:d}:{number:d}"
+            for file_number in (1, 2, 3)
+            for number in (1, 2, 4, 5)
+        ]
+        self.assertEqual(sorted(event_values), expected_event_values)
+        self.assertEqual(number_of_warnings, 0)
 
     def testInternalProcessEventSourcesWithFailedTask(self):
         """Tests the _ProcessEventSources function with a failed task."""
