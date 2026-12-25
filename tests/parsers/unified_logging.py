@@ -4644,6 +4644,16 @@ class UnifiedLoggingParserTest(test_lib.ParserTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 27)
         self.CheckEventData(event_data, expected_event_values)
 
+        # An event with a format string reference that is not within the ranges of the
+        # shared-cache strings (DSC) file.
+        expected_event_values = {
+            "data_type": "macos:unified_logging:event",
+            "event_message": "<Invalid shared cache format string offset>",
+            "sender_image_identifier": "BE7FE6AD-4560-3AE2-883E-432F78B45062",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 10262)
+        self.CheckEventData(event_data, expected_event_values)
+
     def testParseWithSignpostTraceV3(self):
         """Tests the Parse function with a Signpost tracev3 file."""
         test_file_path = "/private/var/db/Diagnostics/Signpost/0000000000000001.tracev3"
