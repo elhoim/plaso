@@ -801,9 +801,21 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 if self._task_merge_helper:
                     self._task_merge_helper.Close()
 
-                self._RemoveMergeTaskStorage(
-                    self._task_storage_format, self._merge_task
-                )
+                try:
+                    self._RemoveMergeTaskStorage(
+                        self._task_storage_format, self._merge_task
+                    )
+                except OSError as exception:
+                    # The task storage of a task that could not be opened can be
+                    # missing.
+                    if self._task_merge_helper:
+                        raise
+
+                    logger.error(
+                        "Unable to remove task storage of task: "
+                        f"{self._merge_task.identifier:s} with error: {exception!s}"
+                    )
+
                 try:
                     self._task_manager.CompleteTask(self._merge_task)
 

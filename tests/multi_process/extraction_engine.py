@@ -707,6 +707,58 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 definitions.STORAGE_FORMAT_SQLITE, session.identifier
             )
 
+    def testInternalMergeTaskStorageWithMissingTaskStorage(self):
+        """Tests the _MergeTaskStorage function with a missing task storage."""
+        # pylint: disable=protected-access
+        session = sessions.Session()
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        test_engine._processing_configuration = configurations.ProcessingConfiguration()
+        test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_engine._storage_file_path = os.path.join(
+                temp_directory, "storage.plaso"
+            )
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+            task = test_engine._task_manager.CreateTask(session.identifier)
+            test_engine._task_manager.UpdateTaskAsProcessingByIdentifier(
+                task.identifier
+            )
+
+            # The task storage is removed after it was prepared for merging.
+            task_storage_path = test_engine._GetProcessedStorageFilePath(task)
+            with open(task_storage_path, "wb") as file_object:
+                file_object.write(b"task storage")
+
+            test_engine._PrepareMergeTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, task
+            )
+            test_engine._task_manager.UpdateTaskAsPendingMerge(task)
+
+            os.remove(
+                test_engine._GetMergeTaskStorageFilePath(
+                    definitions.STORAGE_FORMAT_SQLITE, task
+                )
+            )
+
+            storage_writer = fake_writer.FakeStorageWriter()
+            storage_writer.Open()
+
+            try:
+                test_engine._MergeTaskStorage(storage_writer, session.identifier)
+            finally:
+                storage_writer.Close()
+
+            self.assertIsNone(test_engine._merge_task)
+            self.assertIsNone(test_engine._task_merge_helper)
+            self.assertFalse(test_engine._task_manager.HasPendingTasks())
+
+            test_engine._StopTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, session.identifier
+            )
+
     def testInternalMergeAttributeContainers(self):
         """Tests the _MergeAttributeContainers function."""
         # pylint: disable=protected-access
@@ -1431,9 +1483,19 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                     lambda unused_task: task3,
                 ),
                 _PatchAttribute(test_engine, "_GetMergeTaskStorage", _RaiseBadFile),
+                _PatchAttribute(
+                    test_engine,
+                    "_RemoveMergeTaskStorage",
+                    lambda unused_fmt, unused_task: None,
+                ),
             ):
-                with self.assertRaises(AttributeError):
-                    test_engine._MergeTaskStorage(storage_writer, session.identifier)
+                has_merged = test_engine._MergeTaskStorage(
+                    storage_writer, session.identifier
+                )
+
+            self.assertTrue(has_merged)
+            self.assertIsNone(test_engine._merge_task)
+            self.assertIsNone(test_engine._task_merge_helper)
         finally:
             storage_writer.Close()
 
