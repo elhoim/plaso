@@ -325,6 +325,25 @@ class TextPluginTest(test_lib.ParserTestCase):
         with self.assertRaises(errors.ParseError):
             plugin._ParseString("bogus\nbogus\n")
 
+    def testParseStringWithGrammar(self):
+        """Tests the _ParseStringWithGrammar function."""
+        plugin = dpkg.DpkgTextPlugin()
+
+        grammar = (
+            pyparsing.Word(pyparsing.alphas).set_results_name("name")
+            + pyparsing.restOfLine().set_results_name("remainder")
+            + pyparsing.StringEnd()
+        )
+        # The grammar is translated into regular expressions during the loop.
+        for number in range(plugin._MINIMUM_NUMBER_OF_STRINGS_FOR_REGEX + 2):
+            for string in (f"abc {number:d}", f"abc\t{number:d}"):
+                structure = plugin._ParseStringWithGrammar(grammar, string)
+                expected_structure = grammar.parse_string(string)
+                self.assertEqual(structure.as_dict(), expected_structure.as_dict())
+
+            with self.assertRaises(pyparsing.ParseException):
+                plugin._ParseStringWithGrammar(grammar, f"{number:d}")
+
     def testScanForMatch(self):
         """Tests the _ScanForMatch function."""
         for plugin, line in (

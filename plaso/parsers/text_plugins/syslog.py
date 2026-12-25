@@ -673,7 +673,7 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
           SyslogCronTaskEventData: event data or None if not available.
         """
         try:
-            structure = self._CRON_MESSAGE.parse_string(message_body)
+            structure = self._ParseStringWithGrammar(self._CRON_MESSAGE, message_body)
         except pyparsing.ParseException as exception:
             logger.debug(f"Unable to parse cron message body with error: {exception!s}")
             return None
@@ -718,7 +718,7 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
           SyslogAnacronJobEventData: event data or None if not available.
         """
         try:
-            structure = self._ANACRON_JOB.parse_string(message_body)
+            structure = self._ParseStringWithGrammar(self._ANACRON_JOB, message_body)
         except pyparsing.ParseException as exception:
             logger.debug(
                 f"Unable to parse anacron message body with error: {exception!s}"
@@ -763,7 +763,9 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
           SyslogRunPartsScriptEventData: event data or None if not available.
         """
         try:
-            structure = self._RUN_PARTS_MESSAGE.parse_string(message_body)
+            structure = self._ParseStringWithGrammar(
+                self._RUN_PARTS_MESSAGE, message_body
+            )
         except pyparsing.ParseException as exception:
             logger.debug(
                 f"Unable to parse run-parts message body with error: {exception!s}"
@@ -790,7 +792,7 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
           SyslogCronTaskRunEventData: event data or None if not available.
         """
         try:
-            structure = self._SSHD_MESSAGE.parse_string(message_body)
+            structure = self._ParseStringWithGrammar(self._SSHD_MESSAGE, message_body)
         except pyparsing.ParseException as exception:
             logger.debug(f"Unable to parse sshd message body with error: {exception!s}")
             return None
@@ -853,7 +855,9 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
             return False
 
         try:
-            structure = self._SUDO_COMMAND_CONTINUED.parse_string(message_body)
+            structure = self._ParseStringWithGrammar(
+                self._SUDO_COMMAND_CONTINUED, message_body
+            )
         except pyparsing.ParseException:
             return False
 
@@ -875,7 +879,7 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
           SyslogSudoCommandEventData: event data or None if not available.
         """
         try:
-            structure = self._SUDO_COMMAND.parse_string(message_body)
+            structure = self._ParseStringWithGrammar(self._SUDO_COMMAND, message_body)
         except pyparsing.ParseException as exception:
             logger.debug(f"Unable to parse sudo message body with error: {exception!s}")
             return None
