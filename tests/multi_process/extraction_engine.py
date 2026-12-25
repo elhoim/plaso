@@ -701,7 +701,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             for file_number in (1, 2, 3):
                 event_data_stream = events.EventDataStream()
                 event_data_stream.path_spec = path_spec_factory.Factory.NewPathSpec(
-                    dfvfs_definitions.TYPE_INDICATOR_OS, location=f"/{file_number:d}"
+                    dfvfs_definitions.TYPE_INDICATOR_FAKE, location=f"/{file_number:d}"
                 )
                 parser_mediator.ProduceEventDataStream(event_data_stream)
 
