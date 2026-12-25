@@ -1,5 +1,7 @@
 """Analysis plugin that labels events according to rules in a tagging file."""
 
+import itertools
+
 from plaso.analysis import interface
 from plaso.analysis import manager
 from plaso.engine import tagging_file
@@ -43,6 +45,15 @@ class TaggingAnalysisPlugin(interface.AnalysisPlugin):
                 self._analysis_counter[label_name] += 1
 
             self._analysis_counter["event_tags"] += 1
+
+    def GetEventFilters(self):
+        """Retrieves event filters of the events that the plugin examines.
+
+        Returns:
+          list[EventObjectFilter|Filter]: event filters, where the plugin ignores
+              events that do not match any of the filters.
+        """
+        return list(itertools.chain.from_iterable(self._tagging_rules.values()))
 
     def SetAndLoadTagFile(self, tagging_file_path):
         """Sets the tagging file to be used by the plugin.

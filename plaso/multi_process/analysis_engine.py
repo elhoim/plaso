@@ -14,6 +14,7 @@ from plaso.lib import definitions
 from plaso.lib import errors
 from plaso.lib import loggers
 from plaso.multi_process import analysis_process
+from plaso.multi_process import event_selector
 from plaso.multi_process import logger
 from plaso.multi_process import merge_helpers
 from plaso.multi_process import plaso_queue
@@ -87,7 +88,9 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         self._worker_memory_limit = worker_memory_limit
         self._worker_timeout = worker_timeout
 
-    def _AnalyzeEvents(self, storage_writer, analysis_plugins, event_filter=None):
+    def _AnalyzeEvents(
+        self, storage_writer, analysis_plugins, event_filter=None, selection=None
+    ):
         """Analyzes events in a Plaso storage.
 
         Args:
@@ -95,6 +98,8 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
           analysis_plugins (dict[str, AnalysisPlugin]): analysis plugins that
               should be run and their names.
           event_filter (Optional[EventObjectFilter]): event filter.
+          selection (Optional[EventSelection]): selection of the events that need to
+              be analyzed.
 
         Returns:
           collections.Counter: counter containing information about the events
@@ -121,7 +126,18 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         filter_limit = getattr(event_filter, "limit", None)
 
-        for event in storage_writer.GetSortedEvents():
+        if not selection:
+            generator = storage_writer.GetSortedEvents()
+        else:
+            number_of_skipped_events = storage_writer.GetNumberOfAttributeContainers(
+                events.EventObject.CONTAINER_TYPE
+            )
+            generator = storage_writer.GetSortedEvents(selection=selection)
+
+        for event in generator:
+            if selection:
+                number_of_skipped_events -= 1
+
             event_data_identifier = event.GetEventDataIdentifier()
             event_data = storage_writer.GetAttributeContainerByIdentifier(
                 events.EventData.CONTAINER_TYPE, event_data_identifier
@@ -170,6 +186,14 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 and filter_limit == self._number_of_consumed_events
             ):
                 break
+
+        if selection:
+            # The events that are not read either do not match the event filter or are
+            # not supported by any of the analysis plugins.
+            if event_filter:
+                number_of_filtered_events += number_of_skipped_events
+            else:
+                self._number_of_consumed_events += number_of_skipped_events
 
         logger.debug("Finished pushing events to analysis plugins.")
         # Signal that we have finished adding events.
@@ -353,6 +377,35 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             container = merge_helper.GetAttributeContainer()
 
         return number_of_containers
+
+    def _SelectEvents(self, storage_writer, analysis_plugins, event_filter):
+        """Selects the events that need to be analyzed.
+
+        Args:
+          storage_writer (StorageWriter): storage writer.
+          analysis_plugins (dict[str, AnalysisPlugin]): analysis plugins that
+              should be run and their names.
+          event_filter (EventObjectFilter): event filter or None if not set.
+
+        Returns:
+          EventSelection: event selection or None if all events need to be read.
+        """
+        if event_filter:
+            if getattr(event_filter, "limit", None):
+                return None
+
+            event_filters = [event_filter]
+        else:
+            event_filters = []
+            for analysis_plugin in analysis_plugins.values():
+                plugin_event_filters = analysis_plugin.GetEventFilters()
+                if plugin_event_filters is None:
+                    return None
+
+                event_filters.extend(plugin_event_filters)
+
+        selector = event_selector.EventSelector(event_filters)
+        return selector.Select(storage_writer)
 
     def _StartAnalysisProcesses(self, analysis_plugins):
         """Starts the analysis processes.
@@ -690,6 +743,10 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         self._events_status.total_number_of_events = total_number_of_events
 
+        # Note that the selection is made before the analysis processes and status
+        # update thread are started since it can start worker processes.
+        selection = self._SelectEvents(storage_writer, analysis_plugins, event_filter)
+
         # Set up the storage writer before the analysis processes.
         self._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
 
@@ -703,7 +760,10 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         try:
             self._AnalyzeEvents(
-                storage_writer, analysis_plugins, event_filter=event_filter
+                storage_writer,
+                analysis_plugins,
+                event_filter=event_filter,
+                selection=selection,
             )
             for key, value in self._event_labels_counter.items():
                 event_label_count = stored_event_labels_counter.get(key)
