@@ -190,6 +190,46 @@ class SQLiteParserTest(test_lib.ParserTestCase):
 
     # pylint: disable=protected-access
 
+    def _ParseDatabaseFileWithWAL(self, path_segments, query):
+        """Parses a copy of a database file with a change in a WAL file.
+
+        Args:
+          path_segments (list[str]): path segments inside the test data directory.
+          query (str): SQL query of the change that is only stored in the WAL file.
+
+        Returns:
+          FakeStorageWriter: storage writer.
+
+        Raises:
+          SkipTest: if the path inside the test data directory does not exist and
+              the test should be skipped.
+        """
+        test_file_path = self._GetTestFilePath(path_segments)
+        self._SkipIfPathNotExists(test_file_path)
+
+        with tempfile.TemporaryDirectory() as temp_directory:
+            source_file_path = os.path.join(temp_directory, "source.db")
+            shutil.copyfile(test_file_path, source_file_path)
+
+            database_file_path = os.path.join(temp_directory, path_segments[-1])
+
+            connection = sqlite3.connect(source_file_path)
+            try:
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.execute(query)
+                connection.commit()
+
+                # Closing the connection removes the WAL file.
+                shutil.copyfile(source_file_path, database_file_path)
+                shutil.copyfile(f"{source_file_path}-wal", f"{database_file_path}-wal")
+            finally:
+                connection.close()
+
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=database_file_path
+            )
+            return self._ParseFileByPathSpec(path_spec, sqlite.SQLiteParser())
+
     def testOpenDatabaseWithWAL(self):
         """Tests the _OpenDatabaseWithWAL function."""
         parser = sqlite.SQLiteParser()
@@ -279,37 +319,12 @@ class SQLiteParserTest(test_lib.ParserTestCase):
 
     def testParseFileEntryOnDatabaseWithWAL(self):
         """Tests ParseFileEntry on a database with a WAL file."""
-        test_file_path = self._GetTestFilePath(["sqlite", "quarantine.db"])
-        self._SkipIfPathNotExists(test_file_path)
-
-        parser = sqlite.SQLiteParser()
-
-        with tempfile.TemporaryDirectory() as temp_directory:
-            source_file_path = os.path.join(temp_directory, "source.db")
-            shutil.copyfile(test_file_path, source_file_path)
-
-            database_file_path = os.path.join(temp_directory, "quarantine.db")
-
-            connection = sqlite3.connect(source_file_path)
-            try:
-                connection.execute("PRAGMA journal_mode=WAL")
-                connection.execute(
-                    "INSERT INTO LSQuarantineEvent (LSQuarantineEventIdentifier, "
-                    "LSQuarantineTimeStamp, LSQuarantineAgentName) "
-                    "VALUES ('new', 400000000.0, 'Agent in WAL')"
-                )
-                connection.commit()
-
-                # Closing the connection removes the WAL file.
-                shutil.copyfile(source_file_path, database_file_path)
-                shutil.copyfile(f"{source_file_path}-wal", f"{database_file_path}-wal")
-            finally:
-                connection.close()
-
-            path_spec = path_spec_factory.Factory.NewPathSpec(
-                dfvfs_definitions.TYPE_INDICATOR_OS, location=database_file_path
-            )
-            storage_writer = self._ParseFileByPathSpec(path_spec, parser)
+        storage_writer = self._ParseDatabaseFileWithWAL(
+            ["sqlite", "quarantine.db"],
+            "INSERT INTO LSQuarantineEvent (LSQuarantineEventIdentifier, "
+            "LSQuarantineTimeStamp, LSQuarantineAgentName) "
+            "VALUES ('new', 400000000.0, 'Agent in WAL')",
+        )
 
         # The 14 rows that are also in the database without the WAL file should only
         # be parsed once.
@@ -325,6 +340,30 @@ class SQLiteParserTest(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 14)
         self.assertEqual(event_data.agent, "Agent in WAL")
+
+    def testParseFileEntryOnInstagramDatabaseWithWAL(self):
+        """Tests ParseFileEntry on an iOS Instagram database with a WAL file."""
+        storage_writer = self._ParseDatabaseFileWithWAL(
+            ["ios", "9368974384.db"],
+            "INSERT INTO messages (message_id, thread_id, archive, class_name) "
+            "SELECT 'new', thread_id, archive, class_name FROM messages "
+            "ORDER BY row_id LIMIT 1",
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 76)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        # The username is stored in a row of the threads table, which is also in the
+        # database without the WAL file.
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 75)
+        self.assertEqual(event_data.username, "ThisIsDFIR")
 
     def testParseFileEntryOnDatabaseWithDotInTableName(self):
         """Tests ParseFileEntry on a database with a dot in a table name."""
