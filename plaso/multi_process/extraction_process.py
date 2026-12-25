@@ -311,6 +311,10 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
           parser_mediator (ParserMediator): mediates interactions between parsers and
               other components, such as storage and dfVFS.
           path_spec (dfvfs.PathSpec): path specification.
+
+        Returns:
+          bool: False if there is no file entry for the path specification, True
+              otherwise.
         """
         self._current_display_name = parser_mediator.GetDisplayNameForPathSpec(
             path_spec
@@ -323,7 +327,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                 logger.warning(
                     f"Unable to open file entry: {self._current_display_name:s}"
                 )
-                return
+                return False
 
             if (
                 path_spec
@@ -346,6 +350,8 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                     f"{self._current_display_name:s}."
                 )
                 logger.exception(exception)
+
+        return True
 
     def _ProcessTask(self, task):
         """Processes a task.
@@ -395,10 +401,13 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                     break
 
             # Sub directories are processed as part of the task, instead of each
-            # requiring a separate task.
+            # requiring a separate task. This is not done when a task is retried, so
+            # that a sub directory that causes the worker to fail does not cause the
+            # other sub directories to fail as well.
             number_of_local_directories = 0
             while (
                 not self._abort
+                and not task.number_of_retries
                 and number_of_local_directories
                 < self._MAXIMUM_NUMBER_OF_LOCAL_DIRECTORIES
             ):
@@ -406,11 +415,10 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                 if not path_spec:
                     break
 
-                file_entry = path_spec_resolver.Resolver.OpenFileEntry(
-                    path_spec, resolver_context=self._parser_mediator.resolver_context
-                )
-                if file_entry is None:
-                    # A sub directory that cannot be opened is produced as an
+                if not self._ProcessPathSpec(
+                    self._extraction_worker, self._parser_mediator, path_spec
+                ):
+                    # A sub directory without a file entry is produced as an
                     # event source, so that the foreman produces the same
                     # extraction warning as for other event sources.
                     event_source = event_sources.EventSource(
@@ -420,9 +428,6 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                     self._parser_mediator.ProduceEventSource(event_source)
                     continue
 
-                self._ProcessPathSpec(
-                    self._extraction_worker, self._parser_mediator, path_spec
-                )
                 self._number_of_consumed_sources += 1
                 number_of_local_directories += 1
 
