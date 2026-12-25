@@ -2040,6 +2040,20 @@ attribute_mappings:
   description: 'Recorded Time'
 place_holder_event: true
 ---
+data_type: 'windows:task_xml:action'
+attribute_mappings:
+- name: 'registration_time'
+  description: 'Creation Time'
+place_holder_event: true
+---
+data_type: 'windows:task_xml:trigger'
+attribute_mappings:
+- name: 'end_time'
+  description: 'Scheduled to end'
+- name: 'start_time'
+  description: 'Scheduled to start'
+place_holder_event: true
+---
 data_type: 'windows:tasks:job'
 attribute_mappings:
 - name: 'last_run_time'

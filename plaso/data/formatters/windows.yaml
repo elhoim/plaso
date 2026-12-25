@@ -963,6 +963,37 @@ short_source: 'LOG'
 source: 'System Resource Usage Monitor'
 ---
 type: 'conditional'
+data_type: 'windows:task_xml:action'
+message:
+- 'Task: {uri}'
+- 'Action type: {action_type}'
+- 'Application: {application}'
+- '{parameters}'
+- 'Working directory: {working_directory}'
+- 'Class identifier: {class_identifier}'
+- 'Run as: {principal}'
+- 'Author: {author}'
+- 'Description: {description}'
+short_message:
+- 'Task: {uri}'
+- 'Application: {application}'
+- '{parameters}'
+- 'Class identifier: {class_identifier}'
+short_source: 'JOB'
+source: 'Windows Scheduled Task XML'
+---
+type: 'conditional'
+data_type: 'windows:task_xml:trigger'
+message:
+- 'Task: {uri}'
+- 'Trigger type: {trigger_type}'
+short_message:
+- 'Task: {uri}'
+- 'Trigger type: {trigger_type}'
+short_source: 'JOB'
+source: 'Windows Scheduled Task XML'
+---
+type: 'conditional'
 data_type: 'windows:tasks:job'
 message:
 - 'Application: {application}'

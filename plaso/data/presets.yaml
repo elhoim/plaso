@@ -181,6 +181,7 @@ parsers:
 - olecf/olecf_automatic_destinations
 - recycle_bin
 - text/powershell_transcript
+- windows_task_xml
 - winevtx
 - win_gen
 - winpca_db0

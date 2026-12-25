@@ -69,6 +69,7 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 * [Windows Recycle bin](https://forensics.wiki/windows/#recyclebin) (info2 and $i/$r)
 * [Windows NT Registry File (REGF)](https://forensics.wiki/windows_nt_registry_file_(regf)) using [libregf](https://github.com/libyal/libregf)
 * [Windows Shortcut File (LNK) format](https://forensics.wiki/lnk) using [liblnk](https://github.com/libyal/liblnk) (including shell item support)
+* [Windows Task Scheduler XML task definition](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-tsch/0d6383e4-de92-43e7-b0bb-a60cfa36379f) file
 * [Windows XML Event Log (EVTX)](https://forensics.wiki/windows_xml_event_log_(evtx)) using [libevtx](https://github.com/libyal/libevtx)
 
 ### Bencode file formats
