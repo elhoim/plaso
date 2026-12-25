@@ -129,7 +129,8 @@ class SQLiteEventDataMerger:
     the identifiers, that are specific to the store, are changed.
 
     Attributes:
-      fully_merged (bool): True if all event data, events and event tags are merged.
+      fully_merged (bool): True if all event data, events and event tags are merged and
+          none were skipped.
       number_of_event_data (int): number of event data that were merged.
       number_of_events (int): number of events that were merged.
     """
@@ -243,7 +244,7 @@ class SQLiteEventDataMerger:
             self._MergeEventTags(rows)
             yield len(rows)
 
-        self.fully_merged = True
+        self.fully_merged = not self._skipped_event_data
 
     def _MergeEventData(self, rows):
         """Merges event data.

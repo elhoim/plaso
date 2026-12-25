@@ -148,6 +148,9 @@ class TimelinedExtractionTaskMergeHelper(ExtractionTaskMergeHelper):
         artifacts.WindowsEventLogMessageFileArtifact.CONTAINER_TYPE,
         artifacts.WindowsEventLogMessageStringArtifact.CONTAINER_TYPE,
         artifacts.WindowsWevtTemplateEvent.CONTAINER_TYPE,
+    )
+
+    _EVENT_COUNT_CONTAINER_TYPES = (
         counts.DataTypeCount.CONTAINER_TYPE,
         counts.EventLabelCount.CONTAINER_TYPE,
         counts.ParserCount.CONTAINER_TYPE,
@@ -181,3 +184,12 @@ class TimelinedExtractionTaskMergeHelper(ExtractionTaskMergeHelper):
         self.event_data_merger = storage_writer.CreateEventDataMerger(
             self._task_storage_reader, event_data_stream_numbers
         )
+
+    def GetEventCounts(self):
+        """Retrieves the event counts of the task.
+
+        Yields:
+          AttributeContainer: data type, event label or parser count.
+        """
+        for container_type in self._EVENT_COUNT_CONTAINER_TYPES:
+            yield from self._task_storage_reader.GetAttributeContainers(container_type)

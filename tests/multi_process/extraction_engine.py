@@ -44,6 +44,43 @@ class TestExtractionMultiProcessEngineWithDataSizeLimit(
     _MAXIMUM_TASK_DATA_SIZE = 1
 
 
+class TestSQLiteStorageWriter(sqlite_writer.SQLiteStorageWriter):
+    """SQLite-based storage writer that fails to merge event data for testing."""
+
+    def CreateEventDataMerger(self, task_storage_reader, event_data_stream_numbers):
+        """Creates an event data merger that fails after the first batch.
+
+        Args:
+          task_storage_reader (SQLiteStorageReader): task storage reader.
+          event_data_stream_numbers (dict[int, int]): sequence numbers of the event
+              data streams in the session store per sequence number in the task store.
+
+        Returns:
+          SQLiteEventDataMerger: event data merger.
+        """
+        event_data_merger = super().CreateEventDataMerger(
+            task_storage_reader, event_data_stream_numbers
+        )
+        merge_batch = event_data_merger.MergeBatch
+
+        def _MergeBatch():
+            """Merges a batch of attribute containers.
+
+            Returns:
+              int: number of attribute containers of the batch.
+
+            Raises:
+              OSError: if a batch was merged before.
+            """
+            if event_data_merger.number_of_event_data:
+                raise OSError("test error")
+
+            return merge_batch()
+
+        setattr(event_data_merger, "MergeBatch", _MergeBatch)
+        return event_data_merger
+
+
 class EventSourceHeapTest(shared_test_lib.BaseTestCase):
     """Tests for the event source heap."""
 
@@ -499,14 +536,122 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 counts.EventLabelCount(label="recovered", number_of_events=3),
                 counts.ParserCount(name="filestat", number_of_events=4),
             ):
-                self.assertTrue(test_engine._MergeEventCount(container))
-
-        self.assertFalse(test_engine._MergeEventCount(events.EventDataStream()))
+                test_engine._MergeEventCount(container)
 
         event_data_timeliner = test_engine._event_data_timeliner
         self.assertEqual(event_data_timeliner.data_types_counter["test:fs:stat"], 4)
         self.assertEqual(event_data_timeliner.event_labels_counter["recovered"], 6)
         self.assertEqual(event_data_timeliner.parsers_counter["filestat"], 8)
+
+    def testInternalProcessEventSourcesWithEventData(self):
+        """Tests the _ProcessEventSources function with event data of a task."""
+        # pylint: disable=protected-access
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/completed"
+        )
+        processing_configuration = configurations.ProcessingConfiguration()
+        processing_configuration.data_location = shared_test_lib.DATA_PATH
+        processing_configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        for storage_writer, expected_warnings, expected_events in (
+            (sqlite_writer.SQLiteStorageWriter(), [], 1),
+            (
+                TestSQLiteStorageWriter(),
+                ["events are incomplete, unable to merge event data of task: "],
+                0,
+            ),
+        ):
+            test_engine = extraction_engine.ExtractionMultiProcessEngine()
+            test_engine._event_data_timeliner = timeliner.EventDataTimeliner(
+                data_location=shared_test_lib.TEST_DATA_PATH
+            )
+            test_engine._processing_configuration = processing_configuration
+            test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+            session = sessions.Session()
+            task = test_engine._task_manager.CreateTask(
+                session.identifier, storage_format=definitions.STORAGE_FORMAT_SQLITE
+            )
+            task.path_specs = [path_spec]
+            test_engine._task_manager.UpdateTaskAsProcessingByIdentifier(
+                task.identifier
+            )
+
+            with shared_test_lib.TempDirectory() as temp_directory:
+                temp_file = os.path.join(temp_directory, "storage.plaso")
+                test_engine._storage_file_path = temp_file
+                test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+                task_storage_writer = (
+                    storage_factory.StorageFactory.CreateTaskStorageWriter(
+                        definitions.STORAGE_FORMAT_SQLITE
+                    )
+                )
+                task_storage_writer.Open(
+                    path=test_engine._GetProcessedStorageFilePath(task),
+                    session_identifier=session.identifier,
+                    task_identifier=task.identifier,
+                )
+                try:
+                    event_data_stream = events.EventDataStream()
+                    event_data_stream.path_spec = path_spec
+                    task_storage_writer.AddAttributeContainer(event_data_stream)
+
+                    event_data = events.EventData(data_type="test:fs:stat")
+                    event_data.SetEventDataStreamIdentifier(
+                        event_data_stream.GetIdentifier()
+                    )
+                    task_storage_writer.AddAttributeContainer(event_data)
+
+                    event = events.EventObject()
+                    event.timestamp = 1
+                    event.SetEventDataIdentifier(event_data.GetIdentifier())
+                    task_storage_writer.AddAttributeContainer(event)
+
+                    task_storage_writer.AddAttributeContainer(
+                        counts.ParserCount(name="filestat", number_of_events=1)
+                    )
+                finally:
+                    task_storage_writer.Close()
+
+                storage_writer.Open(path=temp_file)
+                try:
+                    test_engine._ProcessEventSources(storage_writer, session.identifier)
+
+                    number_of_events = storage_writer.GetNumberOfAttributeContainers(
+                        "event"
+                    )
+                    extraction_warnings = list(
+                        storage_writer.GetAttributeContainers("extraction_warning")
+                    )
+                finally:
+                    storage_writer.Close()
+
+                merge_task_storage_files = os.listdir(
+                    test_engine._merge_task_storage_path
+                )
+                test_engine._StopTaskStorage(
+                    definitions.STORAGE_FORMAT_SQLITE, session.identifier, abort=True
+                )
+
+            self.assertFalse(test_engine._task_manager.HasPendingTasks())
+            self.assertEqual(merge_task_storage_files, [])
+            self.assertEqual(number_of_events, expected_events)
+
+            # The events of a task are only counted if all of them were merged.
+            parsers_counter = test_engine._event_data_timeliner.parsers_counter
+            self.assertEqual(parsers_counter["filestat"], expected_events)
+
+            self.assertEqual(len(extraction_warnings), len(expected_warnings))
+            for warning, message in zip(extraction_warnings, expected_warnings):
+                self.assertTrue(warning.message.startswith(message))
+                self.assertTrue(warning.message.endswith("with error: test error"))
+                self.assertEqual(warning.path_spec.comparable, path_spec.comparable)
+
+            self.assertEqual(
+                len(test_engine._processing_status.error_path_specs),
+                len(expected_warnings),
+            )
 
     def testInternalProcessEventSourcesWithFailedTask(self):
         """Tests the _ProcessEventSources function with a failed task."""

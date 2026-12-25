@@ -272,7 +272,7 @@ class SQLiteEventDataMergerTest(test_lib.StorageTestCase):
             )
             session_store.Close()
 
-        self.assertTrue(test_merger.fully_merged)
+        self.assertFalse(test_merger.fully_merged)
         self.assertEqual(test_merger.number_of_event_data, 4)
         self.assertEqual(test_merger.number_of_events, 3)
 
