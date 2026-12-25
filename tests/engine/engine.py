@@ -212,6 +212,22 @@ class BaseEngineTest(shared_test_lib.BaseTestCase):
             "profile.ps1", documents_child_user2.children["WindowsPowerShell"].children
         )
 
+        # Test with artifact_filter_names of Windows Registry artifacts
+        test_engine.BuildCollectionFilters(
+            [
+                containers_artifacts.EnvironmentVariableArtifact(
+                    case_sensitive=False, name="systemroot", value="C:\\Windows"
+                )
+            ],
+            test_user_accounts,
+            artifact_filter_names=["TestRegistry"],
+        )
+
+        # The Windows Registry files should be included.
+        included_find_specs = test_engine.GetCollectionIncludedFindSpecs()
+        self.assertGreater(len(included_find_specs), 0)
+        self.assertGreater(len(test_engine._registry_find_specs), 0)
+
         # Test with filter_file_path
         test_filter_file_path = self._GetTestFilePath(
             ["end_to_end", "filter_file2.yaml"]

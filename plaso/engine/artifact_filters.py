@@ -47,6 +47,11 @@ class ArtifactDefinitionsFiltersHelper:
         ]
     )
 
+    _WINDOWS_REGISTRY_FILES_ARTIFACT_NAMES = [
+        "WindowsSystemRegistryFiles",
+        "WindowsUserRegistryFiles",
+    ]
+
     def __init__(self, artifacts_registry):
         """Initializes an artifact definitions filters helper.
 
@@ -431,6 +436,37 @@ class ArtifactDefinitionsFiltersHelper:
                     logger.warning(
                         f"Unsupported find specification type: {type_string!s}"
                     )
+
+    def BuildWindowsRegistryFilesFindSpecs(
+        self,
+        environment_variables=None,
+        user_accounts=None,
+        enable_artifacts_map=False,
+    ):
+        """Builds find specifications of the Windows Registry files.
+
+        If the user selected Windows Registry artifacts we have to ensure the
+        Windows Registry files are parsed. This method should be called after
+        BuildFindSpecs and does nothing if no Windows Registry find specifications
+        were built.
+
+        Args:
+          environment_variables (list[EnvironmentVariableArtifact]): environment
+              variables.
+          user_accounts (Optional[list[UserAccountArtifact]]): user accounts.
+          enable_artifacts_map (Optional[bool]): True if the artifacts path map
+              should be generated. Defaults to False.
+        """
+        if self.registry_find_specs:
+            self.BuildFindSpecs(
+                self._WINDOWS_REGISTRY_FILES_ARTIFACT_NAMES,
+                environment_variables=environment_variables,
+                user_accounts=user_accounts,
+                enable_artifacts_map=enable_artifacts_map,
+                original_registry_artifact_filter_names=(
+                    self.registry_find_specs_artifact_names
+                ),
+            )
 
     @classmethod
     def CheckKeyCompatibility(cls, key_path):
