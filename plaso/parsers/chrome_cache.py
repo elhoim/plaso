@@ -1,6 +1,7 @@
 """Parser for Google Chrome and Chromium Cache files."""
 
 import os
+import struct
 
 from dfdatetime import webkit_time as dfdatetime_webkit_time
 from dfvfs.resolver import resolver as path_spec_resolver
@@ -115,6 +116,8 @@ class ChromeCacheIndexFileParser(
 
     _DEFINITION_FILE = os.path.join(os.path.dirname(__file__), "chrome_cache.yaml")
 
+    _INDEX_TABLE_READ_SIZE = 1024 * 1024
+
     def __init__(self):
         """Initializes an index file."""
         super().__init__()
@@ -153,33 +156,20 @@ class ChromeCacheIndexFileParser(
 
         Args:
           file_object (dfvfs.FileIO): a file-like object to parse.
-
-        Raises:
-          ParseError: if the index table cannot be read.
         """
-        cache_address_map = self._GetDataTypeMap("uint32le")
-        file_offset = file_object.get_offset()
+        # The index table typically has 65536 cache addresses of which most are not
+        # used, hence it is not read and mapped per cache address.
+        table_data = file_object.read(self._INDEX_TABLE_READ_SIZE)
 
-        cache_address_data = file_object.read(4)
+        while len(table_data) >= 4:
+            cache_addresses = struct.unpack_from(
+                f"<{len(table_data) // 4:d}I", table_data
+            )
+            self.index_table.extend(
+                CacheAddress(value) for value in cache_addresses if value
+            )
 
-        while len(cache_address_data) == 4:
-            try:
-                value = self._ReadStructureFromByteStream(
-                    cache_address_data, file_offset, cache_address_map
-                )
-            except (ValueError, errors.ParseError) as exception:
-                raise errors.ParseError(
-                    f"Unable to map cache address at offset: 0x{file_offset:08x} with "
-                    f"error: {exception!s}"
-                )
-
-            if value:
-                cache_address = CacheAddress(value)
-                self.index_table.append(cache_address)
-
-            file_offset += 4
-
-            cache_address_data = file_object.read(4)
+            table_data = file_object.read(self._INDEX_TABLE_READ_SIZE)
 
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a file-like object.
