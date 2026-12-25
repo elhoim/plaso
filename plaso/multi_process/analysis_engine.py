@@ -128,6 +128,7 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         filter_limit = getattr(event_filter, "limit", None)
 
+        event_data_streams = {}
         event_triples = []
 
         for event in self._GetSortedEvents(storage_writer):
@@ -138,8 +139,8 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
             event_data_stream_identifier = event_data.GetEventDataStreamIdentifier()
             if event_data_stream_identifier:
-                event_data_stream = storage_writer.GetAttributeContainerByIdentifier(
-                    events.EventDataStream.CONTAINER_TYPE, event_data_stream_identifier
+                event_data_stream = self._GetEventDataStream(
+                    storage_writer, event_data_stream_identifier, event_data_streams
                 )
             else:
                 event_data_stream = None
@@ -329,6 +330,35 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 f"correctly. Status code: {status_indicator!s}."
             )
             self._TerminateProcessByPid(pid)
+
+    def _GetEventDataStream(self, storage_writer, identifier, event_data_streams):
+        """Retrieves an event data stream.
+
+        The storage writer returns a copy of the event data stream for every request,
+        hence event data streams are shared between events, so that an event data stream
+        is only pushed once per batch.
+
+        Args:
+          storage_writer (StorageWriter): storage writer.
+          identifier (AttributeContainerIdentifier): event data stream identifier.
+          event_data_streams (dict[str, EventDataStream]): event data streams of
+              recent events per identifier.
+
+        Returns:
+          EventDataStream: event data stream or None if not available.
+        """
+        lookup_key = identifier.CopyToString()
+        event_data_stream = event_data_streams.get(lookup_key)
+        if not event_data_stream:
+            event_data_stream = storage_writer.GetAttributeContainerByIdentifier(
+                events.EventDataStream.CONTAINER_TYPE, identifier
+            )
+            if len(event_data_streams) >= self._EVENT_TRIPLES_BATCH_SIZE:
+                event_data_streams.clear()
+
+            event_data_streams[lookup_key] = event_data_stream
+
+        return event_data_stream
 
     def _MergeAttributeContainers(self, storage_writer, merge_helper):
         """Merges attribute containers from a task store into the storage writer.

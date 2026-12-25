@@ -71,7 +71,6 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
 
         configuration = configurations.ProcessingConfiguration()
         test_engine = analysis_engine.AnalysisMultiProcessEngine()
-        test_engine._EVENT_TRIPLES_BATCH_SIZE = 10
 
         with shared_test_lib.TempDirectory() as temp_directory:
             temp_file = os.path.join(temp_directory, "storage.plaso")
@@ -91,11 +90,12 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
             storage_writer.Open(path=temp_file)
 
             try:
-                with mock.patch.object(
+                mock_push_event_triples = mock.Mock(wraps=test_engine._PushEventTriples)
+                with mock.patch.multiple(
                     test_engine,
-                    "_PushEventTriples",
-                    wraps=test_engine._PushEventTriples,
-                ) as mock_push_event_triples:
+                    _EVENT_TRIPLES_BATCH_SIZE=10,
+                    _PushEventTriples=mock_push_event_triples,
+                ):
                     events_counter = test_engine._AnalyzeEvents(
                         storage_writer, analysis_plugins
                     )
@@ -113,6 +113,21 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
             len(call.args[0]) for call in mock_push_event_triples.call_args_list
         ]
         self.assertEqual(batch_sizes, [10, 10, 10, 8])
+
+        # Test that events with the same event data stream share the object.
+        event_data_streams = [
+            event_triple.event_data_stream
+            for call in mock_push_event_triples.call_args_list
+            for event_triple in call.args[0]
+        ]
+        identifiers = {
+            event_data_stream.GetIdentifier().CopyToString()
+            for event_data_stream in event_data_streams
+        }
+        self.assertEqual(
+            len({id(event_data_stream) for event_data_stream in event_data_streams}),
+            len(identifiers),
+        )
 
     def testInternalCheckStatusAnalysisProcessWithRPCError(self):
         """Tests the _CheckStatusAnalysisProcess function with a RPC error."""
