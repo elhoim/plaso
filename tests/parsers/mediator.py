@@ -120,6 +120,44 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
 
         # TODO: add test with relative path.
 
+    def testGetDisplayNameWithActiveFileEntry(self):
+        """Tests the GetDisplayName function with an active file entry."""
+        file_entries = []
+        for filename in ("syslog.gz", "utmp"):
+            test_file_path = self._GetTestFilePath([filename])
+            self._SkipIfPathNotExists(test_file_path)
+
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+            )
+            file_entries.append(path_spec_resolver.Resolver.OpenFileEntry(path_spec))
+
+        file_entry1 = file_entries[0]
+        file_entry2 = file_entries[1]
+        display_name1 = f"OS:{file_entry1.path_spec.location:s}"
+        display_name2 = f"OS:{file_entry2.path_spec.location:s}"
+
+        parser_mediator = mediator.ParserMediator()
+        parser_mediator.SetFileEntry(file_entry1)
+
+        self.assertEqual(parser_mediator.GetDisplayName(), display_name1)
+        self.assertEqual(parser_mediator._cached_display_name, display_name1)
+
+        # Test with a file entry that is not the active file entry.
+        display_name = parser_mediator.GetDisplayName(file_entry=file_entry2)
+        self.assertEqual(display_name, display_name2)
+
+        # Test that the cached display name is returned on subsequent calls.
+        display_name = parser_mediator.GetDisplayName(file_entry=file_entry1)
+        self.assertEqual(display_name, display_name1)
+
+        parser_mediator.SetFileEntry(file_entry2)
+        self.assertEqual(parser_mediator.GetDisplayName(), display_name2)
+
+        parser_mediator.ResetFileEntry()
+        with self.assertRaises(ValueError):
+            parser_mediator.GetDisplayName()
+
     def testGetDisplayNameForPathSpec(self):
         """Tests the GetDisplayNameForPathSpec function."""
         parser_mediator = mediator.ParserMediator()
