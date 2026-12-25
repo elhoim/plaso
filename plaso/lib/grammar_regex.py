@@ -118,12 +118,14 @@ class GrammarRegex:
           UnsupportedGrammar: if the grammar has no regular expression equivalent.
         """
         super().__init__()
+        self._can_parse_to_end = True
         self._get_tokens = None
         self._is_exact = False
         self._is_predicate = False
         self._match_expression = None
         # The first group of the match expression marks the start of the match.
         self._number_of_groups = 1
+        self._skip_whitespace = grammar.skipWhitespace
 
         grammar.streamline()
 
@@ -151,6 +153,25 @@ class GrammarRegex:
         """
         self._number_of_groups += 1
         return f"({pattern:s})", self._number_of_groups
+
+    def _CanMatchEnd(self, element):
+        """Determines if an element can match the end of the string.
+
+        Pyparsing sets the offset past the end of the string after it matched the end
+        of the string, which has no equivalent in a regular expression.
+
+        Args:
+          element (pyparsing.ParserElement): element.
+
+        Returns:
+          bool: True if the element can match the end of the string.
+        """
+        if isinstance(element, (pyparsing.NotAny, pyparsing.SkipTo)):
+            return False
+
+        return isinstance(element, (pyparsing.LineEnd, pyparsing.StringEnd)) or any(
+            map(self._CanMatchEnd, element.recurse())
+        )
 
     def _CompilePattern(self, pattern):
         """Compiles a regular expression pattern.
@@ -696,6 +717,13 @@ class GrammarRegex:
         patterns = []
         functions = []
         for index, sub_element in enumerate(element.exprs):
+            if (
+                index > 0
+                and self._CanMatchEnd(element.exprs[index - 1])
+                and not isinstance(sub_element, pyparsing.StringEnd)
+            ):
+                self._can_parse_to_end = False
+
             pattern, get_tokens = self._TranslateElement(
                 sub_element, create_tokens, skip_whitespace=index > 0
             )
@@ -760,8 +788,9 @@ class GrammarRegex:
 
     def _TranslateLineEnd(self, element, create_tokens):
         """Translates the end of a line."""
-        # Note that at the end of the string pyparsing creates no token, but
-        # that Match() does not support a match up to the end of the string.
+        # Pyparsing creates no token at the end of the string.
+        self._can_parse_to_end = False
+
         return self._TranslateText(element, r"(?:\n|\Z)", create_tokens)
 
     def _TranslateLiteral(self, element, create_tokens):
@@ -784,6 +813,9 @@ class GrammarRegex:
         # pyparsing can match differently is not supported.
         if element.not_ender or self._HasChoice(element):
             raise UnsupportedGrammar(f"Unsupported element: {element!s}")
+
+        if self._CanMatchEnd(element.expr):
+            self._can_parse_to_end = False
 
         pattern, _ = self._TranslateElement(element.expr, False)
         minimum = 0 if isinstance(element, pyparsing.ZeroOrMore) else 1
@@ -1115,3 +1147,42 @@ class GrammarRegex:
             return None
 
         return results, match.start(1), match.end()
+
+    def Parse(self, string):
+        """Parses a string from the start.
+
+        Args:
+          string (str): string.
+
+        Returns:
+          pyparsing.ParseResults: parsed tokens, which are the same as those of
+              pyparsing.ParserElement.parse_string() for a string without tabs, or
+              None if not available.
+
+        Raises:
+          ParseException: if pyparsing will not find a match either.
+        """
+        # Pyparsing always skips whitespace when it scans, which the expressions do as
+        # well, but when it parses only if the grammar does so.
+        if not self._skip_whitespace:
+            return None
+
+        if not self._search_expression.match(string):
+            raise pyparsing.ParseException(string, msg="No match found.")
+
+        if not self._match_expression:
+            return None
+
+        match = self._match_expression.match(string)
+        if not match or (match.end() == len(string) and not self._can_parse_to_end):
+            return None
+
+        # Leave an empty match, for which multiple alternatives can have the same
+        # size, to pyparsing.
+        if match.end() == match.start(1):
+            return None
+
+        try:
+            return self._CreateParseResults(match, self._get_tokens)
+        except Exception:  # pylint: disable=broad-except
+            return None

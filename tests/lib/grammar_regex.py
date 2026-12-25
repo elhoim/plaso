@@ -140,6 +140,46 @@ class GrammarRegexTest(unittest.TestCase):
 
         self._CheckMatch(grammar, "[12:34 - a=b message\n\n", has_match=False)
 
+    def testParse(self):
+        """Tests the Parse function."""
+        grammar = (
+            pyparsing.Literal("user")
+            + pyparsing.SkipTo(pyparsing.Literal("from")).set_results_name("name")
+            + pyparsing.Literal("from")
+            + self._INTEGER.set_results_name("number")
+            + pyparsing.Optional("[a]")
+            + pyparsing.StringEnd()
+        )
+        regex = grammar_regex.GrammarRegex(grammar)
+
+        for string in ("user a b from 12", " user from 12 [a]", "user a from 1 "):
+            results = regex.Parse(string)
+            expected_results = grammar.parse_string(string)
+            self.assertEqual(results.as_list(), expected_results.as_list())
+            self.assertEqual(results.as_dict(), expected_results.as_dict())
+
+        for string in ("", "user a", "a user a from 12", "user a from 12 b"):
+            with self.assertRaises(pyparsing.ParseException):
+                grammar.parse_string(string)
+
+            with self.assertRaises(pyparsing.ParseException):
+                regex.Parse(string)
+
+        # Pyparsing does not create a token for the end of a line at the end of
+        # the string.
+        regex = grammar_regex.GrammarRegex(self._INTEGER + pyparsing.LineEnd())
+        self.assertIsNone(regex.Parse("12"))
+        self.assertEqual(regex.Parse("12\na").as_list(), [12, "\n"])
+
+        # An empty match is left to pyparsing.
+        regex = grammar_regex.GrammarRegex(pyparsing.Optional(self._INTEGER))
+        self.assertIsNone(regex.Parse(" a"))
+
+        # Without skipping whitespace.
+        grammar = self._INTEGER.copy().leave_whitespace()
+        regex = grammar_regex.GrammarRegex(grammar)
+        self.assertIsNone(regex.Parse("12"))
+
     def testMatchElements(self):
         """Tests the Match function with elements that have a specific behavior."""
         integer = self._INTEGER

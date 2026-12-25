@@ -47,6 +47,7 @@ class TextPlugin(plugins.BasePlugin):
         super().__init__()
         self._current_offset = 0
         self._grammar_regex = None
+        self._grammar_regex_per_grammar = {}
         self._number_of_strings_until_regex = 0
         self._parser_mediator = None
         self._pyparsing_grammar = None
@@ -55,6 +56,22 @@ class TextPlugin(plugins.BasePlugin):
         codecs.register_error("text_parser_handler", self._EncodingErrorHandler)
 
         self._SetLineStructures(self._LINE_STRUCTURES)
+
+    def _CreateGrammarRegex(self, grammar):
+        """Creates a regular expression equivalent of a grammar.
+
+        Args:
+          grammar (pyparsing.ParserElement): grammar.
+
+        Returns:
+          GrammarRegex: regular expression equivalent or None if not available.
+        """
+        try:
+            return grammar_regex.GrammarRegex(grammar)
+        except grammar_regex.UnsupportedGrammar as exception:
+            logger.debug(f"{self.NAME:s}: {exception!s}")
+
+        return None
 
     def _EncodingErrorHandler(self, exception):
         """Encoding error handler.
@@ -267,6 +284,41 @@ class TextPlugin(plugins.BasePlugin):
         """
         return location == 0 or string.find("\n", 0, location + 1) == -1
 
+    def _ParseStringWithGrammar(self, grammar, string):
+        """Parses a string, such as a message body, with a specific grammar.
+
+        This is equivalent to pyparsing.ParserElement.parse_string() but uses
+        regular expressions if the grammar is used often.
+
+        Args:
+          grammar (pyparsing.ParserElement): grammar, which should be defined by
+              the class of the plugin.
+          string (str): string.
+
+        Returns:
+          pyparsing.ParseResults: parsed tokens.
+
+        Raises:
+          ParseException: when the string cannot be parsed by the grammar.
+        """
+        value = self._grammar_regex_per_grammar.get(grammar, 1)
+        if isinstance(value, int):
+            # Count the strings until there are enough to translate the grammar.
+            if value < self._MINIMUM_NUMBER_OF_STRINGS_FOR_REGEX:
+                value += 1
+            else:
+                value = self._CreateGrammarRegex(grammar)
+
+            self._grammar_regex_per_grammar[grammar] = value
+
+        # Note that pyparsing replaces tabs by spaces.
+        if isinstance(value, grammar_regex.GrammarRegex) and "\t" not in string:
+            structure = value.Parse(string)
+            if structure is not None:
+                return structure
+
+        return grammar.parse_string(string)
+
     def _ScanForMatch(self, string, first_line_only=False):
         """Scans for the first grammar match.
 
@@ -282,12 +334,7 @@ class TextPlugin(plugins.BasePlugin):
         if self._number_of_strings_until_regex > 0:
             self._number_of_strings_until_regex -= 1
             if self._number_of_strings_until_regex == 0:
-                try:
-                    self._grammar_regex = grammar_regex.GrammarRegex(
-                        self._pyparsing_grammar
-                    )
-                except grammar_regex.UnsupportedGrammar as exception:
-                    logger.debug(f"{self.NAME:s}: {exception!s}")
+                self._grammar_regex = self._CreateGrammarRegex(self._pyparsing_grammar)
 
         if self._grammar_regex:
             match = self._grammar_regex.Match(string)
