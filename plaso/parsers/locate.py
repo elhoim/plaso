@@ -74,8 +74,14 @@ class LocateDatabaseParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
         read_size = self._INITIAL_READ_SIZE
         is_last_read = False
         while not is_last_read:
-            file_object.seek(file_offset, os.SEEK_SET)
-            data = file_object.read(read_size)
+            try:
+                file_object.seek(file_offset, os.SEEK_SET)
+                data = file_object.read(read_size)
+            except OSError as exception:
+                raise errors.ParseError(
+                    f"Unable to read data at offset: 0x{file_offset:08x} with error: "
+                    f"{exception!s}"
+                )
 
             is_last_read = len(data) < read_size
             read_size *= 2
@@ -124,8 +130,12 @@ class LocateDatabaseParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
         Raises:
           ParseError: if the directory header cannot be read.
         """
-        file_object.seek(file_offset, os.SEEK_SET)
-        data = file_object.read(self._INITIAL_READ_SIZE)
+        try:
+            file_object.seek(file_offset, os.SEEK_SET)
+            data = file_object.read(self._INITIAL_READ_SIZE)
+        except OSError:
+            # Read only the directory header instead.
+            data = b""
 
         data_size = data.find(b"\x00", self._DIRECTORY_HEADER_FIXED_SIZE) + 1
         if not data_size:

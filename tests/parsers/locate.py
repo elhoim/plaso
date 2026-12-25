@@ -10,6 +10,43 @@ from plaso.parsers import locate
 from tests.parsers import test_lib
 
 
+class TestUnreadableFileObject(io.BytesIO):
+    """File-like object with an unreadable range for testing."""
+
+    # Note: that the following functions do not follow the style guide
+    # because they are part of the file-like object interface.
+    # pylint: disable=invalid-name
+
+    def __init__(self, data, unreadable_offset):
+        """Initializes a file-like object with an unreadable range for testing.
+
+        Args:
+          data (bytes): data.
+          unreadable_offset (int): offset of the byte that cannot be read.
+        """
+        super().__init__(data)
+        self._unreadable_offset = unreadable_offset
+
+    def read(self, size=-1):
+        """Reads data.
+
+        Args:
+          size (Optional[int]): number of bytes to read, where -1 represents all
+              remaining data.
+
+        Returns:
+          bytes: data.
+
+        Raises:
+          OSError: if the data includes the byte that cannot be read.
+        """
+        offset = self.tell()
+        data = super().read(size)
+        if offset <= self._unreadable_offset < offset + len(data):
+            raise OSError("unreadable data")
+        return data
+
+
 class LocateUnitTest(test_lib.ParserTestCase):
     """Tests for Locate Database file parser."""
 
@@ -62,6 +99,12 @@ class LocateUnitTest(test_lib.ParserTestCase):
         with self.assertRaisesRegex(errors.ParseError, "Unable to map cstring data"):
             parser._ParseDirectoryEntry(file_object, 0)
 
+        # Test with data that cannot be read.
+        file_object = TestUnreadableFileObject(b"\x00name1\x00\x02", 3)
+
+        with self.assertRaisesRegex(errors.ParseError, "unreadable data"):
+            parser._ParseDirectoryEntry(file_object, 0)
+
     def testParseDirectoryHeader(self):
         """Tests the _ParseDirectoryHeader function."""
         parser = locate.LocateDatabaseParser()
@@ -88,6 +131,15 @@ class LocateUnitTest(test_lib.ParserTestCase):
 
         with self.assertRaises(errors.ParseError):
             parser._ParseDirectoryHeader(file_object, 0)
+
+        # Test with data after the directory header that cannot be read.
+        file_object = TestUnreadableFileObject(
+            fixed_size_data + b"/home\x00" + b"\x00" * 100, 100
+        )
+
+        directory_header, data_size = parser._ParseDirectoryHeader(file_object, 0)
+        self.assertEqual(directory_header.path, "/home")
+        self.assertEqual(data_size, 22)
 
     def testParseFile(self):
         """Test parsing of a Locate Database file."""
