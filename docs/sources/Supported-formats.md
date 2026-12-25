@@ -217,6 +217,7 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 * iOS lockdown daemon log
 * iOS sysdiag log
 * iOS sysdiagnose logd file
+* Jenkins log (jenkins.log) file
 * Jira access log (access.log) file
 * MacOS Application firewall log (appfirewall.log) file
 * Mac OS launchd log file
