@@ -40,13 +40,18 @@ class LocateDatabaseParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
 
     _DEFINITION_FILE = os.path.join(os.path.dirname(__file__), "locate.yaml")
 
+    _DIRECTORY_ENTRY_TYPE_END = 2
+
+    # Size of the fixed-size values that precede the path in a directory header.
+    _DIRECTORY_HEADER_FIXED_SIZE = 16
+
+    # Initial number of bytes to read for a directory header or its entries.
+    _INITIAL_READ_SIZE = 4096
+
     def __init__(self):
         """Initializes a locate database (updatedb) file parser."""
         super().__init__()
         self._cstring_map = self._GetDataTypeMap("cstring")
-        self._directory_entry_header_map = self._GetDataTypeMap(
-            "directory_entry_header"
-        )
         self._directory_header_map = self._GetDataTypeMap("directory_header")
 
     def _ParseDirectoryEntry(self, file_object, file_offset):
@@ -60,33 +65,78 @@ class LocateDatabaseParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
         Returns:
           tuple[list[str], int]: names of sub directory entries and total number of
               bytes read.
-        """
-        sub_entry_names = []
-        total_data_size = 0
 
-        # TODO: determine why "condition: directory_entry.type != 2" in dtFabric
-        # definitions is currently not working and clean up code once fixed.
-        directory_entry_type = 0
-        while directory_entry_type != 2:
-            directory_entry_header, data_size = self._ReadStructureFromFileObject(
-                file_object, file_offset, self._directory_entry_header_map
+        Raises:
+          ParseError: if the directory entries cannot be read.
+        """
+        # The directory entries are small, hence these are read in bulk. If a directory
+        # entry extends beyond the data that was read, more data is read.
+        read_size = self._INITIAL_READ_SIZE
+        is_last_read = False
+        while not is_last_read:
+            file_object.seek(file_offset, os.SEEK_SET)
+            data = file_object.read(read_size)
+
+            is_last_read = len(data) < read_size
+            read_size *= 2
+
+            sub_entry_names = []
+            data_offset = 0
+
+            while data_offset < len(data):
+                if data[data_offset] == self._DIRECTORY_ENTRY_TYPE_END:
+                    return sub_entry_names, data_offset + 1
+
+                end_offset = data.find(b"\x00", data_offset + 1)
+                if end_offset == -1:
+                    break
+
+                cstring_offset = data_offset + 1
+                try:
+                    sub_entry_name = data[cstring_offset:end_offset].decode("utf-8")
+                except UnicodeDecodeError:
+                    # Use dtFabric to raise a ParseError that describes the string.
+                    sub_entry_name = self._ReadStructureFromByteStream(
+                        data[cstring_offset : end_offset + 1],
+                        file_offset + cstring_offset,
+                        self._cstring_map,
+                    )
+
+                sub_entry_names.append(sub_entry_name)
+                data_offset = end_offset + 1
+
+        raise errors.ParseError(
+            f"Unable to read data at offset: 0x{file_offset + len(data):08x} "
+            f"with error: missing data"
+        )
+
+    def _ParseDirectoryHeader(self, file_object, file_offset):
+        """Parses a locate database (updatedb) directory header.
+
+        Args:
+          file_object (dfvfs.FileIO): file-like object to be parsed.
+          file_offset (int): offset of the directory header relative to the start of the
+              file.
+
+        Returns:
+          tuple[directory_header, int]: directory header and number of bytes read.
+
+        Raises:
+          ParseError: if the directory header cannot be read.
+        """
+        file_object.seek(file_offset, os.SEEK_SET)
+        data = file_object.read(self._INITIAL_READ_SIZE)
+
+        data_size = data.find(b"\x00", self._DIRECTORY_HEADER_FIXED_SIZE) + 1
+        if not data_size:
+            return self._ReadStructureFromFileObject(
+                file_object, file_offset, self._directory_header_map
             )
 
-            file_offset += data_size
-            total_data_size += data_size
-
-            directory_entry_type = directory_entry_header.type
-            if directory_entry_type != 2:
-                directory_entry_path, data_size = self._ReadStructureFromFileObject(
-                    file_object, file_offset, self._cstring_map
-                )
-
-                sub_entry_names.append(directory_entry_path)
-
-                file_offset += data_size
-                total_data_size += data_size
-
-        return sub_entry_names, total_data_size
+        directory_header = self._ReadStructureFromByteStream(
+            data[:data_size], file_offset, self._directory_header_map
+        )
+        return directory_header, data_size
 
     @classmethod
     def GetFormatSpecification(cls):
@@ -129,8 +179,8 @@ class LocateDatabaseParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
         file_size = file_object.get_size()
         while file_offset + 16 < file_size:
             try:
-                directory_header, data_size = self._ReadStructureFromFileObject(
-                    file_object, file_offset, self._directory_header_map
+                directory_header, data_size = self._ParseDirectoryHeader(
+                    file_object, file_offset
                 )
             except (ValueError, errors.ParseError) as exception:
                 parser_mediator.ProduceWarning(
