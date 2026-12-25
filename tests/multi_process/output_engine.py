@@ -762,6 +762,58 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
             self.assertEqual(results[0], results[1], filter_expression)
             self.assertEqual(results[0].count("\n") > 1, has_events, filter_expression)
 
+    def testExportEventsWithTimeSlicer(self):
+        """Tests that the ExportEvents function with a time slicer selects events."""
+        # Event matches with 0, 1, 5, 6, 7 and more events in between.
+        matching_indexes = frozenset([3, 4, 6, 12, 19, 27, 40, 41, 70])
+
+        event_values_list = [
+            {
+                "data_type": "test:event",
+                "md5_hash": f"{index:032d}",
+                "text": "match" if index in matching_indexes else "context",
+                "timestamp": index,
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            }
+            for index in range(1, 80)
+        ]
+        test_filter = event_filter.EventObjectFilter()
+        test_filter.CompileFilter('text is "match"')
+
+        configuration = configurations.ProcessingConfiguration()
+        configuration.data_location = shared_test_lib.DATA_PATH
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            self._CreateTestStorageFile(temp_file, event_values_list=event_values_list)
+
+            for duration in (1, 5, 6):
+                results = []
+                for supports_event_selection in (False, True):
+                    storage_reader = (
+                        storage_factory.StorageFactory.CreateStorageReaderForFile(
+                            temp_file
+                        )
+                    )
+                    storage_reader.SUPPORTS_EVENT_SELECTION = supports_event_selection
+
+                    output_module = TestOutputModule()
+                    test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
+                    test_engine.ExportEvents(
+                        storage_reader,
+                        output_module,
+                        configuration,
+                        event_filter=test_filter,
+                        time_slice=time_slices.TimeSlice(None, duration=duration),
+                        use_time_slicer=True,
+                    )
+                    results.append(output_module.events)
+                    storage_reader.Close()
+
+                self.assertGreater(len(results[0]), len(matching_indexes))
+                self.assertLess(len(results[0]), 79)
+                self.assertEqual(results[0], results[1])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -252,6 +252,21 @@ class StorageReader:
         """
         return
 
+    def SelectContextOfEvents(self, selection, number_of_events):
+        """Selects events and those before and after them in chronological order.
+
+        Note that this is only supported if SUPPORTS_EVENT_SELECTION is True.
+
+        Args:
+          selection (EventSelection): event selection.
+          number_of_events (int): number of events to select before and after every
+              event of the event selection.
+
+        Returns:
+          EventSelection: event selection with the events selected by themselves.
+        """
+        return self._store.SelectContextOfEvents(selection, number_of_events)
+
     def SelectEventData(self, event_filters, first_index=0, number_of_indexes=None):
         """Selects the event data of which events can match at least one filter.
 

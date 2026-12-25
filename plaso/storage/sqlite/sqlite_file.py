@@ -1,6 +1,7 @@
 """SQLite-based storage file."""
 
 import ast
+import collections
 import json
 import re
 import sqlite3
@@ -12,6 +13,7 @@ from acstore.containers import interface as containers_interface
 from plaso.containers import events
 from plaso.lib import definitions
 from plaso.serializer import json_serializer
+from plaso.storage import event_selection
 
 
 class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
@@ -599,6 +601,62 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             container.SetIdentifier(identifier)
 
             self._CacheAttributeContainerByIndex(container, row[0] - 1)
+
+    def SelectContextOfEvents(self, selection, number_of_events):
+        """Selects events and those before and after them in chronological order.
+
+        Args:
+          selection (EventSelection): event selection.
+          number_of_events (int): number of events to select before and after every
+              event of the event selection.
+
+        Returns:
+          EventSelection: event selection with the events selected by themselves.
+
+        Raises:
+          OSError: when there is an error querying the storage file.
+        """
+        self._CommitWriteCache(self._CONTAINER_TYPE_EVENT)
+
+        selection_expression = self._GetSelectionFilterExpression(selection)
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(
+                f"SELECT _identifier - 1, {selection_expression:s} FROM "
+                f"{self._CONTAINER_TYPE_EVENT:s} ORDER BY timestamp"
+            )
+        except (sqlite3.InterfaceError, sqlite3.OperationalError) as exception:
+            raise OSError(f"Unable to query storage file with error: {exception!s}")
+
+        selected_events = bytearray(
+            self.GetNumberOfAttributeContainers(self._CONTAINER_TYPE_EVENT)
+        )
+        preceding_events = collections.deque(maxlen=number_of_events)
+        number_of_following_events = 0
+
+        for index, is_selected in cursor:
+            if is_selected:
+                for preceding_index in preceding_events:
+                    selected_events[preceding_index] = 1
+
+                preceding_events.clear()
+                number_of_following_events = number_of_events
+
+            elif number_of_following_events > 0:
+                number_of_following_events -= 1
+
+            else:
+                preceding_events.append(index)
+                continue
+
+            selected_events[index] = 1
+
+        number_of_event_data = self.GetNumberOfAttributeContainers(
+            self._CONTAINER_TYPE_EVENT_DATA
+        )
+        return event_selection.EventSelection(
+            bytearray(number_of_event_data), events=selected_events
+        )
 
     def SelectEventData(self, event_filters, first_index=0, number_of_indexes=None):
         """Selects the event data of which events can match at least one filter.

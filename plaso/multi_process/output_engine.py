@@ -714,13 +714,24 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         output_module.WriteHeader(self._output_mediator)
 
         selection = None
-        if event_filter and not time_slice and not getattr(event_filter, "limit", None):
+        if (
+            event_filter
+            and (not time_slice or use_time_slicer)
+            and not getattr(event_filter, "limit", None)
+        ):
             # Note that the selection is made before the status update thread is
             # started since it can start worker processes.
             selector = event_selector.EventSelector([event_filter])
-            selection = selector.Select(
-                storage_reader, time_range=event_filter.GetTimestampRange()
-            )
+            # Note that the time slicer reads the events outside the time range as well.
+            time_range = None if use_time_slicer else event_filter.GetTimestampRange()
+            selection = selector.Select(storage_reader, time_range=time_range)
+
+            if selection and use_time_slicer:
+                # The first event after a time slice ends it, hence it is needed as
+                # well.
+                selection = storage_reader.SelectContextOfEvents(
+                    selection, time_slice.duration + 1
+                )
 
         self._StartStatusUpdateThread()
 

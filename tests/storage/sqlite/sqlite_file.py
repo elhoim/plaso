@@ -1106,6 +1106,49 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             v2_test_store_ro.Open(path=v1_storage_path, read_only=True)
             v2_test_store_ro.Close()
 
+    def testSelectContextOfEvents(self):
+        """Tests the SelectContextOfEvents function."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            test_store = sqlite_file.SQLiteStorageFile()
+            test_store.Open(path=test_path, read_only=False)
+
+            try:
+                for index in range(12):
+                    event_data = events.EventData(data_type="test:event")
+                    test_store.AddAttributeContainer(event_data)
+
+                    # Store the events in reverse chronological order.
+                    event = events.EventObject()
+                    event.timestamp = 12 - index
+                    event.SetEventDataIdentifier(event_data.GetIdentifier())
+                    test_store.AddAttributeContainer(event)
+
+                for selected_indexes, number_of_events, expected_indexes in (
+                    ([], 1, []),
+                    ([5], 0, [5]),
+                    ([5], 2, [3, 4, 5, 6, 7]),
+                    ([1, 9], 2, [0, 1, 2, 3, 7, 8, 9, 10, 11]),
+                    ([4, 6], 2, [2, 3, 4, 5, 6, 7, 8]),
+                    ([4, 8], 2, [2, 3, 4, 5, 6, 7, 8, 9, 10]),
+                ):
+                    event_data_selection = bytearray(12)
+                    for index in selected_indexes:
+                        event_data_selection[index] = 1
+
+                    selection = test_store.SelectContextOfEvents(
+                        event_selection.EventSelection(event_data_selection),
+                        number_of_events,
+                    )
+                    indexes = [
+                        index for index, value in enumerate(selection.events) if value
+                    ]
+                    self.assertEqual(indexes, expected_indexes)
+                    self.assertEqual(selection.event_data, bytearray(12))
+
+            finally:
+                test_store.Close()
+
     def testSelectEventData(self):
         """Tests the SelectEventData function."""
         test_filter1 = event_filter.EventObjectFilter()
