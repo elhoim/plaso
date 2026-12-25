@@ -12,6 +12,57 @@ from plaso.parsers.winreg_plugins import services
 from tests.parsers.winreg_plugins import test_lib
 
 
+class ServicesRegistryKeyFilterTest(test_lib.RegistryPluginTestCase):
+    """Tests for the Windows drivers and services Registry key filter."""
+
+    def _CreateTestKey(self, relative_key_path, value_names):
+        """Creates a Registry key and values for testing.
+
+        Args:
+          relative_key_path (str): key path relative to HKEY_LOCAL_MACHINE\\System.
+          value_names (list[str]): names of the values.
+
+        Returns:
+          dfwinreg.WinRegistryKey: a Windows Registry key.
+        """
+        _, _, name = relative_key_path.rpartition("\\")
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            name,
+            key_path_prefix="HKEY_LOCAL_MACHINE\\System",
+            relative_key_path=relative_key_path,
+        )
+        for value_name in value_names:
+            registry_value = dfwinreg_fake.FakeWinRegistryValue(value_name)
+            registry_key.AddValue(registry_value)
+
+        return registry_key
+
+    def testMatch(self):
+        """Tests the Match function."""
+        key_filter = services.ServicesRegistryKeyFilter()
+
+        for relative_key_path in (
+            "ControlSet001\\services\\TestDriver",
+            "ControlSet002\\Services\\TestDriver",
+            "CurrentControlSet\\SERVICES\\TestDriver",
+            "ControlSet001\\services\\TestDriver\\SubKey",
+        ):
+            registry_key = self._CreateTestKey(relative_key_path, ["Start", "Type"])
+            self.assertTrue(key_filter.Match(registry_key), relative_key_path)
+
+            registry_key = self._CreateTestKey(relative_key_path, ["Start"])
+            self.assertFalse(key_filter.Match(registry_key), relative_key_path)
+
+        for relative_key_path in (
+            "ControlSet001\\Control\\TestDriver",
+            "ControlSet001\\ServicesTest\\TestDriver",
+            "ControlSet001\\services",
+            "Setup\\ControlSet001\\services\\TestDriver",
+        ):
+            registry_key = self._CreateTestKey(relative_key_path, ["Start", "Type"])
+            self.assertFalse(key_filter.Match(registry_key), relative_key_path)
+
+
 class ServicesRegistryPluginTest(test_lib.RegistryPluginTestCase):
     """Tests for the Services Windows Registry plugin."""
 

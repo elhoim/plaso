@@ -165,6 +165,15 @@ class WinRegistryParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_event_data, 31432)
 
+        number_of_services = len(
+            [
+                event_data
+                for event_data in storage_writer.GetAttributeContainers("event_data")
+                if event_data.data_type == "windows:registry:service"
+            ]
+        )
+        self.assertEqual(number_of_services, 831)
+
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
         )
