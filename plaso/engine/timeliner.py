@@ -484,6 +484,30 @@ class EventDataTimeliner:
             if timeliner_definition.place_holder_event:
                 self._place_holder_event.add(timeliner_definition.data_type)
 
+    def HasDateLessValues(self, event_data):
+        """Determines if event data has date and time values without a full date.
+
+        The date-less log helper, that is needed to determine the full date, is only
+        available after all event data of the event data stream were produced.
+
+        Args:
+          event_data (EventData): event data.
+
+        Returns:
+          bool: True if the event data has date and time values without a full date.
+        """
+        attribute_mappings = self._attribute_mappings.get(event_data.data_type) or {}
+        for attribute_name in attribute_mappings:
+            attribute_values = getattr(event_data, attribute_name, None)
+            if not isinstance(attribute_values, list):
+                attribute_values = [attribute_values]
+
+            for attribute_value in attribute_values:
+                if getattr(attribute_value, "is_delta", False):
+                    return True
+
+        return False
+
     def ProcessEventData(self, storage_writer, event_data, event_data_stream):
         """Generate events from event data.
 
@@ -564,6 +588,16 @@ class EventDataTimeliner:
                 self._ProduceTimeliningWarning(
                     storage_writer, event_data, warning_message
                 )
+
+    def Reset(self):
+        """Resets the counters and the values that are specific to a storage."""
+        self._base_dates = {}
+
+        self.data_types_counter = collections.Counter()
+        self.event_labels_counter = collections.Counter()
+        self.number_of_produced_event_tags = 0
+        self.number_of_produced_events = 0
+        self.parsers_counter = collections.Counter()
 
     def SetPreferredTimeZone(self, time_zone_string):
         """Sets the preferred time zone for zone-less date and time values.

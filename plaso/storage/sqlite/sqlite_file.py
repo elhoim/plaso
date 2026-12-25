@@ -11,6 +11,7 @@ from acstore.containers import interface as containers_interface
 from plaso.containers import events
 from plaso.lib import definitions
 from plaso.serializer import json_serializer
+from plaso.storage.sqlite import event_data_merger
 
 
 class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
@@ -38,11 +39,24 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
     _CONTAINER_TYPE_EVENT_DATA = events.EventData.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_TAG = events.EventTag.CONTAINER_TYPE
 
-    def __init__(self):
-        """Initializes a SQLite-based storage file."""
+    # Types of attribute containers that other attribute containers refer to.
+    _REFERENCED_CONTAINER_TYPES = (
+        events.EventDataStream.CONTAINER_TYPE,
+        events.EventData.CONTAINER_TYPE,
+        events.EventObject.CONTAINER_TYPE,
+    )
+
+    def __init__(self, storage_type=definitions.STORAGE_TYPE_SESSION):
+        """Initializes a SQLite-based storage file.
+
+        Args:
+          storage_type (Optional[str]): storage type.
+        """
         super().__init__()
+        self._event_data_stream_number_suffix = None
         self._serializer = json_serializer.JSONAttributeContainerSerializer
         self._serializers_profiler = None
+        self._storage_type = storage_type
 
         self.compression_format = definitions.COMPRESSION_FORMAT_ZLIB
 
@@ -65,6 +79,38 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         compression_format = metadata_values.get("compression_format")
         if compression_format not in definitions.COMPRESSION_FORMATS:
             raise OSError(f"Unsupported compression format: {compression_format!s}")
+
+    def _CompressEventData(self, serialized_data, event_data_stream_number):
+        """Compresses event data so its event data stream number can be replaced.
+
+        The event data stream number, which is at the end of the serialized event
+        data, is stored in a separate uncompressed block of the zlib compressed data.
+
+        Args:
+          serialized_data (bytes): serialized event data.
+          event_data_stream_number (int): sequence number of the event data stream.
+
+        Returns:
+          bytes: zlib compressed data.
+        """
+        suffix = self._event_data_stream_number_suffix
+        if not suffix or suffix.number != event_data_stream_number:
+            suffix = event_data_merger.EventDataStreamNumberSuffix(
+                event_data_stream_number
+            )
+            self._event_data_stream_number_suffix = suffix
+
+        zlib_compressor = zlib.compressobj()
+        compressed_data = zlib_compressor.compress(serialized_data[: -suffix.size])
+
+        return b"".join(
+            [
+                compressed_data,
+                zlib_compressor.flush(zlib.Z_SYNC_FLUSH),
+                suffix.stored_block,
+                zlib.adler32(serialized_data).to_bytes(4, "big"),
+            ]
+        )
 
     def _CreateAttributeContainerFromRow(
         self,
@@ -134,10 +180,15 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             else:
                 data_column_type = "TEXT"
 
-            query = (
-                f"CREATE TABLE {container_type:s} (_identifier INTEGER PRIMARY KEY "
-                f"AUTOINCREMENT, _data {data_column_type:s});"
-            )
+            column_definitions = [
+                "_identifier INTEGER PRIMARY KEY AUTOINCREMENT",
+                f"_data {data_column_type:s}",
+            ]
+            if self._HasEventDataStreamNumber(container_type):
+                column_definitions.append("_event_data_stream_number INTEGER")
+
+            column_definitions = ", ".join(column_definitions)
+            query = f"CREATE TABLE {container_type:s} ({column_definitions:s});"
             try:
                 self._cursor.execute(query)
             except (sqlite3.InterfaceError, sqlite3.OperationalError) as exception:
@@ -303,6 +354,34 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
                 except sqlite3.ProgrammingError:
                     pass
 
+    def _GetSequenceNumberMetadataKey(self, container_type):
+        """Retrieves the metadata key of the last assigned sequence number.
+
+        Args:
+          container_type (str): attribute container type.
+
+        Returns:
+          str: metadata key.
+        """
+        return f"last_{container_type:s}_number"
+
+    def _HasEventDataStreamNumber(self, container_type):
+        """Determines if a table has an event data stream number column.
+
+        Only the event data table of a task store has the column, which is used to
+        merge the serialized event data.
+
+        Args:
+          container_type (str): attribute container type.
+
+        Returns:
+          bool: True if the table has an event data stream number column.
+        """
+        return (
+            self._storage_type == definitions.STORAGE_TYPE_TASK
+            and container_type == self._CONTAINER_TYPE_EVENT_DATA
+        )
+
     def _ReadAndCheckStorageMetadata(self, check_readable_only=False):
         """Reads storage metadata and checks that the values are valid.
 
@@ -344,6 +423,8 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             if container.CONTAINER_TYPE == self._CONTAINER_TYPE_EVENT_DATA:
                 event_data_stream_identifier = container.GetEventDataStreamIdentifier()
                 if event_data_stream_identifier:
+                    # Ensure the event data stream identifier is the last value.
+                    json_dict.pop("_event_data_stream_identifier", None)
                     json_dict["_event_data_stream_identifier"] = (
                         event_data_stream_identifier.CopyToString()
                     )
@@ -403,24 +484,26 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         if schema and container.CONTAINER_TYPE != self._CONTAINER_TYPE_EVENT_DATA:
             super()._WriteNewAttributeContainer(container)
         else:
-            self._EnsureContainerTypeLoaded(container.CONTAINER_TYPE)
-            next_sequence_number = self._GetAttributeContainerNextSequenceNumber(
-                container.CONTAINER_TYPE
-            )
-            if next_sequence_number == 1 and not self._HasTable(
-                container.CONTAINER_TYPE
-            ):
-                self._CreateAttributeContainerTable(container.CONTAINER_TYPE)
-
-            identifier = containers_interface.AttributeContainerIdentifier(
-                name=container.CONTAINER_TYPE, sequence_number=next_sequence_number
-            )
-            container.SetIdentifier(identifier)
-
             serialized_data = self._SerializeAttributeContainer(container)
 
+            has_event_data_stream_number = self._HasEventDataStreamNumber(
+                container.CONTAINER_TYPE
+            )
+            event_data_stream_number = None
+            if has_event_data_stream_number:
+                event_data_stream_identifier = container.GetEventDataStreamIdentifier()
+                if event_data_stream_identifier:
+                    event_data_stream_number = (
+                        event_data_stream_identifier.sequence_number
+                    )
+
             if self.compression_format == definitions.COMPRESSION_FORMAT_ZLIB:
-                compressed_data = zlib.compress(serialized_data)
+                if event_data_stream_number is not None:
+                    compressed_data = self._CompressEventData(
+                        serialized_data, event_data_stream_number
+                    )
+                else:
+                    compressed_data = zlib.compress(serialized_data)
                 column_value = sqlite3.Binary(compressed_data)
             else:
                 compressed_data = b""
@@ -438,10 +521,144 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             column_names = ["_data"]
             values = [column_value]
 
+            if has_event_data_stream_number:
+                column_names.append("_event_data_stream_number")
+                values.append(event_data_stream_number)
+
+            if not self.HasAttributeContainers(
+                container.CONTAINER_TYPE
+            ) and not self._HasTable(container.CONTAINER_TYPE):
+                self._CreateAttributeContainerTable(container.CONTAINER_TYPE)
+
             self._CacheAttributeContainerForWrite(
                 container.CONTAINER_TYPE, column_names, values
             )
+            # Only assign a sequence number after the values were cached for write,
+            # since it must match the number of the row in the table.
+            next_sequence_number = self._GetAttributeContainerNextSequenceNumber(
+                container.CONTAINER_TYPE
+            )
+            identifier = containers_interface.AttributeContainerIdentifier(
+                name=container.CONTAINER_TYPE, sequence_number=next_sequence_number
+            )
+            container.SetIdentifier(identifier)
+
             self._CacheAttributeContainerByIndex(container, next_sequence_number - 1)
+
+    def AddSerializedAttributeContainers(self, container_type, column_names, rows):
+        """Adds serialized attribute containers.
+
+        Args:
+          container_type (str): attribute container type.
+          column_names (list[str]): names of the columns, where the first column must
+              be "_identifier".
+          rows (list[tuple[object]]): values of the columns per attribute container,
+              in order of identifier.
+
+        Raises:
+          OSError: when the store is closed or when there is an error querying the
+              storage file.
+        """
+        self._RaiseIfNotWritable()
+
+        if not rows:
+            return
+
+        self._CommitWriteCache(container_type)
+
+        if not self._HasTable(container_type):
+            self._CreateAttributeContainerTable(container_type)
+
+        quoted_table_name = self._QuoteIdentifier(container_type)
+        column_names_string = ", ".join(
+            self._QuoteIdentifier(name) for name in column_names
+        )
+        values_string = ", ".join("?" * len(column_names))
+        query = (
+            f"INSERT INTO {quoted_table_name:s} ({column_names_string:s}) "
+            f"VALUES ({values_string:s})"
+        )
+        if self._storage_profiler:
+            self._storage_profiler.StartTiming("write_serialized")
+
+        try:
+            self._cursor.executemany(query, rows)
+        except sqlite3.Error as exception:
+            raise OSError(f"Unable to query storage file with error: {exception!s}")
+
+        finally:
+            if self._storage_profiler:
+                self._storage_profiler.StopTiming("write_serialized")
+
+        self._SetAttributeContainerNextSequenceNumber(container_type, rows[-1][0])
+
+    def CheckSequenceNumbers(self):
+        """Checks the sequence numbers of the attribute containers of a task store.
+
+        Events and event data refer to other attribute containers by the sequence
+        number that was assigned when they were added, which must match the number of
+        the row in the table.
+
+        Raises:
+          OSError: when the store is closed, when there is an error querying the
+              storage file or when the sequence numbers do not match.
+        """
+        self._RaiseIfNotReadable()
+
+        metadata_values = self._ReadMetadata()
+
+        for container_type in self._REFERENCED_CONTAINER_TYPES:
+            number_of_rows = 0
+            if self.HasAttributeContainers(container_type):
+                quoted_table_name = self._QuoteIdentifier(container_type)
+                try:
+                    self._cursor.execute(f"SELECT COUNT(*) FROM {quoted_table_name:s}")
+                    number_of_rows = self._cursor.fetchone()[0]
+
+                except sqlite3.Error as exception:
+                    raise OSError(
+                        f"Unable to query storage file with error: {exception!s}"
+                    )
+
+            last_row_number = self.GetNumberOfAttributeContainers(container_type)
+            metadata_key = self._GetSequenceNumberMetadataKey(container_type)
+            last_assigned_number = metadata_values.get(metadata_key)
+
+            if (
+                number_of_rows != last_row_number
+                or f"{last_row_number:d}" != last_assigned_number
+            ):
+                raise OSError(
+                    f"Mismatch in {container_type:s} sequence numbers, number of "
+                    f"rows: {number_of_rows:d}, last row: {last_row_number:d}, last "
+                    f"assigned: {last_assigned_number!s}"
+                )
+
+    def Close(self):
+        """Closes the store.
+
+        Raises:
+          OSError: if the store is already closed or cannot be written to.
+        """
+        if (
+            self._storage_type == definitions.STORAGE_TYPE_TASK
+            and self._is_open
+            and not self._read_only
+        ):
+            try:
+                for container_type in self._REFERENCED_CONTAINER_TYPES:
+                    last_assigned_number = self.GetNumberOfAttributeContainers(
+                        container_type
+                    )
+                    self._WriteMetadataValue(
+                        self._GetSequenceNumberMetadataKey(container_type),
+                        f"{last_assigned_number:d}",
+                    )
+            finally:
+                super().Close()
+
+        else:
+            super().Close()
 
     def GetAttributeContainerByIndex(self, container_type, index):
         """Retrieves a specific attribute container.
@@ -551,6 +768,54 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             filter_expression=sql_filter_expression,
             filter_parameters=filter_parameters,
         )
+
+    def GetSerializedAttributeContainers(
+        self, container_type, column_names, number_of_rows
+    ):
+        """Retrieves serialized attribute containers.
+
+        Args:
+          container_type (str): attribute container type.
+          column_names (list[str]): names of the columns.
+          number_of_rows (int): maximum number of attribute containers per batch.
+
+        Yields:
+          list[tuple[object]]: batch of values of the columns per attribute container,
+              in order of identifier.
+
+        Raises:
+          OSError: when the store is closed or when there is an error querying the
+              storage file.
+        """
+        self._RaiseIfNotReadable()
+
+        if not self.HasAttributeContainers(container_type):
+            return
+
+        self._CommitWriteCache(container_type)
+
+        quoted_table_name = self._QuoteIdentifier(container_type)
+        column_names_string = ", ".join(
+            self._QuoteIdentifier(name) for name in column_names
+        )
+        query = (
+            f"SELECT {column_names_string:s} FROM {quoted_table_name:s} "
+            f"ORDER BY _identifier"
+        )
+        # Use a local cursor to prevent another query interrupting the generator.
+        cursor = self._connection.cursor()
+
+        try:
+            cursor.execute(query)
+
+            rows = cursor.fetchmany(number_of_rows)
+            while rows:
+                yield rows
+
+                rows = cursor.fetchmany(number_of_rows)
+
+        except sqlite3.Error as exception:
+            raise OSError(f"Unable to query storage file with error: {exception!s}")
 
     def GetSortedEvents(self, time_range=None):
         """Retrieves the events in increasing chronological order.

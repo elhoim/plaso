@@ -683,6 +683,73 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 test_store.compression_format = definitions.COMPRESSION_FORMAT_ZLIB
                 test_store.Close()
 
+    def testWriteNewAttributeContainerWithWriteError(self):
+        """Tests the _WriteNewAttributeContainer function after a write error."""
+        event_data_identifier = containers_interface.AttributeContainerIdentifier(
+            name="event_data", sequence_number=1
+        )
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            test_store = sqlite_file.SQLiteStorageFile(
+                storage_type=definitions.STORAGE_TYPE_TASK
+            )
+            setattr(test_store, "_MAXIMUM_WRITE_CACHE_SIZE", 3)
+            test_store.Open(path=test_path, read_only=False)
+
+            containers = []
+            try:
+                for number in range(7):
+                    event_data = events.EventData(data_type="test:event_data")
+                    event_data.number = number
+
+                    event = events.EventObject()
+                    event.SetEventDataIdentifier(event_data_identifier)
+                    event.timestamp = number
+
+                    event_data_stream = events.EventDataStream()
+                    event_data_stream.md5_hash = f"{number:d}"
+
+                    event_tag = events.EventTag()
+                    event_tag.AddLabel(f"label{number:d}")
+
+                    for container in (event_data_stream, event_data, event, event_tag):
+                        if number == 3:
+                            # Fail when the write cache is flushed.
+                            with mock.patch.object(
+                                test_store, "_FlushWriteCache", side_effect=OSError
+                            ):
+                                with self.assertRaises(OSError):
+                                    test_store.AddAttributeContainer(container)
+                        else:
+                            test_store.AddAttributeContainer(container)
+                            containers.append(container)
+
+                # Fail when the event data is serialized.
+                event_data = events.EventData(data_type="test:event_data")
+                event_data.unsupported = [object()]
+                with self.assertRaises(OSError):
+                    test_store.AddAttributeContainer(event_data)
+            finally:
+                test_store.Close()
+
+            test_store = sqlite_file.SQLiteStorageFile()
+            test_store.Open(path=test_path)
+            try:
+                test_store.CheckSequenceNumbers()
+
+                for container in containers:
+                    container_type = container.CONTAINER_TYPE
+                    test_container = test_store.GetAttributeContainerByIdentifier(
+                        container_type, container.GetIdentifier()
+                    )
+                    for name in ("labels", "md5_hash", "number", "timestamp"):
+                        self.assertEqual(
+                            getattr(test_container, name, None),
+                            getattr(container, name, None),
+                        )
+            finally:
+                test_store.Close()
+
     def testWriteNewAttributeContainerWithStorageProfiler(self):
         """Tests the _WriteNewAttributeContainer function with a storage profiler."""
         event_data = events.EventData()
