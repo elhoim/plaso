@@ -46,7 +46,8 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
 
         self.compression_format = definitions.COMPRESSION_FORMAT_ZLIB
 
-    def _CheckStorageMetadata(self, metadata_values, check_readable_only=False):
+    @classmethod
+    def _CheckStorageMetadata(cls, metadata_values, check_readable_only=False):
         """Checks the storage metadata.
 
         Args:
@@ -66,7 +67,12 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             raise OSError(f"Unsupported compression format: {compression_format!s}")
 
     def _CreateAttributeContainerFromRow(
-        self, container_type, column_names, row, first_column_index
+        self,
+        container_type,
+        column_names,
+        row,
+        first_column_index,
+        column_types=None,
     ):
         """Creates an attribute container of a row in the database.
 
@@ -75,6 +81,8 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
           column_names (list[str]): names of the columns selected.
           row (sqlite.Row): row as a result from a SELECT query.
           first_column_index (int): index of the first column in row.
+          column_types (Optional[list[tuple[str, str]]]): pre-resolved column name
+              and data type pairs.
 
         Returns:
           AttributeContainer: attribute container.
@@ -82,7 +90,11 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         schema = self._GetAttributeContainerSchema(container_type)
         if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
             return super()._CreateAttributeContainerFromRow(
-                container_type, column_names, row, first_column_index
+                container_type,
+                column_names,
+                row,
+                first_column_index,
+                column_types=column_types,
             )
 
         if self.compression_format == definitions.COMPRESSION_FORMAT_ZLIB:
@@ -184,6 +196,25 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
                 container.SetEventDataStreamIdentifier(event_data_stream_identifier)
 
         return container
+
+    def _GetCachedSchemaColumns(self, container_type):
+        """Retrieves cached sorted column names and types for a container type.
+
+        Args:
+          container_type (str): attribute container type.
+
+        Returns:
+          tuple[list[str], list[tuple[str, str]]]: sorted column names and
+              column name/data type pairs.
+
+        Raises:
+          OSError: if the attribute container type is not supported.
+        """
+        schema = self._GetAttributeContainerSchema(container_type)
+        if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
+            return super()._GetCachedSchemaColumns(container_type)
+
+        return ["_data"], [("_data", "bytes")]
 
     def _ReadAndCheckStorageMetadata(self, check_readable_only=False):
         """Reads storage metadata and checks that the values are valid.
@@ -401,6 +432,7 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
 
         Raises:
           OSError: when there is an error querying the storage file.
+          TypeError: if the filter expression is not supported.
         """
         schema = self._GetAttributeContainerSchema(container_type)
         if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
@@ -409,14 +441,22 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             )
         else:
             sql_filter_expression = None
+            filter_parameters = None
             if filter_expression:
                 expression_ast = ast.parse(filter_expression, mode="eval")
-                sql_filter_expression = sqlite_store.PythonAST2SQL(expression_ast.body)
+                if not isinstance(expression_ast.body, (ast.BoolOp, ast.Compare)):
+                    raise TypeError(expression_ast.body)
+
+                filter_parameters = []
+                sql_filter_expression = self._ast_to_sql_helper.ConvertNode(
+                    expression_ast.body, parameters=filter_parameters
+                )
 
             yield from self._GetAttributeContainersWithFilter(
                 container_type,
                 column_names=["_data"],
                 filter_expression=sql_filter_expression,
+                filter_parameters=filter_parameters,
             )
 
     def GetSortedEvents(self, time_range=None):
@@ -450,6 +490,68 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             filter_expression=filter_expression,
             order_by="timestamp",
         )
+
+    def PrefetchAttributeContainers(self, container_type, indexes):
+        """Reads specific attribute containers into the read cache.
+
+        Only event data attribute containers are prefetched, other attribute
+        container types are ignored.
+
+        Args:
+          container_type (str): attribute container type.
+          indexes (list[int]): attribute container indexes.
+
+        Raises:
+          OSError: when there is an error querying the storage file.
+        """
+        if container_type != self._CONTAINER_TYPE_EVENT_DATA:
+            return
+
+        row_numbers = sorted(
+            {
+                index + 1
+                for index in indexes
+                if not self._GetCachedAttributeContainer(container_type, index)
+            }
+        )
+        if not row_numbers:
+            return
+
+        self._CommitWriteCache(container_type)
+
+        if not self._attribute_container_sequence_numbers[container_type]:
+            return
+
+        row_numbers_string = ", ".join(f"{row_number:d}" for row_number in row_numbers)
+        query = (
+            f"SELECT rowid, _data FROM {container_type:s} "
+            f"WHERE rowid IN ({row_numbers_string:s})"
+        )
+        try:
+            self._cursor.execute(query)
+        except (sqlite3.InterfaceError, sqlite3.OperationalError) as exception:
+            raise OSError(f"Unable to query storage file with error: {exception!s}")
+
+        if self._storage_profiler:
+            self._storage_profiler.StartTiming("prefetch_containers")
+
+        try:
+            rows = self._cursor.fetchall()
+
+        finally:
+            if self._storage_profiler:
+                self._storage_profiler.StopTiming("prefetch_containers")
+
+        for row in rows:
+            container = self._CreateAttributeContainerFromRow(
+                container_type, ["_data"], row, 1
+            )
+            identifier = containers_interface.AttributeContainerIdentifier(
+                name=container_type, sequence_number=row[0]
+            )
+            container.SetIdentifier(identifier)
+
+            self._CacheAttributeContainerByIndex(container, row[0] - 1)
 
     def SetSerializersProfiler(self, serializers_profiler):
         """Sets the serializers profiler.

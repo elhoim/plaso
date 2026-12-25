@@ -6,6 +6,7 @@ import locale
 import os
 import sys
 import unittest
+from unittest import mock
 
 from plaso.cli import tools
 from plaso.lib import errors
@@ -53,8 +54,26 @@ Test argument parser.
 --------------------------------------------------------------------------------
 """
 
-    # TODO: add test for _ConfigureLogging
-    # TODO: add test for _EncodeString
+    def testEncodeString(self):
+        """Tests the _EncodeString function."""
+        test_tool = tools.CLITool()
+        test_tool.preferred_encoding = "utf-8"
+
+        encoded_string = test_tool._EncodeString("þriðja string")
+        self.assertEqual(encoded_string, b"\xc3\xberi\xc3\xb0ja string")
+        self.assertEqual(test_tool._encode_errors, "strict")
+
+        test_tool.preferred_encoding = "ascii"
+
+        with self.assertLogs("cli", level="ERROR"):
+            encoded_string = test_tool._EncodeString("þriðja string")
+
+        self.assertEqual(encoded_string, b"\\xferi\\xf0ja string")
+        self.assertEqual(test_tool._encode_errors, "backslashreplace")
+
+        # The error tolerant encoding is retained for subsequent strings.
+        encoded_string = test_tool._EncodeString("ð")
+        self.assertEqual(encoded_string, b"\\xf0")
 
     def testParseInformationalOptions(self):
         """Tests the _ParseInformationalOptions function."""
@@ -75,7 +94,19 @@ Test argument parser.
 
         test_tool._ParseLogFileOptions(options)
 
-    # TODO: add test for _PromptUserForInput
+    def testPromptUserForInput(self):
+        """Tests the _PromptUserForInput function."""
+        input_reader = tools.FileObjectInputReader(io.BytesIO(b"an answer\n"))
+        output_writer = test_lib.TestOutputWriter()
+        test_tool = tools.CLITool(
+            input_reader=input_reader, output_writer=output_writer
+        )
+
+        input_string = test_tool._PromptUserForInput("A question")
+        self.assertEqual(input_string, "an answer\n")
+
+        output = output_writer.ReadOutput()
+        self.assertEqual(output, "A question: ")
 
     def testAddBasicOptions(self):
         """Tests the AddBasicOptions function."""
@@ -218,6 +249,20 @@ class CLIInputReaderTest(test_lib.CLIToolTestCase):
         self.assertIsNotNone(input_reader)
 
 
+class CLIOutputWriterTest(test_lib.CLIToolTestCase):
+    """Tests for the command line interface output writer interface."""
+
+    def testFlush(self):
+        """Tests the Flush function."""
+        output_writer = tools.CLIOutputWriter()
+        output_writer.Flush()
+
+    def testInitialize(self):
+        """Tests the __init__ function."""
+        output_writer = tools.CLIOutputWriter()
+        self.assertIsNotNone(output_writer)
+
+
 class FileObjectInputReaderTest(unittest.TestCase):
     """Tests for the file object command line interface input reader."""
 
@@ -321,6 +366,14 @@ class FileObjectOutputWriterTest(unittest.TestCase):
         file_object.truncate(0)
         return output_data
 
+    def testFlush(self):
+        """Tests the Flush function."""
+        file_object = io.BytesIO()
+        output_writer = tools.FileObjectOutputWriter(file_object)
+        with mock.patch.object(file_object, "flush", wraps=file_object.flush) as flush:
+            output_writer.Flush()
+        flush.assert_called_once_with()
+
     def testWriteAscii(self):
         """Tests the Write function with ASCII encoding."""
         file_object = io.BytesIO()
@@ -356,6 +409,13 @@ class FileObjectOutputWriterTest(unittest.TestCase):
 
 class StdoutOutputWriterTest(unittest.TestCase):
     """Tests for the stdout command line interface output writer."""
+
+    def testFlush(self):
+        """Tests the Flush function."""
+        output_writer = tools.StdoutOutputWriter()
+        with mock.patch.object(sys.stdout, "flush", wraps=sys.stdout.flush) as flush:
+            output_writer.Flush()
+        flush.assert_called_once_with()
 
     def testWriteAscii(self):
         """Tests the Write function with ASCII encoding."""
