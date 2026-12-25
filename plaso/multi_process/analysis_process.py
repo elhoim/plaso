@@ -179,9 +179,13 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
                     logger.debug("ConsumeItems exiting, dequeued QueueAbort object.")
                     break
 
-                self._ProcessEventTriple(self._analysis_mediator, queued_object)
+                for event_triple in queued_object:
+                    if self._abort:
+                        break
 
-                self._number_of_consumed_events += 1
+                    self._ProcessEventTriple(self._analysis_mediator, event_triple)
+
+                    self._number_of_consumed_events += 1
 
             logger.debug(
                 (

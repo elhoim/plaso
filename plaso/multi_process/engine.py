@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 
+from plaso.containers import events
 from plaso.engine import engine
 from plaso.engine import process_info
 from plaso.lib import definitions
@@ -23,6 +24,9 @@ class MultiProcessEngine(engine.BaseEngine):
     * retrieve a process status information via RPC;
     * manage the status update thread.
     """
+
+    # Number of sorted events of which the event data is prefetched at once.
+    _EVENT_DATA_PREFETCH_SIZE = 256
 
     # Note that on average Windows seems to require a longer wait.
     _RPC_SERVER_TIMEOUT = 8.0
@@ -192,6 +196,32 @@ class MultiProcessEngine(engine.BaseEngine):
                     )
                 )
 
+    def _GetSortedEvents(self, storage_reader, time_range=None):
+        """Retrieves the events in increasing chronological order.
+
+        The event data of the events is prefetched in batches, which is faster
+        than reading the event data of each event individually.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+          time_range (Optional[TimeRange]): time range used to filter events that
+              fall in a specific period.
+
+        Yields:
+          EventObject: event.
+        """
+        events_batch = []
+        for event in storage_reader.GetSortedEvents(time_range=time_range):
+            events_batch.append(event)
+            if len(events_batch) >= self._EVENT_DATA_PREFETCH_SIZE:
+                self._PrefetchEventData(storage_reader, events_batch)
+                yield from events_batch
+                events_batch = []
+
+        if events_batch:
+            self._PrefetchEventData(storage_reader, events_batch)
+            yield from events_batch
+
     def _KillProcess(self, pid):
         """Issues a SIGKILL or equivalent to the process.
 
@@ -211,6 +241,20 @@ class MultiProcessEngine(engine.BaseEngine):
                 logger.error(
                     f"Unable to kill process {pid:d} with error: {exception!s}"
                 )
+
+    def _PrefetchEventData(self, storage_reader, events_batch):
+        """Prefetches the event data of events.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+          events_batch (list[EventObject]): events.
+        """
+        event_data_identifiers = [
+            event.GetEventDataIdentifier() for event in events_batch
+        ]
+        storage_reader.PrefetchAttributeContainers(
+            events.EventData.CONTAINER_TYPE, event_data_identifiers
+        )
 
     def _QueryProcessStatus(self, process):
         """Queries a process to determine its status.

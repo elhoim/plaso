@@ -9,6 +9,8 @@ import shutil
 import time
 import unittest
 
+from unittest import mock
+
 from plaso.analysis import tagging
 from plaso.containers import sessions
 from plaso.engine import configurations
@@ -69,6 +71,7 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
 
         configuration = configurations.ProcessingConfiguration()
         test_engine = analysis_engine.AnalysisMultiProcessEngine()
+        test_engine._EVENT_TRIPLES_BATCH_SIZE = 10
 
         with shared_test_lib.TempDirectory() as temp_directory:
             temp_file = os.path.join(temp_directory, "storage.plaso")
@@ -88,9 +91,14 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
             storage_writer.Open(path=temp_file)
 
             try:
-                events_counter = test_engine._AnalyzeEvents(
-                    storage_writer, analysis_plugins
-                )
+                with mock.patch.object(
+                    test_engine,
+                    "_PushEventTriples",
+                    wraps=test_engine._PushEventTriples,
+                ) as mock_push_event_triples:
+                    events_counter = test_engine._AnalyzeEvents(
+                        storage_writer, analysis_plugins
+                    )
             finally:
                 storage_writer.Close()
 
@@ -99,6 +107,12 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
         self.assertIsNotNone(events_counter)
         self.assertEqual(events_counter["Events filtered"], 0)
         self.assertEqual(events_counter["Events processed"], 38)
+
+        # Test that all events, including the last incomplete batch, are pushed.
+        batch_sizes = [
+            len(call.args[0]) for call in mock_push_event_triples.call_args_list
+        ]
+        self.assertEqual(batch_sizes, [10, 10, 10, 8])
 
     def testInternalCheckStatusAnalysisProcessWithRPCError(self):
         """Tests the _CheckStatusAnalysisProcess function with a RPC error."""

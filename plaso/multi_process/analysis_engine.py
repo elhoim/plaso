@@ -36,6 +36,13 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
     _PROCESS_JOIN_TIMEOUT = 5.0
 
+    # Number of event triples that are pushed at once onto the queue of an analysis
+    # plugin.
+    _EVENT_TRIPLES_BATCH_SIZE = 256
+
+    # Maximum number of batches of event triples per side of a queue.
+    _MAXIMUM_QUEUED_BATCHES = 4
+
     _QUEUE_TIMEOUT = 10 * 60
 
     def __init__(self, worker_memory_limit=None, worker_timeout=None):
@@ -121,7 +128,9 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         filter_limit = getattr(event_filter, "limit", None)
 
-        for event in storage_writer.GetSortedEvents():
+        event_triples = []
+
+        for event in self._GetSortedEvents(storage_writer):
             event_data_identifier = event.GetEventDataIdentifier()
             event_data = storage_writer.GetAttributeContainerByIdentifier(
                 events.EventData.CONTAINER_TYPE, event_data_identifier
@@ -153,14 +162,15 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 number_of_filtered_events += 1
                 continue
 
-            for event_queue in self._event_queues.values():
-                # TODO: Check for premature exit of analysis plugins.
-                event_triple = events.EventTriple()
-                event_triple.event = event
-                event_triple.event_data = event_data
-                event_triple.event_data_stream = event_data_stream
+            event_triple = events.EventTriple()
+            event_triple.event = event
+            event_triple.event_data = event_data
+            event_triple.event_data_stream = event_data_stream
+            event_triples.append(event_triple)
 
-                event_queue.PushItem(event_triple)
+            if len(event_triples) >= self._EVENT_TRIPLES_BATCH_SIZE:
+                self._PushEventTriples(event_triples)
+                event_triples = []
 
             self._number_of_consumed_events += 1
 
@@ -170,6 +180,9 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 and filter_limit == self._number_of_consumed_events
             ):
                 break
+
+        if event_triples:
+            self._PushEventTriples(event_triples)
 
         logger.debug("Finished pushing events to analysis plugins.")
         # Signal that we have finished adding events.
@@ -354,6 +367,16 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         return number_of_containers
 
+    def _PushEventTriples(self, event_triples):
+        """Pushes event triples onto the queues of the analysis plugins.
+
+        Args:
+          event_triples (list[EventTriple]): event triples.
+        """
+        # TODO: Check for premature exit of analysis plugins.
+        for event_queue in self._event_queues.values():
+            event_queue.PushItem(event_triples)
+
     def _StartAnalysisProcesses(self, analysis_plugins):
         """Starts the analysis processes.
 
@@ -390,7 +413,9 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         queue_name = f"{process_name:s} output event queue"
         output_event_queue = zeromq_queue.ZeroMQPushBindQueue(
-            name=queue_name, timeout_seconds=self._QUEUE_TIMEOUT
+            maximum_items=self._MAXIMUM_QUEUED_BATCHES,
+            name=queue_name,
+            timeout_seconds=self._QUEUE_TIMEOUT,
         )
         # Open the queue so it can bind to a random port, and we can get the
         # port number to use in the input queue.
@@ -402,6 +427,7 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         input_event_queue = zeromq_queue.ZeroMQPullConnectQueue(
             name=queue_name,
             delay_open=True,
+            maximum_items=self._MAXIMUM_QUEUED_BATCHES,
             port=output_event_queue.port,
             timeout_seconds=self._QUEUE_TIMEOUT,
         )
