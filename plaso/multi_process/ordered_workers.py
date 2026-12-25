@@ -42,6 +42,39 @@ class OrderedWorkerPool:
         self._processes = {}
         self._start_function = start_function
 
+    def _RaiseWorkerError(self, connection):
+        """Raises an error for a worker process that has failed or stopped.
+
+        Args:
+          connection (multiprocessing.Connection): connection to the worker process.
+
+        Raises:
+          RuntimeError: always, with the error of the worker process if available.
+        """
+        error = None
+
+        # Note that a connection reset is reported before results that were sent by
+        # the worker process, hence try to read the error a second time.
+        for _ in range(2):
+            try:
+                _, _, error = connection.recv()
+                break
+            except EOFError:
+                break
+            except OSError:
+                continue
+
+        if error:
+            raise RuntimeError(f"Worker process failed with error: {error:s}")
+
+        process = self._processes[connection]
+        process.join(timeout=self._PROCESS_JOIN_TIMEOUT)
+
+        raise RuntimeError(
+            f"Worker process: {process.name:s} (PID: {process.pid:d}) stopped "
+            f"unexpectedly with exit code: {process.exitcode!s}."
+        )
+
     @classmethod
     def IsSupported(cls):
         """Determines if the pool is supported on the current platform.
@@ -83,7 +116,13 @@ class OrderedWorkerPool:
 
         # All exceptions need to be passed to the main process.
         except Exception:  # pylint: disable=broad-except
-            connection.send((None, True, traceback.format_exc()))
+            error = traceback.format_exc()
+
+            try:
+                connection.send((None, True, error))
+            except (BrokenPipeError, ConnectionResetError):
+                # The main process has stopped.
+                pass
 
     def ProcessWorkItems(self, work_items):
         """Processes work items.
@@ -120,7 +159,13 @@ class OrderedWorkerPool:
                     break
 
                 connection = idle_connections.pop()
-                connection.send(work_item)
+                try:
+                    connection.send(work_item)
+                except (BrokenPipeError, ConnectionResetError):
+                    # Note that a broken pipe error must not be passed to the caller,
+                    # since it also indicates that stdout was closed.
+                    self._RaiseWorkerError(connection)
+
                 pending_work_item = {"is_complete": False, "results": []}
                 busy_connections[connection] = pending_work_item
                 pending_work_items.append(pending_work_item)
@@ -149,8 +194,10 @@ class OrderedWorkerPool:
             ):
                 try:
                     result, is_complete, error = connection.recv()
-                except (ConnectionResetError, EOFError):
-                    raise RuntimeError("Worker process stopped unexpectedly.")
+                except (EOFError, OSError):
+                    # Note that an OSError is also raised if the worker process stopped
+                    # while it was sending a result.
+                    self._RaiseWorkerError(connection)
 
                 if error:
                     raise RuntimeError(f"Worker process failed with error: {error:s}")

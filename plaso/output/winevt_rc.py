@@ -370,39 +370,18 @@ class WinevtResourcesHelper:
         ):
             self._storage_reader = storage_reader
 
-    def _CacheMessageString(
-        self,
-        provider_identifier,
-        log_source,
-        message_identifier,
-        event_version,
-        message_string,
-    ):
+    def _CacheMessageString(self, lookup_key, message_string):
         """Caches a specific message string.
 
         Args:
-          provider_identifier (str): EventLog provider identifier.
-          log_source (str): EventLog source, such as "Application Error".
-          message_identifier (int): message identifier.
-          event_version (int): event version or None if not set.
+          lookup_key (tuple): lookup key of the message string.
           message_string (str): message string.
         """
         if len(self._message_string_cache) >= self._MAXIMUM_CACHED_MESSAGE_STRINGS:
             self._message_string_cache.popitem(last=True)
 
-        if provider_identifier:
-            lookup_key = f"{provider_identifier:s}:0x{message_identifier:08x}"
-            if event_version is not None:
-                lookup_key = f"{lookup_key:s}:{event_version:d}"
-            self._message_string_cache[lookup_key] = message_string
-            self._message_string_cache.move_to_end(lookup_key, last=False)
-
-        if log_source:
-            lookup_key = f"{log_source:s}:0x{message_identifier:08x}"
-            if event_version is not None:
-                lookup_key = f"{lookup_key:s}:{event_version:d}"
-            self._message_string_cache[lookup_key] = message_string
-            self._message_string_cache.move_to_end(lookup_key, last=False)
+        self._message_string_cache[lookup_key] = message_string
+        self._message_string_cache.move_to_end(lookup_key, last=False)
 
     def _CacheMissingMessageString(self, lookup_key):
         """Caches a lookup for which no message string is available.
@@ -418,35 +397,18 @@ class WinevtResourcesHelper:
 
         self._missing_message_strings_cache.add(lookup_key)
 
-    def _GetCachedMessageString(
-        self, provider_identifier, log_source, message_identifier, event_version
-    ):
+    def _GetCachedMessageString(self, lookup_key):
         """Retrieves a specific cached message string.
 
         Args:
-          provider_identifier (str): EventLog provider identifier.
-          log_source (str): EventLog source, such as "Application Error".
-          message_identifier (int): message identifier.
-          event_version (int): event version or None if not set.
+          lookup_key (tuple): lookup key of the message string, which contains all
+              values used by the lookup, so that the result does not depend on which
+              other message strings have been cached.
 
         Returns:
           str: message string or None if not available.
         """
-        lookup_key = None
-        message_string = None
-
-        if provider_identifier:
-            lookup_key = f"{provider_identifier:s}:0x{message_identifier:08x}"
-            if event_version is not None:
-                lookup_key = f"{lookup_key:s}:{event_version:d}"
-            message_string = self._message_string_cache.get(lookup_key)
-
-        if not message_string and log_source:
-            lookup_key = f"{log_source:s}:0x{message_identifier:08x}"
-            if event_version is not None:
-                lookup_key = f"{lookup_key:s}:{event_version:d}"
-            message_string = self._message_string_cache.get(lookup_key)
-
+        message_string = self._message_string_cache.get(lookup_key)
         if message_string:
             self._message_string_cache.move_to_end(lookup_key, last=False)
 
@@ -996,14 +958,6 @@ class WinevtResourcesHelper:
         Returns:
           str: message string or None if not available.
         """
-        message_string = self._GetCachedMessageString(
-            provider_identifier, log_source, message_identifier, event_version
-        )
-        if message_string:
-            return message_string
-
-        # The message string lookup is expensive and the result for the same
-        # lookup key does not change, hence lookups without a result are cached.
         lookup_key = (
             "message",
             provider_identifier,
@@ -1011,6 +965,12 @@ class WinevtResourcesHelper:
             message_identifier,
             event_version,
         )
+        message_string = self._GetCachedMessageString(lookup_key)
+        if message_string:
+            return message_string
+
+        # The message string lookup is expensive and the result for the same
+        # lookup key does not change, hence lookups without a result are cached.
         if lookup_key in self._missing_message_strings_cache:
             return None
 
@@ -1028,13 +988,7 @@ class WinevtResourcesHelper:
             )
 
         if message_string:
-            self._CacheMessageString(
-                provider_identifier,
-                log_source,
-                message_identifier,
-                event_version,
-                message_string,
-            )
+            self._CacheMessageString(lookup_key, message_string)
         elif message_string is None:
             self._CacheMissingMessageString(lookup_key)
 
@@ -1051,13 +1005,11 @@ class WinevtResourcesHelper:
         Returns:
           str: parameter string or None if not available.
         """
-        message_string = self._GetCachedMessageString(
-            provider_identifier, log_source, message_identifier, None
-        )
+        lookup_key = ("parameter", provider_identifier, log_source, message_identifier)
+        message_string = self._GetCachedMessageString(lookup_key)
         if message_string:
             return message_string
 
-        lookup_key = ("parameter", provider_identifier, log_source, message_identifier)
         if lookup_key in self._missing_message_strings_cache:
             return None
 
@@ -1076,13 +1028,7 @@ class WinevtResourcesHelper:
             )
 
         if message_string:
-            self._CacheMessageString(
-                provider_identifier,
-                log_source,
-                message_identifier,
-                None,
-                message_string,
-            )
+            self._CacheMessageString(lookup_key, message_string)
         elif message_string is None:
             self._CacheMissingMessageString(lookup_key)
 

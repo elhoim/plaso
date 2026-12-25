@@ -12,6 +12,7 @@ from plaso.engine import processing_status
 from plaso.lib import bufferlib
 from plaso.lib import definitions
 from plaso.lib import errors
+from plaso.lib import loggers
 from plaso.multi_process import engine
 from plaso.multi_process import logger
 from plaso.multi_process import ordered_workers
@@ -855,9 +856,9 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
           output_module (OutputModule): output module.
         """
         # Pass log records to the main process, so that they are logged in the same
-        # order as the output.
+        # order as the output. Note that the main process has removed its log handlers.
         self._log_handler = _BufferedLogHandler()
-        logging.root.handlers = [self._log_handler]
+        logging.root.addHandler(self._log_handler)
 
         self._worker_storage_reader = storage_reader.Copy()
         self._output_mediator.SetStorageReader(self._worker_storage_reader)
@@ -893,7 +894,25 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                 self._StartFormattingEvents, storage_reader, output_module
             ),
         )
-        worker_pool.Start()
+        quiet_mode = logging.root.level > logging.INFO
+
+        # Remove all possible log handlers to prevent a worker process from logging
+        # to the main process log file and garbling the log. The log handlers are
+        # recreated after the worker processes have been started.
+        for handler in list(logging.root.handlers):
+            logging.root.removeHandler(handler)
+            handler.close()
+
+        try:
+            worker_pool.Start()
+        finally:
+            loggers.ConfigureLogging(
+                debug_output=self._processing_configuration.debug_output,
+                filename=self._processing_configuration.log_filename,
+                mode="a",
+                quiet_mode=quiet_mode,
+            )
+
         return worker_pool
 
     def _SupportsWorkerPool(

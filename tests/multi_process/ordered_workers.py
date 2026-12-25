@@ -2,12 +2,29 @@
 """Tests for the pool of worker processes."""
 
 import os
+import signal
 import time
 import unittest
 
 from plaso.multi_process import ordered_workers
 
 from tests import test_lib as shared_test_lib
+
+
+class IncompleteResultWorkerPool(ordered_workers.OrderedWorkerPool):
+    """Worker pool of which the worker processes stop while sending a result."""
+
+    def _ProcessWorkItems(self, connection):
+        """Processes work items, this is the main function of a worker process.
+
+        Args:
+          connection (multiprocessing.Connection): connection to the main process.
+        """
+        connection.recv()
+
+        # Write the size of a message of 256 bytes, but only a single byte of data.
+        os.write(connection.fileno(), b"\x00\x00\x01\x00\x80")
+        os._exit(3)  # pylint: disable=protected-access
 
 
 @unittest.skipUnless(
@@ -97,6 +114,73 @@ class OrderedWorkerPoolTest(shared_test_lib.BaseTestCase):
             test_pool.Stop()
 
         self.assertEqual(test_pool._processes, {})
+
+    def testProcessWorkItemsWithIncompleteResult(self):
+        """Tests the ProcessWorkItems function with an incomplete result."""
+        test_pool = IncompleteResultWorkerPool(1, self._ProcessWorkItem, lambda: None)
+        test_pool.Start()
+        try:
+            with self.assertRaisesRegex(RuntimeError, "exit code: 3"):
+                list(test_pool.ProcessWorkItems([(0, 1, 0.0)]))
+        finally:
+            test_pool.Stop()
+
+    def testProcessWorkItemsWithKilledWorker(self):
+        """Tests the ProcessWorkItems function with killed worker processes."""
+        # Test with a worker process that is killed while it is idle.
+        test_pool = ordered_workers.OrderedWorkerPool(
+            2, self._ProcessWorkItem, lambda: None
+        )
+        test_pool.Start()
+        processes = list(test_pool._processes.values())
+        try:
+            os.kill(processes[0].pid, signal.SIGKILL)
+            processes[0].join()
+
+            with self.assertRaisesRegex(RuntimeError, "exit code: -9"):
+                list(test_pool.ProcessWorkItems([(0, 1, 0.0)] * 10))
+        finally:
+            test_pool.Stop()
+
+        self.assertFalse(any(process.is_alive() for process in processes))
+
+        # Test with a worker process that is killed while it is busy.
+        def _KillProcess(_):
+            """Kills the worker process after the first result."""
+            yield 1
+            os.kill(os.getpid(), signal.SIGKILL)
+
+        test_pool = ordered_workers.OrderedWorkerPool(2, _KillProcess, lambda: None)
+        test_pool.Start()
+        processes = list(test_pool._processes.values())
+        try:
+            with self.assertRaisesRegex(RuntimeError, "exit code: -9"):
+                list(test_pool.ProcessWorkItems([1, 2, 3]))
+        finally:
+            test_pool.Stop()
+
+        self.assertFalse(any(process.is_alive() for process in processes))
+
+    def testProcessWorkItemsWithStartError(self):
+        """Tests the ProcessWorkItems function with an error in the start function."""
+
+        def _RaiseError():
+            """Raises an error."""
+            raise OSError("Unable to start")
+
+        for delay in (0.0, 0.5):
+            test_pool = ordered_workers.OrderedWorkerPool(
+                2, self._ProcessWorkItem, _RaiseError
+            )
+            test_pool.Start()
+            try:
+                # Test with worker processes that are starting and that have stopped.
+                time.sleep(delay)
+
+                with self.assertRaisesRegex(RuntimeError, "Unable to start"):
+                    list(test_pool.ProcessWorkItems([(0, 1, 0.0)] * 10))
+            finally:
+                test_pool.Stop()
 
 
 if __name__ == "__main__":
