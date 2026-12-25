@@ -8,6 +8,7 @@ from dfdatetime import filetime as dfdatetime_filetime
 from dfdatetime import semantic_time as dfdatetime_semantic_time
 
 from plaso.containers import events
+from plaso.lib import cookie_plugins_helper
 from plaso.parsers import esedb
 from plaso.parsers.esedb_plugins import interface
 
@@ -162,7 +163,9 @@ class MsieWebCachePartitionsEventData(events.EventData):
         self.table_identifier = None
 
 
-class MsieWebCacheESEDBPlugin(interface.ESEDBPlugin):
+class MsieWebCacheESEDBPlugin(
+    interface.ESEDBPlugin, cookie_plugins_helper.CookiePluginsHelper
+):
     """Parses a MSIE WebCache ESE database file."""
 
     NAME = "msie_webcache"
@@ -414,6 +417,14 @@ class MsieWebCacheESEDBPlugin(interface.ESEDBPlugin):
             )
             event_data.request_domain = record_values.get("RDomain")
             parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
+
+            if cookie_name and cookie_value:
+                self._ParseCookie(
+                    parser_mediator,
+                    cookie_name,
+                    cookie_value,
+                    event_data.request_domain,
+                )
 
     def ParseContainersTable(
         self, parser_mediator, database=None, table=None, **unused_kwargs
