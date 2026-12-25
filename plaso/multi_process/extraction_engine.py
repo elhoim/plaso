@@ -375,10 +375,23 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             event_source_heap.PopEventSource()
             self._number_of_consumed_sources += 1
 
-            file_entry = self._OpenFileEntryToProcess(storage_writer, event_source)
+            # An error must not prevent the task from being scheduled, since the task
+            # scheduler otherwise waits for it until the task is abandoned.
+            try:
+                file_entry = self._OpenFileEntryToProcess(storage_writer, event_source)
+                file_entry_size = (file_entry and file_entry.size) or 0
+
+            except Exception as exception:  # pylint: disable=broad-except
+                self._ProduceExtractionWarning(
+                    storage_writer,
+                    f"unable to process path specification with error: {exception!s}",
+                    event_source.path_spec,
+                )
+                continue
+
             if file_entry:
                 task.path_specs.append(event_source.path_spec)
-                size += file_entry.size or 0
+                size += file_entry_size
 
     def _CreateTask(
         self, storage_writer, session_identifier, event_source, event_source_heap=None
@@ -401,6 +414,10 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         if not file_entry:
             return None
 
+        # Determine the size before the task is created, since an error would
+        # otherwise leave a task that is never scheduled.
+        file_entry_size = file_entry.size or 0
+
         task = self._task_manager.CreateTask(
             session_identifier, storage_format=self._task_storage_format
         )
@@ -412,7 +429,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             and event_source.file_entry_type == dfvfs_definitions.FILE_ENTRY_TYPE_FILE
         ):
             self._AddEventSourcesToTask(
-                storage_writer, event_source_heap, task, file_entry.size or 0
+                storage_writer, event_source_heap, task, file_entry_size
             )
 
         return task

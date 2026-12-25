@@ -390,6 +390,46 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(number_of_warnings, 2)
 
+        # An event source that raises when it is opened is not added to a task,
+        # and does not affect the other event sources of the task.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_GZIP,
+            parent=event_source.path_spec,
+        )
+        unreadable_event_source = event_sources.EventSource(
+            file_entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_FILE,
+            path_spec=path_spec,
+        )
+
+        event_source_heap = self._CreateEventSourceHeap()
+        event_source_heap.PopEventSource()
+        event_source = event_source_heap.PopEventSource()
+        last_event_source = event_source_heap.PopEventSource()
+
+        event_source_heap = extraction_engine._EventSourceHeap()
+        event_source_heap.PushEventSource(unreadable_event_source)
+        event_source_heap.PushEventSource(last_event_source)
+
+        task = test_engine._CreateTask(
+            storage_writer,
+            session.identifier,
+            event_source,
+            event_source_heap=event_source_heap,
+        )
+        self.assertIsNotNone(task)
+        self.assertEqual(
+            task.path_specs, [event_source.path_spec, last_event_source.path_spec]
+        )
+        self.assertEqual(len(event_source_heap), 0)
+
+        extraction_warnings = list(
+            storage_writer.GetAttributeContainers("extraction_warning")
+        )
+        self.assertEqual(len(extraction_warnings), 3)
+        self.assertEqual(
+            extraction_warnings[-1].path_spec, unreadable_event_source.path_spec
+        )
+
         storage_writer.Close()
 
     def testInternalCheckStatusWorkerProcessWithKilledWorker(self):
