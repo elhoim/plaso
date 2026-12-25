@@ -559,8 +559,6 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 identifier = container.GetIdentifier()
                 identifier_string = identifier.CopyToString()
 
-                # TODO: store this as a merge warning so this is preserved
-                # in the storage file.
                 if container.CONTAINER_TYPE == "windows_eventlog_message_table":
                     description = "Windows EventLog message table"
                 else:
@@ -588,14 +586,14 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 identifier = container.GetIdentifier()
                 identifier_string = identifier.CopyToString()
 
-                # TODO: store this as a merge warning so this is preserved
-                # in the storage file.
-                logger.error(
+                message = (
                     f"Unable to merge Windows EventLog message string attribute "
                     f"container: {identifier_string:s} since corresponding Windows "
                     f"EventLog message table: {message_table_lookup_key:s} could not "
                     f"be found."
                 )
+                logger.error(message)
+                self._ProduceMergeWarning(storage_writer, message)
                 return
 
         lookup_key = None

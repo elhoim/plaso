@@ -1252,6 +1252,13 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
         test_engine = extraction_engine.ExtractionMultiProcessEngine()
 
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/file"
+        )
+        other_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/other_file"
+        )
+
         task_storage_writer = fake_writer.FakeStorageWriter()
         task_storage_writer.Open()
 
@@ -1263,6 +1270,11 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         storage_writer.Open()
 
         try:
+            # The warning has the path specification of a task with a single path
+            # specification.
+            test_engine._merge_task = tasks.Task()
+            test_engine._merge_task.path_specs = [path_spec]
+
             event_data = events.EventData()
             event_data.SetIdentifier(
                 containers_interface.AttributeContainerIdentifier(
@@ -1278,6 +1290,10 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                 storage_writer, merge_helper, event_data
             )
 
+            # The warning has no path specification if the task has multiple.
+            test_engine._merge_task = tasks.Task()
+            test_engine._merge_task.path_specs = [path_spec, other_path_spec]
+
             event_definition = artifacts.WindowsWevtTemplateEvent()
             event_definition.SetIdentifier(
                 containers_interface.AttributeContainerIdentifier(
@@ -1291,6 +1307,36 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             )
             test_engine._MergeAttributeContainer(
                 storage_writer, merge_helper, event_definition
+            )
+
+            message_table = artifacts.WindowsEventLogMessageTableArtifact()
+            message_table.SetIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_table", sequence_number=1
+                )
+            )
+            message_table.SetMessageFileIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_file", sequence_number=1
+                )
+            )
+            test_engine._MergeAttributeContainer(
+                storage_writer, merge_helper, message_table
+            )
+
+            message_string = artifacts.WindowsEventLogMessageStringArtifact()
+            message_string.SetIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_string", sequence_number=1
+                )
+            )
+            message_string.SetMessageTableIdentifier(
+                containers_interface.AttributeContainerIdentifier(
+                    name="windows_eventlog_message_table", sequence_number=1
+                )
+            )
+            test_engine._MergeAttributeContainer(
+                storage_writer, merge_helper, message_string
             )
 
             number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
@@ -1309,13 +1355,14 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(number_of_event_data, 0)
         self.assertEqual(number_of_event_definitions, 0)
-        self.assertEqual(len(extraction_warnings), 2)
+        self.assertEqual(len(extraction_warnings), 4)
 
         expected_message = (
             "Unable to merge event_data attribute container: event_data.1 since "
             "corresponding event data stream: event_data_stream.1 could not be found."
         )
         self.assertEqual(extraction_warnings[0].message, expected_message)
+        self.assertEqual(extraction_warnings[0].path_spec, path_spec)
 
         expected_message = (
             "Unable to merge WEVT_TEMPLATE event definition attribute container: "
@@ -1323,6 +1370,21 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             "message file: windows_eventlog_message_file.1 could not be found."
         )
         self.assertEqual(extraction_warnings[1].message, expected_message)
+        self.assertIsNone(extraction_warnings[1].path_spec)
+
+        expected_message = (
+            "Unable to merge Windows EventLog message table attribute container: "
+            "windows_eventlog_message_table.1 since corresponding Windows EventLog "
+            "message file: windows_eventlog_message_file.1 could not be found."
+        )
+        self.assertEqual(extraction_warnings[2].message, expected_message)
+
+        expected_message = (
+            "Unable to merge Windows EventLog message string attribute container: "
+            "windows_eventlog_message_string.1 since corresponding Windows EventLog "
+            "message table: windows_eventlog_message_table.1 could not be found."
+        )
+        self.assertEqual(extraction_warnings[3].message, expected_message)
 
     def testInternalMergeTaskStorageEdgeCases(self):
         """Tests _MergeTaskStorage profiler, discard, hold/resume, and errors."""
