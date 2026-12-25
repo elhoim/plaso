@@ -2,6 +2,7 @@
 """Tests for the multi-processing analysis process."""
 
 import os
+import threading
 import time
 import unittest
 
@@ -9,6 +10,7 @@ from plaso.analysis import interface as analysis_interface
 from plaso.analysis import mediator as analysis_mediator
 from plaso.containers import events
 from plaso.engine import configurations
+from plaso.lib import definitions
 from plaso.multi_process import analysis_process
 from plaso.multi_process import plaso_queue
 from plaso.multi_process import zeromq_queue
@@ -81,12 +83,38 @@ class TestFailingAnalysisPlugin(TestAnalysisPlugin):
         raise RuntimeError("Unable to examine event.")
 
 
+class TestStatusChangeAnalysisProcess(analysis_process.AnalysisProcess):
+    """Analysis process that completes while its status is retrieved for testing."""
+
+    @property
+    def _status(self):
+        """str: status, which is completed after it was read once."""
+        status = self.__dict__["_test_status"]
+        self.__dict__["_test_status"] = definitions.STATUS_INDICATOR_COMPLETED
+        return status
+
+    @_status.setter
+    def _status(self, status):
+        """Sets the status."""
+        self.__dict__["_test_status"] = status
+
+
 class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
     """Tests the multi-processing analysis process."""
 
     # pylint: disable=protected-access
 
     _QUEUE_TIMEOUT = 5
+
+    def _QueryStatus(self, test_process, stop_event):
+        """Queries the status of a process, similar to the foreman.
+
+        Args:
+          test_process (AnalysisProcess): analysis process.
+          stop_event (threading.Event): event to stop querying the status.
+        """
+        while not stop_event.wait(0.01):
+            test_process._GetStatus()
 
     def testInitialization(self):
         """Tests the initialization."""
@@ -126,6 +154,31 @@ class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
             self.assertIsNotNone(status_attributes)
             self.assertEqual(status_attributes["number_of_produced_event_tags"], 5)
             self.assertEqual(status_attributes["number_of_produced_reports"], 1)
+
+    def testGetStatusWithStatusChange(self):
+        """Tests the _GetStatus function with a status that changes in between."""
+        configuration = configurations.ProcessingConfiguration()
+
+        test_process = TestStatusChangeAnalysisProcess(
+            None, TestAnalysisPlugin(), configuration, [], name="TestAnalysis"
+        )
+        test_process._foreman_status_wait_event = threading.Event()
+        test_process._status = definitions.STATUS_INDICATOR_REPORTING
+
+        # The event should not be set before the foreman received the completed status.
+        status_attributes = test_process._GetStatus()
+        self.assertEqual(
+            status_attributes["processing_status"],
+            definitions.STATUS_INDICATOR_REPORTING,
+        )
+        self.assertFalse(test_process._foreman_status_wait_event.is_set())
+
+        status_attributes = test_process._GetStatus()
+        self.assertEqual(
+            status_attributes["processing_status"],
+            definitions.STATUS_INDICATOR_COMPLETED,
+        )
+        self.assertTrue(test_process._foreman_status_wait_event.is_set())
 
     def testMain(self):
         """Tests the _Main function."""
@@ -169,6 +222,60 @@ class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
             # Sleep for 1 second to allow the analysis process to terminate.
             # Before the temporary directory is removed.
             time.sleep(1)
+
+    def testMainWithForemanStatusWait(self):
+        """Tests the _Main function with a foreman that queries the status."""
+        for foreman_queries_status in (False, True):
+            output_event_queue = zeromq_queue.ZeroMQPushBindQueue(
+                name="test output event queue", timeout_seconds=self._QUEUE_TIMEOUT
+            )
+            output_event_queue.Open()
+
+            input_event_queue = zeromq_queue.ZeroMQPullConnectQueue(
+                name="test input event queue",
+                delay_open=False,
+                port=output_event_queue.port,
+                timeout_seconds=self._QUEUE_TIMEOUT,
+            )
+            with shared_test_lib.TempDirectory() as temp_directory:
+                os.mkdir(os.path.join(temp_directory, "processed"))
+
+                configuration = configurations.ProcessingConfiguration()
+                configuration.task_storage_path = temp_directory
+
+                test_process = analysis_process.AnalysisProcess(
+                    input_event_queue,
+                    TestAnalysisPlugin(),
+                    configuration,
+                    [],
+                    name="TestAnalysis",
+                )
+                test_process._pid = os.getpid()
+
+                setattr(test_process, "_FOREMAN_STATUS_WAIT", 0.1)
+
+                stop_event = threading.Event()
+                foreman_thread = threading.Thread(
+                    target=self._QueryStatus, args=(test_process, stop_event)
+                )
+                if foreman_queries_status:
+                    setattr(test_process, "_FOREMAN_STATUS_WAIT", 30)
+                    foreman_thread.start()
+
+                try:
+                    output_event_queue.PushItem(plaso_queue.QueueAbort())
+                    test_process._Main()
+
+                finally:
+                    output_event_queue.Close(abort=True)
+
+                    if foreman_queries_status:
+                        stop_event.set()
+                        foreman_thread.join()
+
+            self.assertEqual(
+                test_process._foreman_is_monitoring, not foreman_queries_status
+            )
 
     def testProcessEventTriple(self):
         """Tests the _ProcessEventTriple function."""
