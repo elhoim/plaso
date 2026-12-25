@@ -618,6 +618,20 @@ short_source: 'LOG'
 source: 'Microsoft (Office) 365 Audit Log'
 ---
 type: 'conditional'
+data_type: 'mysql:error_log:entry'
+message:
+- 'Severity: {severity}'
+- 'Error code: {error_code}'
+- 'Subsystem: {subsystem}'
+- 'Thread identifier: {thread_identifier}'
+- 'Message: {message_body}'
+short_message:
+- 'Severity: {severity}'
+- 'Message: {message_body}'
+short_source: 'LOG'
+source: 'MySQL Error Log'
+---
+type: 'conditional'
 data_type: 'networkminer:fileinfos:file'
 message:
 - 'Source IP: {source_ip}'
