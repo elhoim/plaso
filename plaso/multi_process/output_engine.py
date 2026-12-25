@@ -9,6 +9,7 @@ from plaso.lib import bufferlib
 from plaso.lib import definitions
 from plaso.lib import errors
 from plaso.multi_process import engine
+from plaso.multi_process import event_selector
 from plaso.multi_process import logger
 from plaso.output import mediator as output_mediator
 from plaso.storage import time_range as storage_time_range
@@ -183,7 +184,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         )
         return mediator
 
-    def _GetSortedEvents(self, storage_reader, time_range=None):
+    def _GetSortedEvents(self, storage_reader, time_range=None, selection=None):
         """Retrieves the events in increasing chronological order.
 
         The event data of the events is prefetched in batches, which is faster
@@ -193,12 +194,15 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
           storage_reader (StorageReader): storage reader.
           time_range (Optional[TimeRange]): time range used to filter events that
               fall in a specific period.
+          selection (Optional[EventSelection]): selection of the events to retrieve.
 
         Yields:
           EventObject: event.
         """
         events_batch = []
-        for event in storage_reader.GetSortedEvents(time_range=time_range):
+        for event in storage_reader.GetSortedEvents(
+            time_range=time_range, selection=selection
+        ):
             events_batch.append(event)
             if len(events_batch) >= self._EVENT_DATA_PREFETCH_SIZE:
                 self._PrefetchEventData(storage_reader, events_batch)
@@ -271,6 +275,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         output_module,
         deduplicate_events=True,
         event_filter=None,
+        selection=None,
         time_slice=None,
         use_time_slicer=False,
     ):
@@ -282,6 +287,8 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
           deduplicate_events (Optional[bool]): True if events should be
               deduplicated.
           event_filter (Optional[EventObjectFilter]): event filter.
+          selection (Optional[EventSelection]): selection of the events that can
+              match the event filter.
           time_slice (Optional[TimeRange]): time range that defines a time slice
               to filter events.
           use_time_slicer (Optional[bool]): True if the 'time slicer' should be
@@ -324,7 +331,9 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         self._events_status.number_of_filtered_events = 0
         self._events_status.number_of_events_from_time_slice = 0
 
-        for event in self._GetSortedEvents(storage_reader, time_range=time_range):
+        for event in self._GetSortedEvents(
+            storage_reader, time_range=time_range, selection=selection
+        ):
             number_of_events += 1
 
             event_data_identifier = event.GetEventDataIdentifier()
@@ -439,7 +448,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                     break
 
         else:
-            if time_range and not time_slice:
+            if selection or (time_range and not time_slice):
                 # Count the events that were not read since they cannot match
                 # the event filter.
                 self._events_status.number_of_filtered_events += (
@@ -704,6 +713,15 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         )
         output_module.WriteHeader(self._output_mediator)
 
+        selection = None
+        if event_filter and not time_slice and not getattr(event_filter, "limit", None):
+            # Note that the selection is made before the status update thread is
+            # started since it can start worker processes.
+            selector = event_selector.EventSelector([event_filter])
+            selection = selector.Select(
+                storage_reader, time_range=event_filter.GetTimestampRange()
+            )
+
         self._StartStatusUpdateThread()
 
         self._StartProfiling(self._processing_configuration.profiling)
@@ -714,6 +732,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                 output_module,
                 deduplicate_events=deduplicate_events,
                 event_filter=event_filter,
+                selection=selection,
                 time_slice=time_slice,
                 use_time_slicer=use_time_slicer,
             )
