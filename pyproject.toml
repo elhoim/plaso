@@ -20,7 +20,7 @@ requires-python = ">=3.10"
 dependencies = [
     "PyYAML >= 3.10",
     "XlsxWriter >= 0.9.3",
-    "acstore >= 20240407",
+    "acstore >= 20261220",
     "artifacts >= 20220219",
     "bencode.py",
     "certifi >= 2016.9.26",
@@ -100,7 +100,7 @@ include = "\\.pyi?$"
 
 [tool.docformatter]
 black = true
-non-cap = ["bool:", "dfDateTime", "dfVFS", "dfWinReg", "dtFabric", "int:", "iMessage", "iOS", "iPod", "iterator:", "mDNS", "str:", "uTorrent"]
+non-cap = ["bool:", "dfDateTime", "dfVFS", "dfWinReg", "dtFabric", "int:", "iMessage", "iOS", "iPod", "iterator:", "list[str]:", "mDNS", "set[str]:", "str:", "tuple[int]:", "uTorrent"]
 non-strict = true
 
 [tool.l2tdevtools]
