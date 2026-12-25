@@ -23,6 +23,39 @@ from tests.containers import test_lib as containers_test_lib
 from tests.storage import test_lib
 
 
+class _TestSQLiteConnection(sqlite3.Connection):
+    """SQLite connection for testing that fails the first backup.
+
+    Attributes:
+      backup_connection (sqlite3.Connection): connection to the database the first
+          backup was written to.
+    """
+
+    # sqlite3.Connection.serialize() is not available before Python 3.11.
+    serialize = None
+
+    def __init__(self, *args, **kwargs):
+        """Initializes a SQLite connection for testing."""
+        super().__init__(*args, **kwargs)
+        self.backup_connection = None
+
+    # pylint: disable=invalid-name
+    def backup(self, target, **kwargs):
+        """Creates a backup of the database.
+
+        Args:
+          target (sqlite3.Connection): connection to the database to write to.
+
+        Raises:
+          DatabaseError: on the first backup, after the database was written.
+        """
+        super().backup(target, **kwargs)
+
+        if not self.backup_connection:
+            self.backup_connection = target
+            raise sqlite3.DatabaseError("Test error.")
+
+
 class _TestSQLiteStorageFileV20220716(sqlite_file.SQLiteStorageFile):
     """Test class for testing format compatibility checks."""
 
@@ -45,6 +78,18 @@ class _TestSQLiteStorageFileWithoutInMemorySize(sqlite_file.SQLiteStorageFile):
     """Test class for testing moving an in-memory database to file."""
 
     _MAXIMUM_IN_MEMORY_SIZE = 0
+
+
+class _TestSQLiteStorageFileWithoutMetadata(sqlite_file.SQLiteStorageFile):
+    """Test class for testing an error when opening an in-memory database."""
+
+    def _WriteMetadata(self):
+        """Writes metadata.
+
+        Raises:
+          OSError: always, for testing.
+        """
+        raise OSError("Test error.")
 
 
 class _TestSQLiteStorageFileV20221023Upgrade(sqlite_file.SQLiteStorageFile):
@@ -958,7 +1003,7 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
         with shared_test_lib.TempDirectory() as temp_directory:
             test_path = os.path.join(temp_directory, "plaso.sqlite")
             test_store = _TestSQLiteStorageFileWithoutInMemorySize()
-            test_store.Open(path=test_path, read_only=False, in_memory=True)
+            test_store.Open(in_memory=True, path=test_path, read_only=False)
 
             try:
                 self.assertFalse(os.path.exists(test_path))
@@ -1000,7 +1045,7 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             # cached attribute containers are written on close.
             test_path = os.path.join(temp_directory, "plaso2.sqlite")
             test_store = _TestSQLiteStorageFileWithoutInMemorySize()
-            test_store.Open(path=test_path, read_only=False, in_memory=True)
+            test_store.Open(in_memory=True, path=test_path, read_only=False)
 
             try:
                 for _ in range(2):
@@ -1015,6 +1060,53 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             try:
                 number_of_containers = test_store.GetNumberOfAttributeContainers(
                     event_data_stream.CONTAINER_TYPE
+                )
+                self.assertEqual(number_of_containers, 2)
+
+            finally:
+                test_store.Close()
+
+    def testMoveInMemoryDatabaseToFileWithError(self):
+        """Tests the _MoveInMemoryDatabaseToFile function with a failing backup."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            test_store = _TestSQLiteStorageFileWithoutInMemorySize()
+            test_store.Open(in_memory=True, path=test_path, read_only=False)
+
+            connection = _TestSQLiteConnection(":memory:")
+            test_store._connection.backup(connection)
+            test_store._connection.close()
+            test_store._connection = connection
+            test_store._cursor = connection.cursor()
+
+            try:
+                for _ in range(2):
+                    test_store.AddAttributeContainer(events.EventDataStream())
+
+                with self.assertRaises(OSError):
+                    test_store._Flush()
+
+                self.assertFalse(os.path.exists(test_path))
+                self.assertIsNotNone(connection.backup_connection)
+
+                # The connection to the storage file should be closed.
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    connection.backup_connection.cursor()
+
+                # The in-memory database should remain in use.
+                self.assertIs(test_store._connection, connection)
+                self.assertEqual(test_store._in_memory_path, test_path)
+
+            finally:
+                test_store.Close()
+
+            # The attribute containers should be written only once.
+            test_store = sqlite_file.SQLiteStorageFile()
+            test_store.Open(path=test_path, read_only=True)
+
+            try:
+                number_of_containers = test_store.GetNumberOfAttributeContainers(
+                    events.EventDataStream.CONTAINER_TYPE
                 )
                 self.assertEqual(number_of_containers, 2)
 
@@ -1195,7 +1287,7 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
         with shared_test_lib.TempDirectory() as temp_directory:
             test_path = os.path.join(temp_directory, "plaso.sqlite")
             test_store = sqlite_file.SQLiteStorageFile()
-            test_store.Open(path=test_path, read_only=False, in_memory=True)
+            test_store.Open(in_memory=True, path=test_path, read_only=False)
 
             try:
                 test_store.AddAttributeContainer(event_data_stream)
@@ -1235,7 +1327,7 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
 
             # An existing storage file is opened instead of an in-memory database.
             test_store = sqlite_file.SQLiteStorageFile()
-            test_store.Open(path=test_path, read_only=False, in_memory=True)
+            test_store.Open(in_memory=True, path=test_path, read_only=False)
 
             try:
                 self.assertIsNone(test_store._in_memory_path)
@@ -1256,6 +1348,67 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
 
             finally:
                 test_store.Close()
+
+    def testCloseInMemoryWithError(self):
+        """Tests the Close function with an in-memory database that fails to write."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "missing", "plaso.sqlite")
+
+            for test_store in (
+                sqlite_file.SQLiteStorageFile(),
+                _TestSQLiteStorageFileWithoutInMemorySize(),
+            ):
+                test_store.Open(in_memory=True, path=test_path, read_only=False)
+                test_store.AddAttributeContainer(events.EventDataStream())
+
+                connection = test_store._connection
+
+                with self.assertRaises(OSError):
+                    test_store.Close()
+
+                self.assertFalse(test_store._is_open)
+                self.assertIsNone(test_store._connection)
+                self.assertIsNone(test_store._in_memory_path)
+                self.assertEqual(test_store._write_cache, {})
+
+                # The connection to the in-memory database should be closed.
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    connection.cursor()
+
+                with self.assertRaises(OSError):
+                    test_store.Close()
+
+    def testOpenInMemoryWithError(self):
+        """Tests the Open function with an in-memory database that fails to open."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            test_store = _TestSQLiteStorageFileWithoutMetadata()
+
+            with self.assertRaises(OSError):
+                test_store.Open(in_memory=True, path=test_path, read_only=False)
+
+            self.assertFalse(test_store._is_open)
+            self.assertIsNone(test_store._connection)
+            self.assertIsNone(test_store._cursor)
+            self.assertIsNone(test_store._in_memory_path)
+
+            self.assertFalse(os.path.exists(test_path))
+
+    def testRemoveIncompleteStorageFile(self):
+        """Tests the _RemoveIncompleteStorageFile function."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            with open(test_path, "wb") as file_object:
+                file_object.write(b"SQLite format 3")
+
+            test_store = sqlite_file.SQLiteStorageFile()
+            test_store._in_memory_path = test_path
+
+            test_store._RemoveIncompleteStorageFile()
+            self.assertFalse(os.path.exists(test_path))
+
+            # Test with a storage file that does not exist.
+            test_store._RemoveIncompleteStorageFile()
 
     def testVersionCompatibility(self):
         """Tests the version compatibility methods."""

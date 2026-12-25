@@ -295,7 +295,7 @@ class SQLiteStorageWriterTest(test_lib.StorageTestCase):
             storage_writer = sqlite_writer.SQLiteStorageWriter(
                 storage_type=definitions.STORAGE_TYPE_TASK
             )
-            storage_writer.Open(path=test_path, in_memory=True)
+            storage_writer.Open(in_memory=True, path=test_path)
 
             self.assertFalse(os.path.exists(test_path))
 
