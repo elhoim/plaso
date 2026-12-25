@@ -3,11 +3,22 @@
 
 import unittest
 
-from unittest import mock
-
 from plaso.parsers.esedb_plugins import msie_webcache
 
 from tests.parsers.esedb_plugins import test_lib
+
+
+class TestESEDBTable:
+    """ESE database table for testing."""
+
+    @property
+    def records(self):
+        """Raises since the records should not be read.
+
+        Raises:
+          AssertionError: if the records are read.
+        """
+        raise AssertionError("Unexpected read of records.")
 
 
 class MsieWebCacheESEDBPluginTest(test_lib.ESEDBPluginTestCase):
@@ -43,12 +54,8 @@ class MsieWebCacheESEDBPluginTest(test_lib.ESEDBPluginTestCase):
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
 
-        table = mock.MagicMock(records=[mock.MagicMock()])
-
-        with mock.patch.object(plugin, "_GetRecordValues") as mock_method:
-            plugin._ParseContainerTable(parser_mediator, table, "iecompat")
-
-        mock_method.assert_not_called()
+        # Note that the test fails if the records are read.
+        plugin._ParseContainerTable(parser_mediator, TestESEDBTable(), "iecompat")
 
         number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
             "event_data"
