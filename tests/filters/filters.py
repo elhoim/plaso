@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the event filter expression parser filter classes."""
 
+import json
 import unittest
 
 from plaso.containers import artifacts
@@ -91,6 +92,17 @@ class AndFilterTest(shared_test_lib.BaseTestCase):
         }
     ]
 
+    def testCanMatch(self):
+        """Tests the CanMatch function."""
+        data_type_filter = filters.EqualsOperator(arguments=["data_type", "test:a"])
+        value_filter = filters.EqualsOperator(arguments=["value", "b"])
+
+        filter_object = filters.AndFilter(arguments=[data_type_filter, value_filter])
+        self.assertTrue(filter_object.CanMatch("test:a"))
+        self.assertTrue(filter_object.CanMatch("test:a", b'{"value": "b"}'))
+        self.assertFalse(filter_object.CanMatch("test:a", b'{"value": "c"}'))
+        self.assertFalse(filter_object.CanMatch("test:b"))
+
     def testMatches(self):
         """Tests the Matches function."""
         event, event_data, _ = containers_test_lib.CreateEventFromValues(
@@ -126,6 +138,20 @@ class OrFilterTest(shared_test_lib.BaseTestCase):
             "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
         }
     ]
+
+    def testCanMatch(self):
+        """Tests the CanMatch function."""
+        data_type_filter = filters.EqualsOperator(arguments=["data_type", "test:a"])
+        value_filter = filters.EqualsOperator(arguments=["value", "b"])
+
+        filter_object = filters.OrFilter(arguments=[data_type_filter, value_filter])
+        self.assertTrue(filter_object.CanMatch("test:a", b'{"value": "c"}'))
+        self.assertTrue(filter_object.CanMatch("test:b"))
+        self.assertTrue(filter_object.CanMatch("test:b", b'{"value": "b"}'))
+        self.assertFalse(filter_object.CanMatch("test:b", b'{"value": "c"}'))
+
+        filter_object = filters.OrFilter()
+        self.assertTrue(filter_object.CanMatch("test:a", b"{}"))
 
     def testMatches(self):
         """Tests the Matches function."""
@@ -202,6 +228,31 @@ class GenericBinaryOperatorTest(shared_test_lib.BaseTestCase):
         """Tests the __init__ function."""
         filter_object = filters.GenericBinaryOperator(arguments=["test_value", 1])
         self.assertIsNotNone(filter_object)
+
+    def testCanMatch(self):
+        """Tests the CanMatch function."""
+        filter_object = filters.RegexpInsensitive(arguments=["value", "test"])
+        self.assertTrue(filter_object.CanMatch("test:a"))
+        self.assertTrue(filter_object.CanMatch("test:a", b'{"value": "b"}'))
+        self.assertFalse(filter_object.CanMatch("test:a", b'{"other": "test"}'))
+
+        # Test with a negated operator, that matches a missing attribute.
+        filter_object.FlipBool()
+        self.assertTrue(filter_object.CanMatch("test:a", b'{"other": "test"}'))
+
+        # Test with attributes that are not only stored in event data.
+        for attribute_name in ("message", "sha256_hash", "tag", "timestamp"):
+            filter_object = filters.EqualsOperator(arguments=[attribute_name, "a"])
+            self.assertTrue(filter_object.CanMatch("test:a", b"{}"), attribute_name)
+
+        # Test with the event data type.
+        filter_object = filters.InSet(arguments=["data_type", ["test:a", "test:b"]])
+        self.assertTrue(filter_object.CanMatch("test:a"))
+        self.assertFalse(filter_object.CanMatch("test:c"))
+
+        filter_object.FlipBool()
+        self.assertFalse(filter_object.CanMatch("test:a"))
+        self.assertTrue(filter_object.CanMatch("test:c"))
 
     def testGetTimestampBounds(self):
         """Tests the GetTimestampBounds function."""
@@ -346,6 +397,26 @@ class EqualsOperatorTest(shared_test_lib.BaseTestCase):
 
     # pylint: disable=protected-access
 
+    def testCanMatchSerializedValue(self):
+        """Tests the _CanMatchSerializedValue function."""
+        filter_object = filters.EqualsOperator(arguments=["value", "a\\b\u00e9"])
+        self.assertTrue(
+            filter_object._CanMatchSerializedValue(b'{"value": "a\\\\b\\u00e9"}')
+        )
+        self.assertFalse(filter_object._CanMatchSerializedValue(b'{"value": "a"}'))
+
+        filter_object = filters.EqualsOperator(arguments=["value", 4624])
+        self.assertTrue(filter_object._CanMatchSerializedValue(b'{"value": 4624}'))
+        self.assertTrue(filter_object._CanMatchSerializedValue(b'{"value": 4624.0}'))
+        self.assertFalse(filter_object._CanMatchSerializedValue(b'{"value": 4634}'))
+
+        # Test with a value that is equal to a value that is serialized differently.
+        filter_object = filters.EqualsOperator(arguments=["value", 1])
+        self.assertTrue(filter_object._CanMatchSerializedValue(b'{"value": true}'))
+
+        filter_object = filters.EqualsOperator(arguments=["value", 10**22])
+        self.assertTrue(filter_object._CanMatchSerializedValue(b'{"value": 1e+22}'))
+
     def testCompareValue(self):
         """Tests the _CompareValue function."""
         filter_object = filters.EqualsOperator(arguments=["first", "second"])
@@ -453,6 +524,25 @@ class ContainsOperatorTest(shared_test_lib.BaseTestCase):
     """Tests the contains operator."""
 
     # pylint: disable=protected-access
+
+    def testCanMatchSerializedValue(self):
+        """Tests the _CanMatchSerializedValue function."""
+        filter_object = filters.Contains(arguments=["value", "C:\\Temp"])
+        self.assertTrue(
+            filter_object._CanMatchSerializedValue(b'{"value": "c:\\\\TEMP\\\\a"}')
+        )
+        self.assertFalse(filter_object._CanMatchSerializedValue(b'{"value": "c:"}'))
+
+        # Test with a value of which the lower case value contains an ASCII character.
+        filter_object = filters.Contains(arguments=["value", "k"])
+        serialized_data = json.dumps({"value": "\u212a"}).encode("utf-8")
+        self.assertTrue(filter_object._CompareValue("\u212a", "k"))
+        self.assertTrue(filter_object._CanMatchSerializedValue(serialized_data))
+
+        # Test with values that are not checked.
+        for value in (1, "\u00e9"):
+            filter_object = filters.Contains(arguments=["value", value])
+            self.assertTrue(filter_object._CanMatchSerializedValue(b"{}"))
 
     def testCompareValue(self):
         """Tests the _CompareValue function."""

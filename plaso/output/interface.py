@@ -62,6 +62,17 @@ class OutputModule:
           dict[str, str]: output field values per name.
         """
 
+    # pylint: disable=redundant-returns-doc
+    def GetEventFilters(self):
+        """Retrieves filters to select the events that the output module writes.
+
+        Events that do not match any of the filters are not read from the storage.
+
+        Returns:
+          list[Filter]: event filters or None if the output module writes all events.
+        """
+        return None
+
     def GetMissingArguments(self):
         """Retrieves arguments required by the module that have not been specified.
 

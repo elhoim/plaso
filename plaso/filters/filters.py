@@ -2,11 +2,13 @@
 
 import abc
 import codecs
+import json
 import re
 
 from dfdatetime import interface as dfdatetime_interface
 
 from plaso.containers import artifacts
+from plaso.containers import events
 from plaso.filters import logger
 from plaso.filters import value_types
 from plaso.lib import errors
@@ -52,6 +54,32 @@ class Filter:
             return codecs.decode(value, "utf8", "ignore")
         return value
 
+    # pylint: disable=unused-argument
+    def CanMatch(self, data_type, serialized_data=None):
+        """Determines if events of specific event data can match the filter.
+
+        This is used to skip events without reading them. Note that events of event
+        data that can match still need to be matched against the filter.
+
+        Args:
+          data_type (str): event data type.
+          serialized_data (Optional[bytes]): JSON serialized event data or None if
+              only the event data type should be checked.
+
+        Returns:
+          bool: False if no event of the event data matches the filter, True if
+              an event could match.
+        """
+        return True
+
+    def GetAlternatives(self):
+        """Retrieves the filters of which at least one matches if this filter matches.
+
+        Returns:
+          list[Filter]: filters.
+        """
+        return [self]
+
     def GetTimestampBounds(self):
         """Retrieves the bounds of the timestamps of the events that can match.
 
@@ -60,6 +88,16 @@ class Filter:
               the events that can match the filter, where None represents no bound.
         """
         return None, None
+
+    # pylint: disable=redundant-returns-doc
+    def GetTimestampDescriptions(self):
+        """Retrieves the timestamp descriptions of the events that can match.
+
+        Returns:
+          set[str]: descriptions of the meaning of the timestamp of the events that can
+              match the filter or None if the filter does not limit them.
+        """
+        return None
 
     @abc.abstractmethod
     def Matches(self, event, event_data, event_data_stream, event_tag):
@@ -82,6 +120,22 @@ class AndFilter(Filter):
     Note that if no conditions are passed, all objects will pass.
     """
 
+    def CanMatch(self, data_type, serialized_data=None):
+        """Determines if events of specific event data can match the filter.
+
+        Args:
+          data_type (str): event data type.
+          serialized_data (Optional[bytes]): JSON serialized event data or None if
+              only the event data type should be checked.
+
+        Returns:
+          bool: False if no event of the event data matches the filter, True if
+              an event could match.
+        """
+        return all(
+            sub_filter.CanMatch(data_type, serialized_data) for sub_filter in self.args
+        )
+
     def GetTimestampBounds(self):
         """Retrieves the bounds of the timestamps of the events that can match.
 
@@ -102,6 +156,20 @@ class AndFilter(Filter):
                     upper_bound = sub_upper_bound
 
         return lower_bound, upper_bound
+
+    def GetTimestampDescriptions(self):
+        """Retrieves the timestamp descriptions of the events that can match.
+
+        Returns:
+          set[str]: descriptions of the meaning of the timestamp of the events that can
+              match the filter or None if the filter does not limit them.
+        """
+        for sub_filter in self.args:
+            timestamp_descriptions = sub_filter.GetTimestampDescriptions()
+            if timestamp_descriptions is not None:
+                return timestamp_descriptions
+
+        return None
 
     def Matches(self, event, event_data, event_data_stream, event_tag):
         """Determines if the event, data and tag match the filter.
@@ -127,6 +195,52 @@ class OrFilter(Filter):
 
     Note that if no conditions are passed, all objects will pass.
     """
+
+    def CanMatch(self, data_type, serialized_data=None):
+        """Determines if events of specific event data can match the filter.
+
+        Args:
+          data_type (str): event data type.
+          serialized_data (Optional[bytes]): JSON serialized event data or None if
+              only the event data type should be checked.
+
+        Returns:
+          bool: False if no event of the event data matches the filter, True if
+              an event could match.
+        """
+        return not self.args or any(
+            sub_filter.CanMatch(data_type, serialized_data) for sub_filter in self.args
+        )
+
+    def GetAlternatives(self):
+        """Retrieves the filters of which at least one matches if this filter matches.
+
+        Returns:
+          list[Filter]: filters.
+        """
+        if not self.args:
+            return [self]
+
+        return [
+            alternative
+            for sub_filter in self.args
+            for alternative in sub_filter.GetAlternatives()
+        ]
+
+    def GetTimestampDescriptions(self):
+        """Retrieves the timestamp descriptions of the events that can match.
+
+        Returns:
+          set[str]: descriptions of the meaning of the timestamp of the events that can
+              match the filter or None if the filter does not limit them.
+        """
+        sets_of_timestamp_descriptions = [
+            sub_filter.GetTimestampDescriptions() for sub_filter in self.args
+        ]
+        if not self.args or None in sets_of_timestamp_descriptions:
+            return None
+
+        return set().union(*sets_of_timestamp_descriptions)
 
     def Matches(self, event, event_data, event_data_stream, event_tag):
         """Determines if the event, data and tag match the filter.
@@ -184,6 +298,54 @@ class IdentityFilter(Operator):
           bool: True if the event, data and tag match the filter, False otherwise.
         """
         return True
+
+
+class HasEventDataAttributes(Filter):
+    """Filter that determines if the event data has a value for specific attributes.
+
+    Note that the arguments are the names of the event data attributes.
+    """
+
+    def __init__(self, arguments=None):
+        """Initializes a filter.
+
+        Args:
+          arguments (Optional[list[str]]): names of the event data attributes.
+        """
+        super().__init__(arguments=arguments)
+        self._serialized_attribute_names = [
+            json.dumps(name).encode("utf-8") for name in self.args
+        ]
+
+    def CanMatch(self, data_type, serialized_data=None):
+        """Determines if events of specific event data can match the filter.
+
+        Args:
+          data_type (str): event data type.
+          serialized_data (Optional[bytes]): JSON serialized event data or None if
+              only the event data type should be checked.
+
+        Returns:
+          bool: False if no event of the event data matches the filter, True if
+              an event could match.
+        """
+        return serialized_data is None or all(
+            name in serialized_data for name in self._serialized_attribute_names
+        )
+
+    def Matches(self, event, event_data, event_data_stream, event_tag):
+        """Determines if the event, data and tag match the filter.
+
+        Args:
+          event (EventObject): event to compare against the filter.
+          event_data (EventData): event data to compare against the filter.
+          event_data_stream (EventDataStream): event data stream.
+          event_tag (EventTag): event tag to compare against the filter.
+
+        Returns:
+          bool: True if the event, data and tag match the filter, False otherwise.
+        """
+        return all(getattr(event_data, name, None) is not None for name in self.args)
 
 
 class BinaryOperator(Operator):
@@ -246,6 +408,17 @@ class GenericBinaryOperator(BinaryOperator):
         ["message", "parser", "source", "source_long", "source_short", "sourcetype"]
     )
 
+    # Attributes that are not, or not only, stored in the serialized event data. Note
+    # that this includes attributes that have a value if they are not serialized, such
+    # as _corrupted and _recovered in storage files created by older versions.
+    _NON_EVENT_DATA_ATTRIBUTE_NAMES = (
+        frozenset(["tag"])
+        | _EVENT_ATTRIBUTE_NAMES
+        | _UNSUPPORTED_ATTRIBUTE_NAMES
+        | frozenset(events.EventDataStream.SCHEMA)
+        | frozenset(dir(events.EventData()))
+    )
+
     def __init__(self, arguments=None, **kwargs):
         """Initializes a generic binary operator.
 
@@ -254,6 +427,8 @@ class GenericBinaryOperator(BinaryOperator):
         """
         super().__init__(arguments=arguments, **kwargs)
         self._bool_value = True
+        self._serialized_attribute_name = json.dumps(self.left_operand).encode("utf-8")
+        self._serialized_values = self._GetSerializedValues()
         self._event_data_stream = None
         self._event_data_stream_attribute_names = frozenset()
 
@@ -268,6 +443,18 @@ class GenericBinaryOperator(BinaryOperator):
         Returns:
           bool: True if the values match according to the operator, False otherwise.
         """
+
+    def _CanMatchSerializedValue(self, serialized_data):
+        """Determines if a value in the serialized event data can match.
+
+        Args:
+          serialized_data (bytes): JSON serialized event data.
+
+        Returns:
+          bool: False if the serialized event data does not contain a value for which
+              _CompareValue returns True, True if it could contain such a value.
+        """
+        return all(value in serialized_data for value in self._serialized_values)
 
     def _GetEventDataStreamAttributeNames(self, event_data_stream):
         """Retrieves the attribute names of an event data stream.
@@ -288,6 +475,15 @@ class GenericBinaryOperator(BinaryOperator):
             )
 
         return self._event_data_stream_attribute_names
+
+    def _GetSerializedValues(self):
+        """Retrieves the values that serialized event data that can match contains.
+
+        Returns:
+          list[bytes]: JSON serialized values, which is empty if these cannot be
+              determined from the right operand.
+        """
+        return []
 
     def _GetValue(
         self, attribute_name, event, event_data, event_data_stream, event_tag
@@ -340,6 +536,34 @@ class GenericBinaryOperator(BinaryOperator):
             attribute_value = getattr(event_data, attribute_name, None)
 
         return attribute_value
+
+    def CanMatch(self, data_type, serialized_data=None):
+        """Determines if events of specific event data can match the filter.
+
+        Args:
+          data_type (str): event data type.
+          serialized_data (Optional[bytes]): JSON serialized event data or None if
+              only the event data type should be checked.
+
+        Returns:
+          bool: False if no event of the event data matches the filter, True if
+              an event could match.
+        """
+        if self.left_operand == "data_type":
+            return self._CompareValue(data_type, self.right_operand) == self._bool_value
+
+        # Note that a negated operator matches event data without the attribute.
+        if (
+            serialized_data is None
+            or not self._bool_value
+            or self.left_operand in self._NON_EVENT_DATA_ATTRIBUTE_NAMES
+        ):
+            return True
+
+        return (
+            self._serialized_attribute_name in serialized_data
+            and self._CanMatchSerializedValue(serialized_data)
+        )
 
     def GetTimestampBounds(self):
         """Retrieves the bounds of the timestamps of the events that can match.
@@ -407,6 +631,10 @@ class EqualsOperator(GenericBinaryOperator):
     _BOUNDS_TIMESTAMP_FROM_BELOW = True
     _BOUNDS_TIMESTAMP_FROM_ABOVE = True
 
+    # The largest integer that is known to be serialized without an exponent, also if
+    # the value of the event is a floating-point.
+    _MAXIMUM_SERIALIZED_INTEGER = 10**15
+
     def _CompareValue(self, event_value, filter_value):
         """Compares if two values are equal.
 
@@ -418,6 +646,38 @@ class EqualsOperator(GenericBinaryOperator):
           bool: True if the values are equal, False otherwise.
         """
         return event_value == filter_value
+
+    def _GetSerializedValues(self):
+        """Retrieves the values that serialized event data that can match contains.
+
+        Returns:
+          list[bytes]: JSON serialized values, which is empty if these cannot be
+              determined from the right operand.
+        """
+        # Note that 0 and 1 are equal to a boolean value.
+        if isinstance(self.right_operand, str) or (
+            isinstance(self.right_operand, int)
+            and 1 < abs(self.right_operand) < self._MAXIMUM_SERIALIZED_INTEGER
+        ):
+            return [json.dumps(self.right_operand).encode("utf-8")]
+
+        return []
+
+    def GetTimestampDescriptions(self):
+        """Retrieves the timestamp descriptions of the events that can match.
+
+        Returns:
+          set[str]: descriptions of the meaning of the timestamp of the events that can
+              match the filter or None if the filter does not limit them.
+        """
+        if (
+            self.left_operand == "timestamp_desc"
+            and self._bool_value
+            and isinstance(self.right_operand, str)
+        ):
+            return {self.right_operand}
+
+        return None
 
 
 class NotEqualsOperator(GenericBinaryOperator):
@@ -513,6 +773,32 @@ class GreaterEqualOperator(GenericBinaryOperator):
 class Contains(GenericBinaryOperator):
     """Operator to determine if a value contains another value."""
 
+    # Serialized characters, U+0130 and U+212a, of which the lower case value contains
+    # an ASCII character.
+    _LOWER_CASE_ASCII_CHARACTERS = (b"\\u0130", b"\\u212a")
+
+    def _CanMatchSerializedValue(self, serialized_data):
+        """Determines if a value in the serialized event data can match.
+
+        Args:
+          serialized_data (bytes): JSON serialized event data.
+
+        Returns:
+          bool: False if the serialized event data does not contain a value for which
+              _CompareValue returns True, True if it could contain such a value.
+        """
+        if not self._serialized_values:
+            return True
+
+        if isinstance(self.right_operand, artifacts.PathArtifact):
+            return super()._CanMatchSerializedValue(serialized_data)
+
+        serialized_data = serialized_data.lower()
+        return super()._CanMatchSerializedValue(serialized_data) or any(
+            character in serialized_data
+            for character in self._LOWER_CASE_ASCII_CHARACTERS
+        )
+
     def _CompareValue(self, event_value, filter_value):
         """Compares if the second value is part of the first.
 
@@ -536,6 +822,22 @@ class Contains(GenericBinaryOperator):
             return filter_value in event_value
         except (AttributeError, TypeError):
             return False
+
+    def _GetSerializedValues(self):
+        """Retrieves the values that serialized event data that can match contains.
+
+        Returns:
+          list[bytes]: JSON serialized values, which is empty if these cannot be
+              determined from the right operand.
+        """
+        if isinstance(self.right_operand, artifacts.PathArtifact):
+            values = self.right_operand.path_segments
+        elif isinstance(self.right_operand, str) and self.right_operand.isascii():
+            values = [self.right_operand.lower()]
+        else:
+            values = []
+
+        return [json.dumps(value)[1:-1].encode("utf-8") for value in values]
 
 
 # TODO: Change to an N-ary Operator?

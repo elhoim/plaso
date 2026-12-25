@@ -10,6 +10,7 @@ import re
 
 from xml.etree import ElementTree
 
+from plaso.filters import filters
 from plaso.output import manager
 from plaso.output import rawpy
 
@@ -24,6 +25,14 @@ class KMLOutputModule(rawpy.NativePythonOutputModule):
     _ILLEGAL_XML_RE = re.compile(
         r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
     )
+
+    def GetEventFilters(self):
+        """Retrieves filters to select the events that the output module writes.
+
+        Returns:
+          list[Filter]: event filters.
+        """
+        return [filters.HasEventDataAttributes(arguments=["latitude", "longitude"])]
 
     def WriteFieldValues(self, output_mediator, field_values):
         """Writes field values to the output.
