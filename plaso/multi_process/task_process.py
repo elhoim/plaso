@@ -6,19 +6,11 @@ from plaso.lib import definitions
 from plaso.multi_process import base_process
 from plaso.storage import factory as storage_factory
 
-try:
-    # pylint: disable=ungrouped-imports
-    import redis
-    from plaso.storage.redis import redis_store
-except ModuleNotFoundError:
-    redis = None
-    redis_store = None
-
 
 class MultiProcessTaskProcess(base_process.MultiProcessBaseProcess):
     """Interface for multi-processing process that handles tasks."""
 
-    # pylint: disable=abstract-method
+    # pylint: disable=abstract-method,import-outside-toplevel
 
     def __init__(
         self, processing_configuration, enable_sigsegv_handler=False, **kwargs
@@ -54,7 +46,11 @@ class MultiProcessTaskProcess(base_process.MultiProcessBaseProcess):
         Raises:
           OSError: if the SQLite task storage file cannot be renamed.
         """
-        if task.storage_format == definitions.STORAGE_FORMAT_REDIS and redis_store:
+        if task.storage_format == definitions.STORAGE_FORMAT_REDIS:
+            # Import redis when it is used since the import is slow.
+            import redis
+            from plaso.storage.redis import redis_store
+
             url = redis_store.RedisAttributeContainerStore.DEFAULT_REDIS_URL
             redis_client = redis.from_url(url=url, socket_timeout=60)
             redis_client.client_setname("task_process")

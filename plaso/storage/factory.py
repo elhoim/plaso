@@ -6,16 +6,14 @@ from plaso.storage.sqlite import reader as sqlite_reader
 from plaso.storage.sqlite import sqlite_file
 from plaso.storage.sqlite import writer as sqlite_writer
 
-try:
-    from plaso.storage.redis import reader as redis_reader
-    from plaso.storage.redis import writer as redis_writer
-except ModuleNotFoundError:
-    redis_reader = None
-    redis_writer = None
+# Note that the Redis storage reader and writer are imported when they are used,
+# because importing redis is slow and most tools do not need it.
 
 
 class StorageFactory:
     """Storage factory."""
+
+    # pylint: disable=import-outside-toplevel
 
     @classmethod
     def CreateStorageFile(cls, storage_format):
@@ -63,7 +61,12 @@ class StorageFactory:
         if storage_format == definitions.STORAGE_FORMAT_SQLITE:
             return sqlite_writer.SQLiteStorageWriter()
 
-        if storage_format == definitions.STORAGE_FORMAT_REDIS and redis_writer:
+        if storage_format == definitions.STORAGE_FORMAT_REDIS:
+            try:
+                from plaso.storage.redis import writer as redis_writer
+            except ModuleNotFoundError:
+                return None
+
             return redis_writer.RedisStorageWriter()
 
         return None
@@ -100,7 +103,12 @@ class StorageFactory:
         if storage_format == definitions.STORAGE_FORMAT_SQLITE:
             return sqlite_reader.SQLiteStorageReader(path)
 
-        if storage_format == definitions.STORAGE_FORMAT_REDIS and redis_reader:
+        if storage_format == definitions.STORAGE_FORMAT_REDIS:
+            try:
+                from plaso.storage.redis import reader as redis_reader
+            except ModuleNotFoundError:
+                return None
+
             return redis_reader.RedisStorageReader(
                 task.session_identifier, task.identifier
             )
@@ -123,7 +131,12 @@ class StorageFactory:
                 storage_type=definitions.STORAGE_TYPE_TASK
             )
 
-        if storage_format == definitions.STORAGE_FORMAT_REDIS and redis_writer:
+        if storage_format == definitions.STORAGE_FORMAT_REDIS:
+            try:
+                from plaso.storage.redis import writer as redis_writer
+            except ModuleNotFoundError:
+                return None
+
             return redis_writer.RedisStorageWriter(
                 storage_type=definitions.STORAGE_TYPE_TASK
             )

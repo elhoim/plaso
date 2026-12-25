@@ -45,5 +45,5 @@ class OpenSearchOutputModule(shared_opensearch.SharedOpenSearchOutputModule):
 
 
 manager.OutputManager.RegisterOutput(
-    OpenSearchOutputModule, disabled=shared_opensearch.opensearchpy is None
+    OpenSearchOutputModule, disabled=not shared_opensearch.HAVE_OPENSEARCHPY
 )
