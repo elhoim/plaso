@@ -3,6 +3,8 @@
 
 import unittest
 
+from unittest import mock
+
 from acstore.containers import interface as containers_interface
 
 from dfdatetime import filetime as dfdatetime_filetime
@@ -658,6 +660,39 @@ class FieldFormattingHelperTest(test_lib.OutputModuleTestCase):
             output_mediator, event, event_data, event_data_stream
         )
         self.assertEqual(username_string, "-")
+
+    def testGetDateWithTimeOfDay(self):
+        """Tests the _GetDateWithTimeOfDay function."""
+        test_helper = formatting_helper.FieldFormattingHelper()
+
+        event = events.EventObject()
+        event.date_time = dfdatetime_posix_time.PosixTime(timestamp=1340821021)
+        event.timestamp = 1340821021000000
+
+        expected_date_with_time_of_day = (2012, 6, 27, 18, 17, 1)
+
+        date_with_time_of_day = test_helper._GetDateWithTimeOfDay(event)
+        self.assertEqual(date_with_time_of_day, expected_date_with_time_of_day)
+
+        # Test with a cached date with time of day.
+        with mock.patch.object(event.date_time, "GetDateWithTimeOfDay") as mock_method:
+            date_with_time_of_day = test_helper._GetDateWithTimeOfDay(event)
+            mock_method.assert_not_called()
+
+        self.assertEqual(date_with_time_of_day, expected_date_with_time_of_day)
+
+        # Test with the same date and time values and a different timestamp.
+        event.date_time.is_local_time = True
+        event.timestamp += 1000000
+
+        date_with_time_of_day = test_helper._GetDateWithTimeOfDay(event)
+        self.assertEqual(date_with_time_of_day, (2012, 6, 27, 18, 17, 2))
+
+        # Test without date and time values.
+        event.date_time = None
+
+        date_with_time_of_day = test_helper._GetDateWithTimeOfDay(event)
+        self.assertEqual(date_with_time_of_day, (2012, 6, 27, 18, 17, 2))
 
     def testReportEventError(self):
         """Tests the _ReportEventError function."""

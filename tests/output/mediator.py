@@ -4,12 +4,15 @@
 import os
 import unittest
 
+from unittest import mock
+
 import pytz
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 
 from plaso.containers import artifacts
+from plaso.engine import path_helper
 from plaso.lib import definitions
 from plaso.storage.fake import writer as fake_writer
 from plaso.output import mediator
@@ -79,6 +82,29 @@ class OutputMediatorTest(test_lib.OutputModuleTestCase):
 
             display_name = output_mediator.GetDisplayNameForPathSpec(None)
             self.assertIsNone(display_name)
+
+            # Test with cached display names.
+            with mock.patch.object(
+                path_helper.PathHelper, "GetDisplayNameForPathSpec"
+            ) as mock_function:
+                display_name = output_mediator.GetDisplayNameForPathSpec(
+                    self._TSK_PATH_SPEC
+                )
+                mock_function.assert_not_called()
+
+            self.assertEqual(display_name, "TSK:/var/log/syslog.1")
+
+            # Test that the size of the cache is limited.
+            with mock.patch.object(output_mediator, "_MAXIMUM_CACHED_DISPLAY_NAMES", 2):
+                for index in range(3):
+                    path_spec = path_spec_factory.Factory.NewPathSpec(
+                        dfvfs_definitions.TYPE_INDICATOR_FAKE,
+                        location=f"/file{index:d}",
+                    )
+                    display_name = output_mediator.GetDisplayNameForPathSpec(path_spec)
+                    self.assertEqual(display_name, f"FAKE:/file{index:d}")
+
+            self.assertLessEqual(len(output_mediator._display_name_per_path_spec), 2)
 
         finally:
             storage_writer.Close()

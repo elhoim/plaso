@@ -28,6 +28,9 @@ class OutputMediator:
 
     _DEFAULT_TIME_ZONE = pytz.UTC
 
+    # Maximum number of display names of path specifications to cache.
+    _MAXIMUM_CACHED_DISPLAY_NAMES = 1024
+
     _WINEVT_RC_DATABASE = "winevt-rc.db"
 
     def __init__(
@@ -53,6 +56,7 @@ class OutputMediator:
               specification as fallback for the filename and inode fields.
         """
         super().__init__()
+        self._display_name_per_path_spec = {}
         self._dynamic_time = dynamic_time
         self._hostname = None
         self._language_tag = None
@@ -152,7 +156,22 @@ class OutputMediator:
         Returns:
           str: human readable version of the path specification.
         """
-        return path_helper.PathHelper.GetDisplayNameForPathSpec(path_spec)
+        # The cache keeps a reference to the path specification, so that its id()
+        # cannot be reused while it is cached.
+        lookup_key = id(path_spec)
+        _, display_name = self._display_name_per_path_spec.get(lookup_key, (None, None))
+        if display_name is None:
+            display_name = path_helper.PathHelper.GetDisplayNameForPathSpec(path_spec)
+
+            if (
+                len(self._display_name_per_path_spec)
+                >= self._MAXIMUM_CACHED_DISPLAY_NAMES
+            ):
+                self._display_name_per_path_spec = {}
+
+            self._display_name_per_path_spec[lookup_key] = (path_spec, display_name)
+
+        return display_name
 
     def GetHostname(self, event_data, default_hostname="-"):
         """Retrieves the hostname related to the event.
