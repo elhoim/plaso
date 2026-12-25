@@ -123,6 +123,7 @@ class ExtractionTaskMergeHelper(BaseTaskMergeHelper):
         warnings.ExtractionWarning.CONTAINER_TYPE,
         warnings.RecoveryWarning.CONTAINER_TYPE,
         artifacts.WindowsEventLogMessageFileArtifact.CONTAINER_TYPE,
+        artifacts.WindowsEventLogMessageTableArtifact.CONTAINER_TYPE,
         artifacts.WindowsEventLogMessageStringArtifact.CONTAINER_TYPE,
         artifacts.WindowsWevtTemplateEvent.CONTAINER_TYPE,
     )
@@ -146,6 +147,7 @@ class TimelinedExtractionTaskMergeHelper(ExtractionTaskMergeHelper):
         warnings.RecoveryWarning.CONTAINER_TYPE,
         warnings.TimeliningWarning.CONTAINER_TYPE,
         artifacts.WindowsEventLogMessageFileArtifact.CONTAINER_TYPE,
+        artifacts.WindowsEventLogMessageTableArtifact.CONTAINER_TYPE,
         artifacts.WindowsEventLogMessageStringArtifact.CONTAINER_TYPE,
         artifacts.WindowsWevtTemplateEvent.CONTAINER_TYPE,
     )

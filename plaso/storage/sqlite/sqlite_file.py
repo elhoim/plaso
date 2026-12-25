@@ -248,111 +248,24 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
 
         return container
 
-    def _GetAttributeContainersWithFilter(
-        self,
-        container_type,
-        column_names=None,
-        filter_expression=None,
-        filter_parameters=None,
-        order_by=None,
-    ):
-        """Retrieves a specific type of stored attribute containers.
+    def _GetCachedSchemaColumns(self, container_type):
+        """Retrieves cached sorted column names and types for a container type.
 
         Args:
           container_type (str): attribute container type.
-          column_names (Optional[list[str]]): names of the columns to retrieve.
-          filter_expression (Optional[str]): SQL expression to filter results by.
-          filter_parameters (Optional[list[object]]): bound parameters for the
-              filter expression.
-          order_by (Optional[str]): name of a column to order the results by.
 
-        Yields:
-          AttributeContainer: attribute container.
+        Returns:
+          tuple[list[str], list[tuple[str, str]]]: sorted column names and
+              column name/data type pairs.
 
         Raises:
-          OSError: when there is an error querying the storage file.
+          OSError: if the attribute container type is not supported.
         """
         schema = self._GetAttributeContainerSchema(container_type)
         if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
-            yield from super()._GetAttributeContainersWithFilter(
-                container_type,
-                column_names=column_names,
-                filter_expression=filter_expression,
-                filter_parameters=filter_parameters,
-                order_by=order_by,
-            )
-            return
+            return super()._GetCachedSchemaColumns(container_type)
 
-        self._CommitWriteCache(container_type)
-        self._EnsureContainerTypeLoaded(container_type)
-
-        if self._attribute_container_sequence_numbers[container_type.lower()]:
-            if column_names is None:
-                column_names = ["_data"]
-
-            quoted_table_name = self._QuoteIdentifier(container_type)
-            quoted_column_names = [self._QuoteIdentifier(name) for name in column_names]
-            column_names_string = ", ".join(quoted_column_names)
-
-            query = (
-                f"SELECT _identifier, {column_names_string:s} "
-                f"FROM {quoted_table_name:s}"
-            )
-            if filter_expression:
-                query = " WHERE ".join([query, filter_expression])
-            if order_by:
-                quoted_order_by = self._QuoteIdentifier(order_by)
-                query = " ORDER BY ".join([query, quoted_order_by])
-
-            # Use a local cursor to prevent another query interrupting the generator.
-            cursor = self._connection.cursor()
-
-            try:
-                try:
-                    cursor.execute(query, filter_parameters or ())
-                except (
-                    sqlite3.DatabaseError,
-                    sqlite3.InterfaceError,
-                ) as exception:
-                    raise OSError(
-                        f"Unable to query storage file for container: "
-                        f"{container_type:s}"
-                    ) from exception
-
-                while True:
-                    if self._storage_profiler:
-                        self._storage_profiler.StartTiming("get_containers")
-
-                    try:
-                        row = cursor.fetchone()
-
-                    finally:
-                        if self._storage_profiler:
-                            self._storage_profiler.StopTiming("get_containers")
-
-                    if self._storage_profiler:
-                        self._storage_profiler.Sample(
-                            "get_containers", "read", container_type, 0, 0
-                        )
-
-                    if not row:
-                        break
-
-                    container = self._CreateAttributeContainerFromRow(
-                        container_type, column_names, row, 1
-                    )
-                    identifier = containers_interface.AttributeContainerIdentifier(
-                        name=container_type, sequence_number=row[0]
-                    )
-                    container.SetIdentifier(identifier)
-
-                    yield container
-
-            finally:
-                try:
-                    cursor.close()
-                except sqlite3.ProgrammingError:
-                    pass
+        return ["_data"], [("_data", "bytes")]
 
     def _GetSequenceNumberMetadataKey(self, container_type):
         """Retrieves the metadata key of the last assigned sequence number.
@@ -735,39 +648,37 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
           filter_expression (Optional[str]): expression to filter the resulting
               attribute containers by.
 
-        Returns:
-          generator(AttributeContainer): attribute container generator.
+        Yields:
+          AttributeContainer: attribute container.
 
         Raises:
           OSError: when there is an error querying the storage file.
           TypeError: if the filter expression is not supported.
         """
-        self._RaiseIfNotReadable()
-
         schema = self._GetAttributeContainerSchema(container_type)
         if schema and container_type != self._CONTAINER_TYPE_EVENT_DATA:
-            return super().GetAttributeContainers(
+            yield from super().GetAttributeContainers(
                 container_type, filter_expression=filter_expression
             )
+        else:
+            sql_filter_expression = None
+            filter_parameters = None
+            if filter_expression:
+                expression_ast = ast.parse(filter_expression, mode="eval")
+                if not isinstance(expression_ast.body, (ast.BoolOp, ast.Compare)):
+                    raise TypeError(expression_ast.body)
 
-        sql_filter_expression = None
-        filter_parameters = None
-        if filter_expression:
-            expression_ast = ast.parse(filter_expression, mode="eval")
-            if not isinstance(expression_ast.body, (ast.BoolOp, ast.Compare)):
-                raise TypeError(expression_ast.body)
+                filter_parameters = []
+                sql_filter_expression = self._ast_to_sql_helper.ConvertNode(
+                    expression_ast.body, parameters=filter_parameters
+                )
 
-            filter_parameters = []
-            sql_filter_expression = self._ast_to_sql_helper.ConvertNode(
-                expression_ast.body, parameters=filter_parameters
+            yield from self._GetAttributeContainersWithFilter(
+                container_type,
+                column_names=["_data"],
+                filter_expression=sql_filter_expression,
+                filter_parameters=filter_parameters,
             )
-
-        return self._GetAttributeContainersWithFilter(
-            container_type,
-            column_names=["_data"],
-            filter_expression=sql_filter_expression,
-            filter_parameters=filter_parameters,
-        )
 
     def GetSerializedAttributeContainers(
         self, container_type, column_names, number_of_rows
