@@ -56,13 +56,14 @@ class ShellItemsParser:
 
         return path.translate(self._path_escape_characters)
 
-    def _ParseShellItem(self, parser_mediator, shell_item):
+    def _ParseShellItem(self, parser_mediator, shell_item, recovered=False):
         """Parses a shell item.
 
         Args:
           parser_mediator (ParserMediator): mediates interactions between parsers
               and other components, such as storage and dfVFS.
           shell_item (pyfwsi.item): shell item.
+          recovered (Optional[bool]): True if the shell item was recovered.
         """
         path_segment = self._ParseShellItemPathSegment(shell_item)
         self._path_segments.append(path_segment)
@@ -105,13 +106,15 @@ class ShellItemsParser:
                         or event_data.creation_time
                         or event_data.modification_time
                     ):
-                        parser_mediator.ProduceEventData(event_data)
+                        parser_mediator.ProduceEventData(
+                            event_data, recovered=recovered
+                        )
 
                         number_of_event_data += 1
 
             # TODO: change to generate an event_data for each shell item.
             if not number_of_event_data and event_data.modification_time:
-                parser_mediator.ProduceEventData(event_data)
+                parser_mediator.ProduceEventData(event_data, recovered=recovered)
 
     def _ParseShellItemPathSegment(self, shell_item):
         """Parses a shell item path segment.
@@ -214,7 +217,12 @@ class ShellItemsParser:
         return self._path_segments[-1]
 
     def ParseByteStream(
-        self, parser_mediator, byte_stream, parent_path_segments=None, codepage="cp1252"
+        self,
+        parser_mediator,
+        byte_stream,
+        parent_path_segments=None,
+        codepage="cp1252",
+        recovered=False,
     ):
         """Parses the shell items from the byte stream.
 
@@ -225,6 +233,7 @@ class ShellItemsParser:
           parent_path_segments (Optional[list[str]]): parent shell item path
               segments.
           codepage (Optional[str]): byte stream codepage.
+          recovered (Optional[bool]): True if the shell items were recovered.
         """
         if parent_path_segments and isinstance(parent_path_segments, list):
             self._path_segments = list(parent_path_segments)
@@ -238,6 +247,6 @@ class ShellItemsParser:
             shell_item_list.copy_from_byte_stream(byte_stream, ascii_codepage=codepage)
 
             for shell_item in iter(shell_item_list.items):
-                self._ParseShellItem(parser_mediator, shell_item)
+                self._ParseShellItem(parser_mediator, shell_item, recovered=recovered)
         finally:
             parser_mediator.PopFromParserChain()
