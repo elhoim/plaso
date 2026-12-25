@@ -233,6 +233,7 @@ class PstealTool(
         )
         processing_group = argument_parser.add_argument_group("processing arguments")
 
+        self.AddPerformanceOptions(processing_group)
         self.AddProcessingOptions(processing_group)
 
         try:
@@ -335,6 +336,7 @@ class PstealTool(
 
         self._ParseStorageMediaOptions(options)
 
+        self._ParsePerformanceOptions(options)
         self._ParseProcessingOptions(options)
 
         self._storage_file_path = self.ParseStringOption(options, "storage_file")

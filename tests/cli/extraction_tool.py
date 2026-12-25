@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the extraction tool object."""
 
+import contextlib
+import io
 import os
 import sys
 import unittest
@@ -186,6 +188,33 @@ class ExtractionToolTest(test_lib.CLIToolTestCase):
     # pylint: disable=protected-access
 
     _PYTHON3_13_OR_LATER = sys.version_info[0:2] >= (3, 13)
+
+    if _PYTHON3_13_OR_LATER:
+        _EXPECTED_PERFORMANCE_OPTIONS = f"""\
+usage: extraction_tool_test.py [--buffer_size BUFFER_SIZE]
+                               [--queue_size QUEUE_SIZE]
+
+Test argument parser.
+
+{test_lib.ARGPARSE_OPTIONS:s}:
+  --buffer_size, --buffer-size, --bs BUFFER_SIZE
+                        WARNING: this option is deprecated and has no effect.
+  --queue_size, --queue-size QUEUE_SIZE
+                        WARNING: this option is deprecated and has no effect.
+"""
+    else:
+        _EXPECTED_PERFORMANCE_OPTIONS = f"""\
+usage: extraction_tool_test.py [--buffer_size BUFFER_SIZE]
+                               [--queue_size QUEUE_SIZE]
+
+Test argument parser.
+
+{test_lib.ARGPARSE_OPTIONS:s}:
+  --buffer_size BUFFER_SIZE, --buffer-size BUFFER_SIZE, --bs BUFFER_SIZE
+                        WARNING: this option is deprecated and has no effect.
+  --queue_size QUEUE_SIZE, --queue-size QUEUE_SIZE
+                        WARNING: this option is deprecated and has no effect.
+"""
 
     if resource is None:
         if _PYTHON3_13_OR_LATER:
@@ -484,6 +513,30 @@ Test argument parser.
         test_tool._ParseExtractionOptions(options)
         self.assertEqual(test_tool._preferred_time_zone, "CET")
 
+    def testParsePerformanceOptions(self):
+        """Tests the _ParsePerformanceOptions function."""
+        test_tool = extraction_tool.ExtractionTool()
+
+        options = test_lib.TestOptions()
+
+        test_tool._ParsePerformanceOptions(options)
+        self.assertFalse(test_tool._has_user_warning)
+
+        for name in ("buffer_size", "queue_size"):
+            test_tool = extraction_tool.ExtractionTool()
+
+            options = test_lib.TestOptions()
+            setattr(options, name, "300")
+
+            error_output = io.StringIO()
+            with contextlib.redirect_stderr(error_output):
+                test_tool._ParsePerformanceOptions(options)
+
+            self.assertTrue(test_tool._has_user_warning)
+            self.assertIn(
+                f"The --{name:s} option is deprecated", error_output.getvalue()
+            )
+
     def testParseProcessingOptions(self):
         """Tests the _ParseProcessingOptions function."""
         test_tool = extraction_tool.ExtractionTool()
@@ -516,6 +569,20 @@ Test argument parser.
 
         output = self._RunArgparseFormatHelp(argument_parser)
         self.assertEqual(output, self._EXPECTED_TIME_ZONE_OPTION)
+
+    def testAddPerformanceOptions(self):
+        """Tests the AddPerformanceOptions function."""
+        argument_parser = self._GetTestArgumentParser("extraction_tool_test.py")
+
+        test_tool = extraction_tool.ExtractionTool()
+        test_tool.AddPerformanceOptions(argument_parser)
+
+        output = self._RunArgparseFormatHelp(argument_parser)
+        self.assertEqual(output, self._EXPECTED_PERFORMANCE_OPTIONS)
+
+        options = argument_parser.parse_args(["--bs", "300", "--queue-size", "10"])
+        self.assertEqual(options.buffer_size, "300")
+        self.assertEqual(options.queue_size, "10")
 
     def testAddProcessingOptions(self):
         """Tests the AddProcessingOptions function."""
@@ -636,8 +703,8 @@ Test argument parser.
             with self.assertRaises(errors.BadConfigOption):
                 test_tool._GetExpandedParserFilterExpression(None)
 
-    def testParseExtractionPerformanceAndProcessingOptions(self):
-        """Tests error and branch paths in extraction/performance/processing options."""
+    def testParseExtractionAndProcessingOptions(self):
+        """Tests error and branch paths in extraction and processing options."""
         test_tool = extraction_tool.ExtractionTool()
 
         # Unknown timezone in _ParseExtractionOptions.

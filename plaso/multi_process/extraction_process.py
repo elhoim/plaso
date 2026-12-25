@@ -46,7 +46,6 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         """
         super().__init__(processing_configuration, **kwargs)
         self._abort = False
-        self._buffer_size = 0
         self._current_display_name = ""
         self._extraction_worker = None
         self._file_system_cache = []

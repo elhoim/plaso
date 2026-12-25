@@ -349,6 +349,24 @@ class ExtractionTool(
 
                 self._preferred_time_zone = time_zone_string
 
+    def _ParsePerformanceOptions(self, options):
+        """Parses the performance options.
+
+        The performance options are deprecated and have no effect.
+
+        Args:
+          options (argparse.Namespace): command line arguments.
+        """
+        if getattr(options, "buffer_size", None) is not None:
+            self._PrintUserWarning(
+                "The --buffer_size option is deprecated and has no effect."
+            )
+
+        if getattr(options, "queue_size", None) is not None:
+            self._PrintUserWarning(
+                "The --queue_size option is deprecated and has no effect."
+            )
+
     def _ParseProcessingOptions(self, options):
         """Parses the processing options.
 
@@ -704,6 +722,31 @@ class ExtractionTool(
                 "based on the source data where possible otherwise it will default "
                 'to UTC. Use "list" to see a list of available time zones.'
             ),
+        )
+
+    def AddPerformanceOptions(self, argument_group):
+        """Adds the performance options to the argument group.
+
+        Args:
+          argument_group (argparse._ArgumentGroup): argparse argument group.
+        """
+        argument_group.add_argument(
+            "--buffer_size",
+            "--buffer-size",
+            "--bs",
+            dest="buffer_size",
+            action="store",
+            default=None,
+            help="WARNING: this option is deprecated and has no effect.",
+        )
+
+        argument_group.add_argument(
+            "--queue_size",
+            "--queue-size",
+            dest="queue_size",
+            action="store",
+            default=None,
+            help="WARNING: this option is deprecated and has no effect.",
         )
 
     def AddProcessingOptions(self, argument_group):
