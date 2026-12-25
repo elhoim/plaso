@@ -872,7 +872,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         Args:
           storage_writer (StorageWriter): storage writer for a session storage.
           message (str): message of the warning.
-          path_spec (dfvfs.PathSpec): path specification.
+          path_spec (dfvfs.PathSpec): path specification or None if not available.
 
         Raises:
           RuntimeError: when storage writer is not set.
@@ -989,7 +989,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             # All exceptions need to be caught here to prevent the foreman
             # from being killed by an uncaught exception.
             except Exception as exception:  # pylint: disable=broad-except
-                path_spec = getattr(event_source, "path_spec", None) or "N/A"
+                path_spec = getattr(event_source, "path_spec", None)
                 warning_message = (
                     f"unable to process path specification with error: {exception!s}"
                 )
@@ -1019,7 +1019,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         for task in self._task_manager.GetFailedTasks():
             for path_spec in task.path_specs:
-                self._ProduceExtractionWarning(
+                self._TryProduceExtractionWarning(
                     storage_writer,
                     "Worker failed to process path specification",
                     path_spec,
@@ -1222,7 +1222,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         Args:
           storage_writer (StorageWriter): storage writer for a session storage.
           message (str): message of the warning.
-          path_spec (dfvfs.PathSpec): path specification.
+          path_spec (dfvfs.PathSpec): path specification or None if not available.
         """
         try:
             self._ProduceExtractionWarning(storage_writer, message, path_spec)

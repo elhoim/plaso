@@ -86,12 +86,8 @@ class TestFailingMergeExtractionMultiProcessEngine(
         if self._fail_extraction_warning:
             raise RuntimeError("Unable to produce extraction warning.")
 
-        # The task scheduler loop can pass "N/A" instead of a path specification,
-        # which cannot be stored.
-        if path_spec == "N/A":
-            path_spec = None
-
         super()._ProduceExtractionWarning(storage_writer, message, path_spec)
+
 
 @contextlib.contextmanager
 def _PatchAttribute(target, attribute_name, value):
@@ -1038,6 +1034,7 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         maximum_number_of_errors = test_engine._MAXIMUM_NUMBER_OF_CONSECUTIVE_ERRORS
         self.assertEqual(test_engine.number_of_merge_checks, maximum_number_of_errors)
         self.assertEqual(number_of_warnings, maximum_number_of_errors)
+        self.assertEqual(test_engine._processing_status.error_path_specs, [])
         self.assertTrue(test_engine._abort)
         self.assertTrue(test_engine._processing_status.aborted)
         self.assertEqual(statuses, [True])
@@ -1056,6 +1053,30 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         self.assertEqual(number_of_warnings, 0)
         self.assertTrue(test_engine._abort)
         self.assertTrue(test_engine._processing_status.aborted)
+
+    def testInternalProcessEventSourcesWithFailedTaskWarningError(self):
+        """Tests the _ProcessEventSources function with a failing task warning."""
+        # pylint: disable=protected-access
+        test_engine = TestFailingMergeExtractionMultiProcessEngine(
+            fail_extraction_warning=True
+        )
+
+        failed_task = tasks.Task()
+        failed_task.path_specs = [
+            path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location="/failed"
+            )
+        ]
+        with _PatchAttribute(
+            test_engine._task_manager, "GetFailedTasks", lambda: [failed_task]
+        ):
+            number_of_warnings = self._ProcessEventSourcesWithRepeatingError(
+                test_engine
+            )
+
+        self.assertEqual(number_of_warnings, 0)
+        self.assertTrue(test_engine._abort)
+        self.assertEqual(test_engine._status, definitions.STATUS_INDICATOR_IDLE)
 
     def testProcessSource(self):
         """Tests the PreprocessSource and ProcessSource functions."""
