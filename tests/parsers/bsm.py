@@ -1,12 +1,66 @@
 #!/usr/bin/env python3
 """Tests for Basic Security Module (BSM) file parser."""
 
+import io
 import unittest
 
 from plaso.lib import errors
 from plaso.parsers import bsm
 
 from tests.parsers import test_lib
+
+
+class TestUnreadableFileObject(io.BytesIO):
+    """File-like object with an unreadable range for testing."""
+
+    # Note: that the following functions do not follow the style guide
+    # because they are part of the file-like object interface.
+    # pylint: disable=invalid-name
+
+    def __init__(self, data, unreadable_offset):
+        """Initializes a file-like object with an unreadable range for testing.
+
+        Args:
+          data (bytes): data.
+          unreadable_offset (int): offset of the byte that cannot be read.
+        """
+        super().__init__(data)
+        self._unreadable_offset = unreadable_offset
+
+    def get_offset(self):
+        """Retrieves the current offset.
+
+        Returns:
+          int: current offset.
+        """
+        return self.tell()
+
+    def get_size(self):
+        """Retrieves the size of the data.
+
+        Returns:
+          int: size of the data.
+        """
+        return len(self.getvalue())
+
+    def read(self, size=-1):
+        """Reads data.
+
+        Args:
+          size (Optional[int]): number of bytes to read, where -1 represents all
+              remaining data.
+
+        Returns:
+          bytes: data.
+
+        Raises:
+          OSError: if the data includes the byte that cannot be read.
+        """
+        offset = self.tell()
+        data = super().read(size)
+        if offset <= self._unreadable_offset < offset + len(data):
+            raise OSError("unreadable data")
+        return data
 
 
 class MacOSBSMParserTest(test_lib.ParserTestCase):
@@ -172,6 +226,36 @@ class OpenBSMParserTest(test_lib.ParserTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseFileObjectWithUnreadableRecord(self):
+        """Tests the ParseFileObject function with an unreadable event record."""
+        # The header, return and trailer tokens are 18, 6 and 7 bytes in size.
+        record_data = b"".join(
+            [
+                b"\x14\x00\x00\x00\x1f",
+                b"\x0b\x00\x17\x00\x00\x5f\x5e\x10\x00\x00\x00\x00\x01",
+                b"\x27\x00\x00\x00\x00\x00",
+                b"\x13\xb1\x05\x00\x00\x00\x1f",
+            ]
+        )
+        self.assertEqual(len(record_data), 31)
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = TestUnreadableFileObject(record_data * 3, 31 + 20)
+
+        parser = bsm.BSMParser()
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
 
     def testParseFileObjectWithCorruptedRecord(self):
         """Tests the ParseFileObject function with a corrupted event record."""

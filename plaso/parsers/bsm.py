@@ -890,9 +890,14 @@ class BSMParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         # Tokens are small, hence the event record is read at once.
         record_data_offset = file_offset
         record_data_size = max(0, record_end_offset - record_data_offset)
-        record_data = file_object.read(
-            min(record_data_size, self._MAXIMUM_RECORD_DATA_SIZE)
-        )
+        try:
+            record_data = file_object.read(
+                min(record_data_size, self._MAXIMUM_RECORD_DATA_SIZE)
+            )
+        except OSError:
+            # Read the tokens separately, so that only an unreadable token raises.
+            record_data = b""
+
         while file_offset < record_end_offset:
             token_type, token_data, token_size = self._ParseTokenFromByteStream(
                 record_data, file_offset - record_data_offset
