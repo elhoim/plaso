@@ -2,6 +2,7 @@
 
 import ast
 import json
+import re
 import sqlite3
 import zlib
 
@@ -37,6 +38,11 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
     _CONTAINER_TYPE_EVENT = events.EventObject.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_DATA = events.EventData.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_TAG = events.EventTag.CONTAINER_TYPE
+
+    # Number of bytes of serialized event data that contain the event data type.
+    _EVENT_DATA_TYPE_PREFIX_SIZE = 384
+
+    _EVENT_DATA_TYPE_RE = re.compile(rb'"data_type": "([^"\\]*)"')
 
     def __init__(self):
         """Initializes a SQLite-based storage file."""
@@ -215,6 +221,62 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             return super()._GetCachedSchemaColumns(container_type)
 
         return ["_data"], [("_data", "bytes")]
+
+    def _GetSelectionFilterExpression(self, selection):
+        """Retrieves a SQL expression to only retrieve selected events.
+
+        Args:
+          selection (EventSelection): event selection.
+
+        Returns:
+          str: SQL expression.
+        """
+        filter_expressions = []
+        if selection.timestamp_descriptions:
+            self._connection.create_function(
+                "is_selected_description",
+                1,
+                selection.timestamp_descriptions.__contains__,
+            )
+            filter_expressions.append("is_selected_description(timestamp_desc)")
+
+        if 1 in selection.event_data:
+            self._connection.create_function(
+                "is_selected_event_data", 1, selection.event_data.__getitem__
+            )
+            # The event data identifier is stored as "event_data.{sequence_number}".
+            first_character = len(self._CONTAINER_TYPE_EVENT_DATA) + 2
+            filter_expressions.append(
+                f"is_selected_event_data(CAST(SUBSTR(_event_data_identifier, "
+                f"{first_character:d}) AS INTEGER) - 1)"
+            )
+
+        if selection.events and 1 in selection.events:
+            self._connection.create_function(
+                "is_selected_event", 1, selection.events.__getitem__
+            )
+            filter_expressions.append("is_selected_event(_identifier - 1)")
+
+        filter_expression = " OR ".join(filter_expressions) or "0"
+        return f"({filter_expression:s})"
+
+    def _GetTimeRangeFilterExpression(self, time_range):
+        """Retrieves a SQL expression to only retrieve events in a specific period.
+
+        Args:
+          time_range (TimeRange): time range.
+
+        Returns:
+          str: SQL expression, which is empty if the time range has no bounds.
+        """
+        filter_expressions = []
+        if time_range.start_timestamp:
+            filter_expressions.append(f"timestamp >= {time_range.start_timestamp:d}")
+
+        if time_range.end_timestamp:
+            filter_expressions.append(f"timestamp <= {time_range.end_timestamp:d}")
+
+        return " AND ".join(filter_expressions)
 
     def _ReadAndCheckStorageMetadata(self, check_readable_only=False):
         """Reads storage metadata and checks that the values are valid.
@@ -459,12 +521,41 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
                 filter_parameters=filter_parameters,
             )
 
-    def GetSortedEvents(self, time_range=None):
+    def GetNumberOfEventsInTimeRange(self, time_range):
+        """Retrieves the number of events that fall in a specific period.
+
+        Args:
+          time_range (TimeRange): time range.
+
+        Returns:
+          int: number of events.
+
+        Raises:
+          OSError: when there is an error querying the storage file.
+        """
+        query = f"SELECT COUNT(*) FROM {self._CONTAINER_TYPE_EVENT:s}"
+
+        filter_expression = self._GetTimeRangeFilterExpression(time_range)
+        if filter_expression:
+            query = f"{query:s} WHERE {filter_expression:s}"
+
+        self._CommitWriteCache(self._CONTAINER_TYPE_EVENT)
+
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(query)
+        except (sqlite3.InterfaceError, sqlite3.OperationalError) as exception:
+            raise OSError(f"Unable to query storage file with error: {exception!s}")
+
+        return cursor.fetchone()[0]
+
+    def GetSortedEvents(self, time_range=None, selection=None):
         """Retrieves the events in increasing chronological order.
 
         Args:
           time_range (Optional[TimeRange]): time range used to filter events that fall
               in a specific period.
+          selection (Optional[EventSelection]): selection of the events to retrieve.
 
         Returns:
           generator(EventObject): event generator.
@@ -472,22 +563,18 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         schema = self._GetAttributeContainerSchema(self._CONTAINER_TYPE_EVENT)
         column_names = sorted(schema.keys())
 
-        filter_expression = None
+        filter_expressions = []
         if time_range:
-            filter_expression = []
+            filter_expressions.append(self._GetTimeRangeFilterExpression(time_range))
+        if selection:
+            filter_expressions.append(self._GetSelectionFilterExpression(selection))
 
-            if time_range.start_timestamp:
-                filter_expression.append(f"timestamp >= {time_range.start_timestamp:d}")
-
-            if time_range.end_timestamp:
-                filter_expression.append(f"timestamp <= {time_range.end_timestamp:d}")
-
-            filter_expression = " AND ".join(filter_expression)
+        filter_expression = " AND ".join(filter(None, filter_expressions))
 
         return self._GetAttributeContainersWithFilter(
             self._CONTAINER_TYPE_EVENT,
             column_names=column_names,
-            filter_expression=filter_expression,
+            filter_expression=filter_expression or None,
             order_by="timestamp",
         )
 
@@ -552,6 +639,146 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             container.SetIdentifier(identifier)
 
             self._CacheAttributeContainerByIndex(container, row[0] - 1)
+
+    def SelectEventData(self, event_filters, first_index=0, number_of_indexes=None):
+        """Selects the event data of which events can match at least one filter.
+
+        The serialized event data is checked, without creating event data attribute
+        containers.
+
+        Args:
+          event_filters (list[EventObjectFilter|Filter]): event filters.
+          first_index (Optional[int]): index of the first event data to check.
+          number_of_indexes (Optional[int]): number of event data indexes to check or
+              None to check up to the last event data.
+
+        Returns:
+          bytearray: value per event data index, starting with the first index, which
+              is 0 if no event of the event data matches one of the event filters.
+
+        Raises:
+          OSError: when there is an error querying the storage file.
+        """
+        if number_of_indexes is None:
+            number_of_indexes = (
+                self.GetNumberOfAttributeContainers(self._CONTAINER_TYPE_EVENT_DATA)
+                - first_index
+            )
+        selection = bytearray(max(number_of_indexes, 0))
+        if not selection:
+            return selection
+
+        self._CommitWriteCache(self._CONTAINER_TYPE_EVENT_DATA)
+
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(
+                f"SELECT _identifier - 1, _data FROM "
+                f"{self._CONTAINER_TYPE_EVENT_DATA:s} WHERE _identifier > ? AND "
+                f"_identifier <= ?",
+                (first_index, first_index + number_of_indexes),
+            )
+        except (sqlite3.InterfaceError, sqlite3.OperationalError) as exception:
+            raise OSError(f"Unable to query storage file with error: {exception!s}")
+
+        is_compressed = self.compression_format == definitions.COMPRESSION_FORMAT_ZLIB
+
+        # The filters that can match per event data type.
+        filters_per_data_type = {}
+
+        for index, serialized_data in cursor:
+            if is_compressed:
+                decompressor = zlib.decompressobj()
+                prefix = decompressor.decompress(
+                    serialized_data, self._EVENT_DATA_TYPE_PREFIX_SIZE
+                )
+            else:
+                if isinstance(serialized_data, str):
+                    serialized_data = serialized_data.encode("utf-8")
+                prefix = serialized_data[: self._EVENT_DATA_TYPE_PREFIX_SIZE]
+
+            match = self._EVENT_DATA_TYPE_RE.search(prefix)
+            if not match:
+                # Have the event filters check the event data itself.
+                selection[index - first_index] = 1
+                continue
+
+            data_type = match.group(1)
+            data_type_filters = filters_per_data_type.get(data_type)
+            if data_type_filters is None:
+                data_type_string = data_type.decode("utf-8")
+                data_type_filters = [
+                    (event_filter, data_type_string)
+                    for event_filter in event_filters
+                    if event_filter.CanMatch(data_type_string)
+                ]
+                filters_per_data_type[data_type] = data_type_filters
+
+            if not data_type_filters:
+                continue
+
+            if is_compressed:
+                serialized_data = prefix + decompressor.decompress(
+                    decompressor.unconsumed_tail
+                )
+
+            for event_filter, data_type_string in data_type_filters:
+                if event_filter.CanMatch(data_type_string, serialized_data):
+                    selection[index - first_index] = 1
+                    break
+
+        return selection
+
+    def SelectTaggedEvents(self, event_filters):
+        """Selects the events with an event tag that can match at least one filter.
+
+        Args:
+          event_filters (list[EventObjectFilter|Filter]): event filters.
+
+        Returns:
+          bytearray: value per event index, which is 0 if the event has no event tag
+              with labels that can match one of the event filters.
+
+        Raises:
+          OSError: when there is an error querying the storage file.
+        """
+        selection = bytearray(
+            self.GetNumberOfAttributeContainers(self._CONTAINER_TYPE_EVENT)
+        )
+        if not self.HasAttributeContainers(self._CONTAINER_TYPE_EVENT_TAG):
+            return selection
+
+        self._CommitWriteCache(self._CONTAINER_TYPE_EVENT_TAG)
+
+        # The event identifier is stored as "event.{sequence_number}".
+        first_character = len(self._CONTAINER_TYPE_EVENT) + 2
+
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(
+                f"SELECT CAST(SUBSTR(_event_identifier, {first_character:d}) AS "
+                f"INTEGER) - 1, labels FROM {self._CONTAINER_TYPE_EVENT_TAG:s}"
+            )
+        except (sqlite3.InterfaceError, sqlite3.OperationalError) as exception:
+            raise OSError(f"Unable to query storage file with error: {exception!s}")
+
+        # Many event tags have the same labels.
+        can_match_per_labels = {}
+
+        for index, serialized_labels in cursor:
+            can_match = can_match_per_labels.get(serialized_labels)
+            if can_match is None:
+                labels = json.loads(serialized_labels) if serialized_labels else []
+                can_match = any(
+                    event_filter.CanMatchLabels(labels)
+                    for event_filter in event_filters
+                )
+                can_match_per_labels[serialized_labels] = can_match
+
+            if can_match:
+                selection[index] = 1
+
+        return selection
 
     def SetSerializersProfiler(self, serializers_profiler):
         """Sets the serializers profiler.

@@ -14,7 +14,9 @@ from acstore.containers import interface as containers_interface
 from plaso.containers import events
 from plaso.engine import configurations
 from plaso.engine import profilers
+from plaso.filters import event_filter
 from plaso.lib import definitions
+from plaso.storage import event_selection
 from plaso.storage import time_range as storage_time_range
 from plaso.storage.sqlite import sqlite_file
 
@@ -54,6 +56,31 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
     """Tests for the SQLite-based storage file object."""
 
     # pylint: disable=protected-access
+
+    def _CreateTestStore(
+        self, path, compression_format=definitions.COMPRESSION_FORMAT_ZLIB
+    ):
+        """Creates a store with the test events.
+
+        Args:
+          path (str): path of the store.
+          compression_format (Optional[str]): compression format.
+        """
+        test_store = sqlite_file.SQLiteStorageFile()
+        test_store.compression_format = compression_format
+        test_store.Open(path=path, read_only=False)
+
+        try:
+            for event, event_data, _ in containers_test_lib.CreateEventsFromValues(
+                self._TEST_EVENTS
+            ):
+                test_store.AddAttributeContainer(event_data)
+
+                event.SetEventDataIdentifier(event_data.GetIdentifier())
+                test_store.AddAttributeContainer(event)
+
+        finally:
+            test_store.Close()
 
     def testInitialization(self):
         """Tests the __init__ function."""
@@ -990,6 +1017,56 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             finally:
                 test_store.Close()
 
+    def testGetSortedEventsWithSelection(self):
+        """Tests the GetSortedEvents function with an event selection."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            self._CreateTestStore(test_path)
+
+            test_store = sqlite_file.SQLiteStorageFile()
+            test_store.Open(path=test_path)
+
+            try:
+                # The events are not stored in chronological order.
+                test_events = list(
+                    test_store.GetSortedEvents(
+                        selection=event_selection.EventSelection(b"\x01\x00\x01\x01")
+                    )
+                )
+                identifiers = [
+                    event.GetEventDataIdentifier().sequence_number
+                    for event in test_events
+                ]
+                self.assertEqual(identifiers, [4, 3, 1])
+
+                time_range = storage_time_range.TimeRange(
+                    1334940286000000, 1334961526929596
+                )
+                test_events = list(
+                    test_store.GetSortedEvents(
+                        selection=event_selection.EventSelection(b"\x01\x00\x00\x01"),
+                        time_range=time_range,
+                    )
+                )
+                self.assertEqual(len(test_events), 1)
+
+                test_events = list(
+                    test_store.GetSortedEvents(
+                        selection=event_selection.EventSelection(bytearray(4))
+                    )
+                )
+                self.assertEqual(test_events, [])
+
+                selection = event_selection.EventSelection(
+                    b"\x00\x01\x00\x00",
+                    timestamp_descriptions={definitions.TIME_DESCRIPTION_WRITTEN},
+                )
+                test_events = list(test_store.GetSortedEvents(selection=selection))
+                self.assertEqual(len(test_events), 4)
+
+            finally:
+                test_store.Close()
+
     def testHasAttributeContainers(self):
         """Tests the HasAttributeContainers function."""
         event_data_stream = events.EventDataStream()
@@ -1129,6 +1206,106 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             v2_test_store_ro = _TestSQLiteStorageFileV20221023()
             v2_test_store_ro.Open(path=v1_storage_path, read_only=True)
             v2_test_store_ro.Close()
+
+    def testSelectEventData(self):
+        """Tests the SelectEventData function."""
+        test_filter1 = event_filter.EventObjectFilter()
+        test_filter1.CompileFilter('key_path contains "evilempire"')
+
+        test_filter2 = event_filter.EventObjectFilter()
+        test_filter2.CompileFilter('data_type is "syslog:line" and offset is 12')
+
+        test_filter3 = event_filter.EventObjectFilter()
+        test_filter3.CompileFilter('data_type is "bogus"')
+
+        for compression_format in definitions.COMPRESSION_FORMATS:
+            with shared_test_lib.TempDirectory() as temp_directory:
+                test_path = os.path.join(temp_directory, "plaso.sqlite")
+                self._CreateTestStore(test_path, compression_format=compression_format)
+
+                test_store = sqlite_file.SQLiteStorageFile()
+                test_store.Open(path=test_path)
+
+                try:
+                    selection = test_store.SelectEventData([test_filter1])
+                    self.assertEqual(selection, b"\x00\x01\x00\x00")
+
+                    selection = test_store.SelectEventData([test_filter1, test_filter2])
+                    self.assertEqual(selection, b"\x00\x01\x00\x01")
+
+                    selection = test_store.SelectEventData([test_filter3])
+                    self.assertEqual(selection, b"\x00\x00\x00\x00")
+
+                    selection = test_store.SelectEventData(
+                        [test_filter1], first_index=1, number_of_indexes=2
+                    )
+                    self.assertEqual(selection, b"\x01\x00")
+
+                    selection = test_store.SelectEventData(
+                        [test_filter1], first_index=4
+                    )
+                    self.assertEqual(selection, b"")
+
+                finally:
+                    test_store.Close()
+
+        # Test with event data without a data type.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            test_store = sqlite_file.SQLiteStorageFile()
+            test_store.Open(path=test_path, read_only=False)
+
+            try:
+                test_store.AddAttributeContainer(events.EventData())
+
+                selection = test_store.SelectEventData([test_filter3])
+                self.assertEqual(selection, b"\x01")
+
+            finally:
+                test_store.Close()
+
+    def testSelectTaggedEvents(self):
+        """Tests the SelectTaggedEvents function."""
+        test_filter = event_filter.EventObjectFilter()
+        test_filter.CompileFilter('tag contains "test_label"')
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            self._CreateTestStore(test_path)
+
+            test_store = sqlite_file.SQLiteStorageFile()
+            test_store.Open(path=test_path, read_only=False)
+
+            try:
+                selection = test_store.SelectTaggedEvents([test_filter])
+                self.assertEqual(selection, b"\x00\x00\x00\x00")
+
+                test_events = list(test_store.GetSortedEvents())
+                for index, label in (
+                    (0, "test_label"),
+                    (1, "other"),
+                    (2, "test_label"),
+                ):
+                    event_tag = events.EventTag()
+                    event_tag.SetEventIdentifier(test_events[index].GetIdentifier())
+                    event_tag.AddLabel(label)
+                    test_store.AddAttributeContainer(event_tag)
+
+                # The events are not stored in chronological order.
+                selection = test_store.SelectTaggedEvents([test_filter])
+                self.assertEqual(selection, b"\x01\x00\x00\x01")
+
+                selection = event_selection.EventSelection(
+                    bytearray(4), events=selection
+                )
+                selected_events = list(test_store.GetSortedEvents(selection=selection))
+                identifiers = [
+                    event.GetIdentifier().sequence_number for event in selected_events
+                ]
+                self.assertEqual(identifiers, [4, 1])
+
+            finally:
+                test_store.Close()
 
 
 if __name__ == "__main__":
