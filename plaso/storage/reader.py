@@ -271,6 +271,20 @@ class StorageReader:
             event_filters, first_index=first_index, number_of_indexes=number_of_indexes
         )
 
+    def SelectTaggedEvents(self, event_filters):
+        """Selects the events with an event tag that can match at least one filter.
+
+        Note that this is only supported if SUPPORTS_EVENT_SELECTION is True.
+
+        Args:
+          event_filters (list[EventObjectFilter|Filter]): event filters.
+
+        Returns:
+          bytearray: value per event index, which is 0 if the event has no event tag
+              with labels that can match one of the event filters.
+        """
+        return self._store.SelectTaggedEvents(event_filters)
+
     def SetSerializersProfiler(self, serializers_profiler):
         """Sets the serializers profiler.
 

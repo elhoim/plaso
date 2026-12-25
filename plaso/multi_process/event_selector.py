@@ -167,22 +167,32 @@ class EventSelector:
                 return None
 
         event_data_filters = []
+        event_tag_filters = []
         timestamp_descriptions = set()
 
         for event_filter in self._event_filters:
-            # Determine if the event filter does not depend on the event data.
+            # Determine if the event filter depends on the event data, otherwise if it
+            # depends on the timestamp description or the event tag.
+            filter_timestamp_descriptions = event_filter.GetTimestampDescriptions()
+
             if not event_filter.CanMatch("", b"{}"):
                 event_data_filters.append(event_filter)
-            else:
-                filter_timestamp_descriptions = event_filter.GetTimestampDescriptions()
-                if filter_timestamp_descriptions is None:
-                    return None
-
+            elif filter_timestamp_descriptions is not None:
                 timestamp_descriptions.update(filter_timestamp_descriptions)
+            elif not event_filter.CanMatchLabels(None):
+                event_tag_filters.append(event_filter)
+            else:
+                return None
 
         selected_event_data = self._SelectEventDataOfStorage(
             storage_reader, event_data_filters
         )
+        selected_events = None
+        if event_tag_filters:
+            selected_events = storage_reader.SelectTaggedEvents(event_tag_filters)
+
         return event_selection.EventSelection(
-            selected_event_data, timestamp_descriptions=timestamp_descriptions
+            selected_event_data,
+            events=selected_events,
+            timestamp_descriptions=timestamp_descriptions,
         )

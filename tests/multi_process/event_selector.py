@@ -144,6 +144,17 @@ class EventSelectorTest(shared_test_lib.BaseTestCase):
                 self.assertEqual(selection.event_data, bytearray(50))
                 self.assertEqual(selection.timestamp_descriptions, {"Creation Time"})
 
+                self.assertIsNone(selection.events)
+
+                # Test with an event filter that depends on the event tag.
+                test_filter5 = event_filter.EventObjectFilter()
+                test_filter5.CompileFilter('tag contains "label"')
+
+                selector = TestEventSelector([test_filter5])
+                selection = selector.Select(storage_reader)
+                self.assertEqual(selection.event_data, bytearray(50))
+                self.assertEqual(selection.events, bytearray(50))
+
                 # Test with an event filter that depends on the event data or on the
                 # timestamp description.
                 test_filter6 = event_filter.EventObjectFilter()

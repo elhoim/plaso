@@ -117,6 +117,25 @@ class EventObjectFilterTest(test_lib.FilterTestCase):
 
         self.assertGreater(number_of_matches, 35)
 
+    def testCanMatchLabels(self):
+        """Tests the CanMatchLabels function."""
+        test_filter = event_filter.EventObjectFilter()
+        self.assertTrue(test_filter.CanMatchLabels(None))
+
+        for filter_expression, expected_results in (
+            ('tag contains "a"', (False, True, False)),
+            ('tag not contains "a"', (True, False, True)),
+            ('tag contains "a" and data_type is "test:a"', (False, True, False)),
+            ('tag contains "a" or tag contains "b"', (False, True, True)),
+            ('tag contains "a" or data_type is "test:a"', (True, True, True)),
+            ('data_type is "test:a"', (True, True, True)),
+        ):
+            test_filter.CompileFilter(filter_expression)
+            results = tuple(
+                test_filter.CanMatchLabels(labels) for labels in (None, ["a"], ["b"])
+            )
+            self.assertEqual(results, expected_results, filter_expression)
+
     def testCompilerFilter(self):
         """Tests the CompileFilter function."""
         test_filter = event_filter.EventObjectFilter()

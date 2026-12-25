@@ -72,6 +72,20 @@ class Filter:
         """
         return True
 
+    # pylint: disable=unused-argument
+    def CanMatchLabels(self, labels):
+        """Determines if events with specific event tag labels can match the filter.
+
+        Args:
+          labels (list[str]): labels of the event tag or None if the event has no
+              event tag.
+
+        Returns:
+          bool: False if no event with the labels matches the filter, True if an event
+              could match.
+        """
+        return True
+
     def GetAlternatives(self):
         """Retrieves the filters of which at least one matches if this filter matches.
 
@@ -135,6 +149,19 @@ class AndFilter(Filter):
         return all(
             sub_filter.CanMatch(data_type, serialized_data) for sub_filter in self.args
         )
+
+    def CanMatchLabels(self, labels):
+        """Determines if events with specific event tag labels can match the filter.
+
+        Args:
+          labels (list[str]): labels of the event tag or None if the event has no
+              event tag.
+
+        Returns:
+          bool: False if no event with the labels matches the filter, True if an event
+              could match.
+        """
+        return all(sub_filter.CanMatchLabels(labels) for sub_filter in self.args)
 
     def GetTimestampBounds(self):
         """Retrieves the bounds of the timestamps of the events that can match.
@@ -210,6 +237,21 @@ class OrFilter(Filter):
         """
         return not self.args or any(
             sub_filter.CanMatch(data_type, serialized_data) for sub_filter in self.args
+        )
+
+    def CanMatchLabels(self, labels):
+        """Determines if events with specific event tag labels can match the filter.
+
+        Args:
+          labels (list[str]): labels of the event tag or None if the event has no
+              event tag.
+
+        Returns:
+          bool: False if no event with the labels matches the filter, True if an event
+              could match.
+        """
+        return not self.args or any(
+            sub_filter.CanMatchLabels(labels) for sub_filter in self.args
         )
 
     def GetAlternatives(self):
@@ -550,6 +592,25 @@ class GenericBinaryOperator(BinaryOperator):
             upper_bound = timestamp + 1
 
         return lower_bound, upper_bound
+
+    def CanMatchLabels(self, labels):
+        """Determines if events with specific event tag labels can match the filter.
+
+        Args:
+          labels (list[str]): labels of the event tag or None if the event has no
+              event tag.
+
+        Returns:
+          bool: False if no event with the labels matches the filter, True if an event
+              could match.
+        """
+        if self.left_operand != "tag":
+            return True
+
+        if labels is None:
+            return not self._bool_value
+
+        return self._CompareValue(labels, self.right_operand) == self._bool_value
 
     def FlipBool(self):
         """Negates the internal boolean value attribute."""

@@ -220,6 +220,12 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
                 f"{first_character:d}) AS INTEGER) - 1)"
             )
 
+        if selection.events and 1 in selection.events:
+            self._connection.create_function(
+                "is_selected_event", 1, selection.events.__getitem__
+            )
+            filter_expressions.append("is_selected_event(_identifier - 1)")
+
         filter_expression = " OR ".join(filter_expressions) or "0"
         return f"({filter_expression:s})"
 
@@ -680,6 +686,57 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
                 if event_filter.CanMatch(data_type_string, serialized_data):
                     selection[index - first_index] = 1
                     break
+
+        return selection
+
+    def SelectTaggedEvents(self, event_filters):
+        """Selects the events with an event tag that can match at least one filter.
+
+        Args:
+          event_filters (list[EventObjectFilter|Filter]): event filters.
+
+        Returns:
+          bytearray: value per event index, which is 0 if the event has no event tag
+              with labels that can match one of the event filters.
+
+        Raises:
+          OSError: when there is an error querying the storage file.
+        """
+        selection = bytearray(
+            self.GetNumberOfAttributeContainers(self._CONTAINER_TYPE_EVENT)
+        )
+        if not self.HasAttributeContainers(self._CONTAINER_TYPE_EVENT_TAG):
+            return selection
+
+        self._CommitWriteCache(self._CONTAINER_TYPE_EVENT_TAG)
+
+        # The event identifier is stored as "event.{sequence_number}".
+        first_character = len(self._CONTAINER_TYPE_EVENT) + 2
+
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(
+                f"SELECT CAST(SUBSTR(_event_identifier, {first_character:d}) AS "
+                f"INTEGER) - 1, labels FROM {self._CONTAINER_TYPE_EVENT_TAG:s}"
+            )
+        except (sqlite3.InterfaceError, sqlite3.OperationalError) as exception:
+            raise OSError(f"Unable to query storage file with error: {exception!s}")
+
+        # Many event tags have the same labels.
+        can_match_per_labels = {}
+
+        for index, serialized_labels in cursor:
+            can_match = can_match_per_labels.get(serialized_labels)
+            if can_match is None:
+                labels = json.loads(serialized_labels) if serialized_labels else []
+                can_match = any(
+                    event_filter.CanMatchLabels(labels)
+                    for event_filter in event_filters
+                )
+                can_match_per_labels[serialized_labels] = can_match
+
+            if can_match:
+                selection[index] = 1
 
         return selection
 

@@ -1163,6 +1163,49 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             finally:
                 test_store.Close()
 
+    def testSelectTaggedEvents(self):
+        """Tests the SelectTaggedEvents function."""
+        test_filter = event_filter.EventObjectFilter()
+        test_filter.CompileFilter('tag contains "test_label"')
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            self._CreateTestStore(test_path)
+
+            test_store = sqlite_file.SQLiteStorageFile()
+            test_store.Open(path=test_path, read_only=False)
+
+            try:
+                selection = test_store.SelectTaggedEvents([test_filter])
+                self.assertEqual(selection, b"\x00\x00\x00\x00")
+
+                test_events = list(test_store.GetSortedEvents())
+                for index, label in (
+                    (0, "test_label"),
+                    (1, "other"),
+                    (2, "test_label"),
+                ):
+                    event_tag = events.EventTag()
+                    event_tag.SetEventIdentifier(test_events[index].GetIdentifier())
+                    event_tag.AddLabel(label)
+                    test_store.AddAttributeContainer(event_tag)
+
+                # The events are not stored in chronological order.
+                selection = test_store.SelectTaggedEvents([test_filter])
+                self.assertEqual(selection, b"\x01\x00\x00\x01")
+
+                selection = event_selection.EventSelection(
+                    bytearray(4), events=selection
+                )
+                selected_events = list(test_store.GetSortedEvents(selection=selection))
+                identifiers = [
+                    event.GetIdentifier().sequence_number for event in selected_events
+                ]
+                self.assertEqual(identifiers, [4, 1])
+
+            finally:
+                test_store.Close()
+
 
 if __name__ == "__main__":
     unittest.main()
