@@ -679,6 +679,17 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 )
                 self.assertEqual(number_of_containers, 1)
 
+                # Test that writing event data does not add it to the read cache.
+                container = test_store._GetCachedAttributeContainer(
+                    event_data.CONTAINER_TYPE, 0
+                )
+                self.assertIsNone(container)
+
+                container = test_store.GetAttributeContainerByIndex(
+                    event_data.CONTAINER_TYPE, 0
+                )
+                self.assertEqual(container.data_type, "test:event")
+
             finally:
                 test_store.compression_format = definitions.COMPRESSION_FORMAT_ZLIB
                 test_store.Close()
