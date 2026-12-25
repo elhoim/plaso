@@ -1445,9 +1445,19 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
                     lambda unused_task: task3,
                 ),
                 _PatchAttribute(test_engine, "_GetMergeTaskStorage", _RaiseBadFile),
+                _PatchAttribute(
+                    test_engine,
+                    "_RemoveMergeTaskStorage",
+                    lambda unused_fmt, unused_task: None,
+                ),
             ):
-                with self.assertRaises(AttributeError):
-                    test_engine._MergeTaskStorage(storage_writer, session.identifier)
+                has_merged = test_engine._MergeTaskStorage(
+                    storage_writer, session.identifier
+                )
+
+            self.assertTrue(has_merged)
+            self.assertIsNone(test_engine._merge_task)
+            self.assertIsNone(test_engine._task_merge_helper)
         finally:
             storage_writer.Close()
 
