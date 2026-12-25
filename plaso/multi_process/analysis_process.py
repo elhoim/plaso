@@ -18,6 +18,9 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
     # by the foreman process.
     _FOREMAN_STATUS_WAIT = 5 * 60
 
+    # Maximum number of different event processing errors to store as warnings.
+    _MAXIMUM_NUMBER_OF_EVENT_WARNINGS = 100
+
     def __init__(
         self,
         event_queue,
@@ -50,6 +53,7 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
         self._data_location = data_location
         self._event_filter_expression = event_filter_expression
         self._event_queue = event_queue
+        self._event_warning_messages = set()
         self._foreman_status_wait_event = None
         self._number_of_consumed_events = 0
         self._status = definitions.STATUS_INDICATOR_INITIALIZED
@@ -266,9 +270,19 @@ class AnalysisProcess(task_process.MultiProcessTaskProcess):
         except Exception as exception:  # pylint: disable=broad-except
             message = (
                 "Unhandled exception while processing event with error: "
-                f"{exception!s}"
+                f"{exception!r}"
             )
-            mediator.ProduceAnalysisWarning(message, self._analysis_plugin.plugin_name)
+            # Prevent a plugin that fails on every event from filling the storage
+            # with warnings.
+            if (
+                message not in self._event_warning_messages
+                and len(self._event_warning_messages)
+                < self._MAXIMUM_NUMBER_OF_EVENT_WARNINGS
+            ):
+                self._event_warning_messages.add(message)
+                mediator.ProduceAnalysisWarning(
+                    message, self._analysis_plugin.plugin_name
+                )
 
             logger.debug(message, exc_info=True)
 

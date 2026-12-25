@@ -66,9 +66,18 @@ class TestAnalysisPlugin(analysis_interface.AnalysisPlugin):
 
 
 class TestFailingAnalysisPlugin(TestAnalysisPlugin):
-    """Analysis plugin that fails to examine events for testing."""
+    """Analysis plugin that fails to examine events for testing.
+
+    Attributes:
+      error_message (str): message of the error that is raised.
+    """
 
     NAME = "test_failing_plugin"
+
+    def __init__(self):
+        """Initializes an analysis plugin for testing."""
+        super().__init__()
+        self.error_message = "Unable to examine event."
 
     def ExamineEvent(self, mediator, event, event_data, event_data_stream):
         """Analyzes an event.
@@ -83,7 +92,7 @@ class TestFailingAnalysisPlugin(TestAnalysisPlugin):
         Raises:
           RuntimeError: always.
         """
-        raise RuntimeError("Unable to examine event.")
+        raise RuntimeError(self.error_message)
 
 
 class TestEventQueue(plaso_queue.Queue):
@@ -320,9 +329,29 @@ class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
                 warnings[0].message,
                 (
                     "Unhandled exception while processing event with error: "
-                    "Unable to examine event."
+                    "RuntimeError('Unable to examine event.')"
                 ),
             )
+
+            # Test that the same error is only stored once.
+            test_process._ProcessEventTriple(test_mediator, event_triple)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "analysis_warning"
+            )
+            self.assertEqual(number_of_warnings, 1)
+
+            # Test that the number of different errors that are stored is limited.
+            maximum_number_of_warnings = test_process._MAXIMUM_NUMBER_OF_EVENT_WARNINGS
+
+            for index in range(maximum_number_of_warnings + 5):
+                analysis_plugin.error_message = f"Unable to examine event: {index:d}"
+                test_process._ProcessEventTriple(test_mediator, event_triple)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "analysis_warning"
+            )
+            self.assertEqual(number_of_warnings, maximum_number_of_warnings)
 
         storage_writer.Close()
 
