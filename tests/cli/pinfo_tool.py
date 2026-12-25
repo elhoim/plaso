@@ -918,6 +918,38 @@ Storage files are different.
             output,
         )
 
+    def testPrintSourcesOverview(self):
+        """Tests the _PrintSourcesOverview function."""
+        test_file_path = self._GetTestFilePath(["pinfo_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = pinfo_tool.PinfoTool(output_writer=output_writer)
+        test_tool._output_format = "text"
+
+        storage_reader = test_tool._GetStorageReader(test_file_path)
+        try:
+            number_of_event_sources = len(
+                list(storage_reader.GetAttributeContainers("event_source"))
+            )
+            self.assertGreater(number_of_event_sources, 0)
+
+            test_tool._sections = "all"
+            test_tool._PrintSourcesOverview(storage_reader)
+
+            output = output_writer.ReadOutput()
+            self.assertIn(f"Total : {number_of_event_sources:d}\n", output)
+
+            test_tool._sections = "sources"
+            test_tool._PrintSourcesOverview(storage_reader)
+
+            output = output_writer.ReadOutput()
+            self.assertIn("0 : type: ", output)
+            self.assertNotIn("Total : ", output)
+
+        finally:
+            storage_reader.Close()
+
     def testPrintCounterDifferences(self):
         """Tests the _PrintCounterDifferences function."""
         path_spec_key = (
