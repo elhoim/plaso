@@ -1590,6 +1590,45 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessAnacronUnsupportedExitStatus(self):
+        """Tests the Process function with an unsupported anacron exit status."""
+        plugin = syslog.TraditionalSyslogTextPlugin()
+
+        data = (
+            b"Jan 22 07:54:32 myhostname anacron[1588]: Job `cron.daily' started\n"
+            b"Jan 22 07:54:33 myhostname anacron[1588]: Job `cron.daily' terminated "
+            b"(exit status: " + b"1" * 5000 + b")\n"
+            b"Jan 22 07:54:34 myhostname client[30840]: starting up\n"
+        )
+
+        storage_writer = self._ProcessByteStream(plugin, data)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 3)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "data_type": "syslog:anacron:job_end",
+            "exit_status": None,
+            "job_identifier": "cron.daily",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "syslog:line",
+            "message_body": "starting up",
+            "reporter": "client",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.CheckEventData(event_data, expected_event_values)
+
 
 if __name__ == "__main__":
     unittest.main()
