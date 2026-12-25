@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the parsers mediator."""
 
+import os
 import unittest
 
 from dfdatetime import time_elements as dfdatetime_time_elements
@@ -12,8 +13,10 @@ from dfvfs.resolver import resolver as path_spec_resolver
 from plaso.containers import event_sources
 from plaso.containers import events
 from plaso.engine import timeliner
+from plaso.lib import definitions
 from plaso.parsers import mediator
 from plaso.storage.fake import writer as fake_writer
+from plaso.storage.sqlite import writer as sqlite_writer
 
 from tests import test_lib as shared_test_lib
 from tests.parsers import test_lib
@@ -442,6 +445,67 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
             "timelining_warning"
         )
         self.assertEqual(number_of_warnings, 0)
+
+    def testTimelineDateLessEventDataWithReadError(self):
+        """Tests the TimelineDateLessEventData function with a read error."""
+        parser_mediator = mediator.ParserMediator()
+        parser_mediator.SetEventDataTimeliner(
+            timeliner.EventDataTimeliner(data_location=shared_test_lib.TEST_DATA_PATH)
+        )
+        storage_writer = sqlite_writer.SQLiteStorageWriter(
+            storage_type=definitions.STORAGE_TYPE_TASK
+        )
+        with shared_test_lib.TempDirectory() as temp_directory:
+            storage_writer.Open(path=os.path.join(temp_directory, "task.plaso"))
+            try:
+                parser_mediator.SetStorageWriter(storage_writer)
+
+                for location in ("/test1.log", "/test2.log"):
+                    event_data_stream = events.EventDataStream()
+                    event_data_stream.path_spec = path_spec_factory.Factory.NewPathSpec(
+                        dfvfs_definitions.TYPE_INDICATOR_FAKE, location=location
+                    )
+                    parser_mediator.ProduceEventDataStream(event_data_stream)
+
+                    for seconds in (1, 2, 3):
+                        event_data = events.EventData(data_type="test:fs:stat")
+                        event_data.access_time = dfdatetime_time_elements.TimeElements(
+                            is_delta=True, time_elements_tuple=(0, 8, 12, 0, 0, seconds)
+                        )
+                        parser_mediator.ProduceEventData(event_data)
+
+                    date_less_log_helper = events.DateLessLogHelper()
+                    date_less_log_helper.earliest_date = (2012, 3, 30)
+                    date_less_log_helper.last_relative_date = (0, 0, 0)
+                    parser_mediator.AddDateLessLogHelper(date_less_log_helper)
+
+                # Corrupt the first event data of the second file and the last.
+                storage_writer._store._CommitWriteCache("event_data")
+                storage_writer._store._cursor.execute(
+                    "UPDATE event_data SET _data = 'corrupt' "
+                    "WHERE _identifier IN (4, 6)"
+                )
+                parser_mediator.TimelineDateLessEventData()
+
+                event_data_identifiers = [
+                    event.GetEventDataIdentifier().sequence_number
+                    for event in storage_writer.GetAttributeContainers("event")
+                ]
+                extraction_warnings = list(
+                    storage_writer.GetAttributeContainers("extraction_warning")
+                )
+            finally:
+                storage_writer.Close()
+
+        # The events of the other event data are kept.
+        self.assertEqual(event_data_identifiers, [1, 2, 3, 5])
+
+        self.assertEqual(len(extraction_warnings), 2)
+        for warning in extraction_warnings:
+            self.assertTrue(
+                warning.message.startswith("unable to read event data to timeline")
+            )
+            self.assertEqual(warning.path_spec.location, "/test2.log")
 
 
 if __name__ == "__main__":

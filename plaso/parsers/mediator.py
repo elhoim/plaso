@@ -1,5 +1,6 @@
 """The parser mediator."""
 
+import bisect
 import datetime
 import time
 
@@ -56,6 +57,7 @@ class ParserMediator:
         self._event_data_stream = None
         self._event_data_stream_hash_attributes = None
         self._event_data_stream_identifier = None
+        self._event_data_streams = []
         self._event_data_timeliner = None
         self._extract_winevt_resources = True
         self._extract_winreg_binary_values = False
@@ -207,6 +209,23 @@ class ParserMediator:
 
         return self._environment_variables_per_path_spec.get(path_spec.parent)
 
+    def _GetEventDataStreamBySequenceNumber(self, sequence_number):
+        """Retrieves the event data stream of produced event data.
+
+        Args:
+          sequence_number (int): sequence number of the event data.
+
+        Returns:
+          EventDataStream: event data stream or None if not available.
+        """
+        index = bisect.bisect_right(
+            self._event_data_streams, sequence_number, key=lambda values: values[0]
+        )
+        if index == 0:
+            return None
+
+        return self._event_data_streams[index - 1][1]
+
     def _TimelineEventData(self, event_data, event_data_stream):
         """Generates events from event data.
 
@@ -227,6 +246,48 @@ class ParserMediator:
                 f"unable to timeline event data with error: {exception!s}",
                 path_spec=getattr(event_data_stream, "path_spec", None),
             )
+
+    def _TimelineStoredEventData(self, sequence_number, filter_expression=None):
+        """Generates events from stored event data without a full date.
+
+        Args:
+          sequence_number (int): sequence number of the first event data to read.
+          filter_expression (Optional[str]): expression to filter the event data by.
+
+        Returns:
+          int: sequence number of the event data after the last one that was read or
+              that could not be read.
+        """
+        try:
+            for event_data in self._storage_writer.GetAttributeContainers(
+                events.EventData.CONTAINER_TYPE, filter_expression=filter_expression
+            ):
+                if self._abort:
+                    break
+
+                if self._event_data_timeliner.HasDateLessValues(event_data):
+                    event_data_stream = self._GetEventDataStreamBySequenceNumber(
+                        sequence_number
+                    )
+                    self._TimelineEventData(event_data, event_data_stream)
+
+                    self.last_activity_timestamp = time.time()
+
+                sequence_number += 1
+
+        # All exceptions need to be caught here to prevent event data that cannot be
+        # read from stopping the worker.
+        except Exception as exception:  # pylint: disable=broad-except
+            event_data_stream = self._GetEventDataStreamBySequenceNumber(
+                sequence_number
+            )
+            self.ProduceWarning(
+                f"unable to read event data to timeline with error: {exception!s}",
+                path_spec=getattr(event_data_stream, "path_spec", None),
+            )
+            sequence_number += 1
+
+        return sequence_number
 
     def AddDateLessLogHelper(self, date_less_log_helper):
         """Adds a date-less log helper.
@@ -557,6 +618,15 @@ class ParserMediator:
         self._number_of_event_data += 1
 
         if self._event_data_timeliner:
+            if (
+                not self._event_data_streams
+                or self._event_data_streams[-1][1] is not self._event_data_stream
+            ):
+                identifier = event_data.GetIdentifier()
+                self._event_data_streams.append(
+                    (identifier.sequence_number, self._event_data_stream)
+                )
+
             if self._event_data_timeliner.HasDateLessValues(event_data):
                 self._has_date_less_event_data = True
             else:
@@ -789,6 +859,7 @@ class ParserMediator:
         """
         self._storage_writer = storage_writer
 
+        self._event_data_streams = []
         self._has_date_less_event_data = False
 
         # Reset the last event data information. Each storage file should
@@ -867,27 +938,16 @@ class ParserMediator:
         if not self._has_date_less_event_data:
             return
 
-        for event_data in self._storage_writer.GetAttributeContainers(
+        number_of_event_data = self._storage_writer.GetNumberOfAttributeContainers(
             events.EventData.CONTAINER_TYPE
-        ):
-            if self._abort:
-                break
+        )
+        sequence_number = self._TimelineStoredEventData(1)
 
-            if not self._event_data_timeliner.HasDateLessValues(event_data):
-                continue
-
-            event_data_stream = None
-            event_data_stream_identifier = event_data.GetEventDataStreamIdentifier()
-            if event_data_stream_identifier:
-                event_data_stream = (
-                    self._storage_writer.GetAttributeContainerByIdentifier(
-                        events.EventDataStream.CONTAINER_TYPE,
-                        event_data_stream_identifier,
-                    )
-                )
-
-            self._TimelineEventData(event_data, event_data_stream)
-
-            self.last_activity_timestamp = time.time()
+        # If event data could not be read, read the remaining event data one by one.
+        while sequence_number <= number_of_event_data and not self._abort:
+            self._TimelineStoredEventData(
+                sequence_number, filter_expression=f"_identifier == {sequence_number:d}"
+            )
+            sequence_number += 1
 
         self._has_date_less_event_data = False
