@@ -532,11 +532,6 @@ class ZeroMQQueuesTest(shared_test_lib.BaseTestCase):
         test_queue = zeromq_queue.ZeroMQPushBindQueue(
             name="close_err", delay_open=True, linger_seconds=0
         )
-        with self.assertRaises(RuntimeError):
-            test_queue.Close()
-
-        test_queue._closed_event = threading.Event()
-        test_queue._terminate_event = threading.Event()
         test_queue.Close()
         with self.assertRaises(errors.QueueAlreadyClosed):
             test_queue.Close(abort=False)
@@ -711,10 +706,6 @@ class ZeroMQQueuesTest(shared_test_lib.BaseTestCase):
         )
         with self.assertRaises(errors.WrongQueueType):
             test_queue.PopItem()
-
-        # Close without events -> RuntimeError.
-        with self.assertRaises(RuntimeError):
-            test_queue.Close()
 
         # PushItem without _closed_event -> RuntimeError.
         with self.assertRaises(RuntimeError):

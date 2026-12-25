@@ -650,47 +650,15 @@ class ZeroMQBufferedQueue(ZeroMQQueue):
         Raises:
           QueueAlreadyClosed: if the queue has already been closed.
         """
-        # A queue with delay_open that was never used has no events yet, for
-        # example a worker that is aborted before it requested its first task.
-        if not self._closed_event:
-            self._closed_event = threading.Event()
+        super().Close(abort=abort)
 
-        if not self._terminate_event:
-            self._terminate_event = threading.Event()
-
-        if not abort and self._closed_event.is_set():
-            raise errors.QueueAlreadyClosed()
-
-        self._closed_event.set()
-
-        if abort:
-            if not self._closed_event.is_set():
-                logger.warning(f"{self.name:s} queue aborting. Contents may be lost.")
-
-            # We can't determine whether a there might be an operation being performed
-            # on the socket in a separate method or thread, so we'll signal that any
-            # such operation should cease.
-            self._terminate_event.set()
-
-            self._linger_seconds = 0
-
-            if self._zmq_thread:
-                logger.debug(f"[{self.name:s}] Waiting for thread to exit.")
-                self._zmq_thread.join(timeout=self.timeout_seconds)
-                if self._zmq_thread.is_alive():
-                    logger.error(
-                        (
-                            f"[{self.name:s}] ZMQ responder thread did not exit within "
-                            f"timeout."
-                        )
-                    )
-        else:
-            logger.debug(
-                (
-                    f"[{self.name:s}] Queue closing, will linger for up to "
-                    f"{self._linger_seconds:d} seconds."
+        if abort and self._zmq_thread:
+            logger.debug(f"[{self.name:s}] Waiting for thread to exit.")
+            self._zmq_thread.join(timeout=self.timeout_seconds)
+            if self._zmq_thread.is_alive():
+                logger.error(
+                    f"[{self.name:s}] ZMQ responder thread did not exit within timeout."
                 )
-            )
 
     def Empty(self):
         """Removes all items from the internal buffer."""
