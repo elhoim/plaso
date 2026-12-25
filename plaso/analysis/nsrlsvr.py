@@ -44,21 +44,32 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
         Returns:
           list[HashAnalysis]: analysis results, or an empty list on error.
         """
-        logger.debug(f"Opening connection to {self._host:s}:{self._port:d}")
+        hash_analyses = []
+        while hashes:
+            logger.debug(f"Opening connection to {self._host:s}:{self._port:d}")
 
-        nsrl_socket = self._GetSocket()
-        if not nsrl_socket:
-            self.SignalAbort()
-            return []
+            nsrl_socket = self._GetSocket()
+            if not nsrl_socket:
+                self.SignalAbort()
+                break
 
-        hash_analyses = [
-            hash_tagging.HashAnalysis(digest, response)
-            for digest, response in zip(hashes, self._QueryHashes(nsrl_socket, hashes))
-        ]
+            responses = self._QueryHashes(nsrl_socket, hashes)
 
-        nsrl_socket.close()
+            nsrl_socket.close()
 
-        logger.debug(f"Closed connection to {self._host:s}:{self._port:d}")
+            logger.debug(f"Closed connection to {self._host:s}:{self._port:d}")
+
+            for digest, response in zip(hashes, responses):
+                hash_analyses.append(hash_tagging.HashAnalysis(digest, response))
+
+            if len(responses) < len(hashes):
+                logger.error(
+                    f"Missing response from nsrlsvr for: {hashes[len(responses)]:s}."
+                )
+
+            # Skip the hash without a response and query the remaining hashes using
+            # a new connection.
+            hashes = hashes[len(responses) + 1 :]
 
         return hash_analyses
 
@@ -105,8 +116,9 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
           hashes (list[str]): hashes to look up.
 
         Returns:
-          list[bool]: values that are True if the hash was found or False if not,
-              or if there was no response.
+          list[bool]: values that are True if the hash was found or False if not.
+              This contains fewer values than hashes if not all of the responses were
+              received.
         """
         query = "".join(f"QUERY {digest:s}\n" for digest in hashes)
         response = b""
@@ -125,12 +137,11 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
             logger.error(f"Unable to query nsrlsvr with error: {exception!s}.")
 
         # Note that end-of-line characters can differ per platform on which nsrlsvr is
-        # running.
-        lines = [line.strip() for line in response.splitlines()]
-        lines.extend([b""] * (len(hashes) - len(lines)))
+        # running and that the last line is empty or incomplete.
+        lines = response.split(b"\n")[:-1]
 
         # nsrlsvr returns "OK 1" if the hash was found or "OK 0" if not.
-        return [line == b"OK 1" for line in lines[: len(hashes)]]
+        return [line.strip() == b"OK 1" for line in lines[: len(hashes)]]
 
     def SetLabel(self, label):
         """Sets the tagging label.

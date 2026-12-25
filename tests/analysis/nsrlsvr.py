@@ -113,6 +113,31 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
         """Cleans up after running an individual test."""
         self._socket_patcher.stop()
 
+    def testAnalyzeWithMissingResponses(self):
+        """Tests the _Analyze function with a connection that is closed early."""
+        plugin = nsrlsvr.NsrlsvrAnalysisPlugin()
+        plugin.SetHost("localhost")
+        plugin.SetPort(9120)
+
+        hashes = [self._EVENT_2_HASH, "b" * 64, "c" * 64, self._EVENT_1_HASH]
+        mock_sockets = [
+            _MockNsrlsvrSocket(maximum_number_of_responses=1),
+            _MockNsrlsvrSocket(maximum_number_of_responses=0),
+            _MockNsrlsvrSocket(),
+        ]
+        # A hash without a response is skipped and the remaining hashes are queried
+        # using a new connection.
+        with mock.patch("socket.create_connection", side_effect=mock_sockets):
+            hash_analyses = plugin._Analyze(hashes)
+
+        self.assertEqual(
+            [
+                (hash_analysis.subject_hash, hash_analysis.hash_information)
+                for hash_analysis in hash_analyses
+            ],
+            [(self._EVENT_2_HASH, False), (self._EVENT_1_HASH, True)],
+        )
+
     def testExamineEventAndCompileReport(self):
         """Tests the ExamineEvent and CompileReport functions."""
         plugin = nsrlsvr.NsrlsvrAnalysisPlugin()
@@ -164,7 +189,7 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
         # Test with a connection that is closed before all responses are received.
         mock_socket = _MockNsrlsvrSocket(maximum_number_of_responses=2)
         results = plugin._QueryHashes(mock_socket, hashes)
-        self.assertEqual(results, [False, True, False])
+        self.assertEqual(results, [False, True])
 
 
 if __name__ == "__main__":
