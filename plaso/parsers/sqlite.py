@@ -248,8 +248,8 @@ class SQLiteDatabase:
                     os.remove(temporary_filename)
                     raise
 
-        self._database = sqlite3.connect(self._temp_db_file_path)
         try:
+            self._database = sqlite3.connect(self._temp_db_file_path)
             self._database.row_factory = sqlite3.Row
             cursor = self._database.cursor()
 

@@ -373,6 +373,30 @@ class SQLiteDatabaseTest(test_lib.ParserTestCase):
         finally:
             database.Close()
 
+    def testOpenWithConnectErrorRemovesTemporaryFiles(self):
+        """Tests that Open removes the temporary files if connecting fails."""
+
+        def _FailingConnect(unused_path):
+            """Raises OperationalError to simulate a connection failure."""
+            raise sqlite3.OperationalError("unable to open database file")
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = sqlite.SQLiteDatabase(
+                "test.db", temporary_directory=temporary_directory
+            )
+
+            original_connect = sqlite3.connect
+            try:
+                sqlite3.connect = _FailingConnect
+                with self.assertRaises(sqlite3.OperationalError):
+                    database.Open(
+                        io.BytesIO(b"db data"), wal_file_object=io.BytesIO(b"wal data")
+                    )
+            finally:
+                sqlite3.connect = original_connect
+
+            self.assertEqual(os.listdir(temporary_directory), [])
+
     def testCloseRemoveErrors(self):
         """Tests the Close function when removing temporary files fails."""
         database_file_path = self._GetTestFilePath(["wal_database.db"])
