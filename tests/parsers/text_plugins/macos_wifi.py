@@ -273,6 +273,127 @@ class MacOSWiFiLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithContinuationLineAtEndOfFile(self):
+        """Tests the Process function with a continuation line at the end."""
+        plugin = macos_wifi.MacOSWiFiLogTextPlugin()
+        storage_writer = self._ParseDataWithPlugin(
+            (
+                b"Mon Sep 30 17:13:41.891 <airportd[123]> _doAutoJoin: Already "
+                b"associated to \xe2\x80\x9cCampusNet\xe2\x80\x9d.\n"
+                b"Bailing on auto-join.\n"
+            ),
+            plugin,
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        # The action is determined from the text of both lines.
+        expected_event_values = {
+            "action": "Wi-Fi connected to SSID: CampusNet",
+            "added_time": "0000-09-30T17:13:41.891+00:00",
+            "agent": "airportd[123]",
+            "data_type": "macos:wifi_log:entry",
+            "function": "_doAutoJoin",
+            "text": (
+                "Already associated to \u201cCampusNet\u201d. Bailing on auto-join."
+            ),
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithContinuationLineWithDateTime(self):
+        """Tests the Process function with a date and time in a continuation line."""
+        plugin = macos_wifi.MacOSWiFiLogTextPlugin()
+        storage_writer = self._ParseDataWithPlugin(
+            (
+                b"Mon Sep 30 17:13:22.751 <airportd[123]> first line\n"
+                b"previous event at Mon Sep 30 17:10:00.123 on en0\n"
+                b"Mon Sep 30 17:13:41.891 <airportd[123]> last line\n"
+            ),
+            plugin,
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "added_time": "0000-09-30T17:13:22.751+00:00",
+            "data_type": "macos:wifi_log:entry",
+            "text": (
+                "<airportd[123]> first line previous event at Mon Sep 30 "
+                "17:10:00.123 on en0"
+            ),
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "added_time": "0000-09-30T17:13:41.891+00:00",
+            "data_type": "macos:wifi_log:entry",
+            "text": "<airportd[123]> last line",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithoutText(self):
+        """Tests the Process function with log lines without text."""
+        plugin = macos_wifi.MacOSWiFiLogTextPlugin()
+        storage_writer = self._ParseDataWithPlugin(
+            (
+                b"Mon Sep 30 17:13:22.751\n"
+                b"Mon Sep 30 17:13:41.891\n"
+                b"continuation line\n"
+                b"Mon Sep 30 17:13:42.000 <airportd[123]> airportdProcessDLILEvent:\n"
+            ),
+            plugin,
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 3)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = [
+            ("0000-09-30T17:13:22.751+00:00", None, None),
+            ("0000-09-30T17:13:41.891+00:00", None, "continuation line"),
+            ("0000-09-30T17:13:42.000+00:00", "airportdProcessDLILEvent", None),
+        ]
+        for index, (added_time, function, text) in enumerate(expected_event_values):
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            expected_values = {
+                "action": None,
+                "added_time": added_time,
+                "data_type": "macos:wifi_log:entry",
+                "function": function,
+                "text": text,
+            }
+            self.CheckEventData(event_data, expected_values)
+
 
 if __name__ == "__main__":
     unittest.main()

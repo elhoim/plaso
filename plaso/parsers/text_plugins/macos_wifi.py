@@ -106,7 +106,8 @@ class MacOSWiFiLogTextPlugin(
 
     # Log line with a known function name.
     _KNOWN_FUNCTION_LOG_LINE = (
-        _DATE_TIME.set_results_name("date_time")
+        pyparsing.LineStart()
+        + _DATE_TIME.set_results_name("date_time")
         + _AGENT
         + pyparsing.one_of(_KNOWN_FUNCTIONS).set_results_name("function")
         + pyparsing.Literal(":")
@@ -116,7 +117,8 @@ class MacOSWiFiLogTextPlugin(
 
     # Log line with an unknown function name.
     _LOG_LINE = (
-        _DATE_TIME.set_results_name("date_time")
+        pyparsing.LineStart()
+        + _DATE_TIME.set_results_name("date_time")
         + pyparsing.NotAny(
             _AGENT + pyparsing.one_of(_KNOWN_FUNCTIONS) + pyparsing.Literal(":")
         )
@@ -125,7 +127,8 @@ class MacOSWiFiLogTextPlugin(
     )
 
     _HEADER_LOG_LINE = (
-        _DATE_TIME.set_results_name("date_time")
+        pyparsing.LineStart()
+        + _DATE_TIME.set_results_name("date_time")
         + pyparsing.Literal("***Starting Up***").set_results_name("text")
         + _END_OF_LINE
     )
@@ -141,7 +144,8 @@ class MacOSWiFiLogTextPlugin(
     )
 
     _TURNED_OVER_HEADER_LOG_LINE = (
-        _DATE_TIME_TURNED_OVER_HEADER.set_results_name("date_time")
+        pyparsing.LineStart()
+        + _DATE_TIME_TURNED_OVER_HEADER.set_results_name("date_time")
         + pyparsing.Combine(
             pyparsing.Word(pyparsing.printables)
             + pyparsing.Word(pyparsing.printables)
@@ -225,11 +229,10 @@ class MacOSWiFiLogTextPlugin(
         """
         self._ProduceEventData(parser_mediator)
 
-    def _ParseLogLine(self, key, structure):
+    def _ParseLogLine(self, structure):
         """Parses a log line.
 
         Args:
-          key (str): name of the parsed structure.
           structure (pyparsing.ParseResults): tokens from a parsed log line.
 
         Raises:
@@ -243,11 +246,8 @@ class MacOSWiFiLogTextPlugin(
         event_data.function = self._GetValueFromStructure(structure, "function")
         event_data.text = self._GetStringValueFromStructure(structure, "text")
 
-        if key == "known_function_log_line":
-            event_data.action = self._GetAction(event_data.function, event_data.text)
-
         self._event_data = event_data
-        self._text_lines = [event_data.text]
+        self._text_lines = [event_data.text] if event_data.text else []
 
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
@@ -274,7 +274,7 @@ class MacOSWiFiLogTextPlugin(
 
         else:
             self._ProduceEventData(parser_mediator)
-            self._ParseLogLine(key, structure)
+            self._ParseLogLine(structure)
 
     def _ParseTimeElements(self, time_elements_structure):
         """Parses date and time elements of a log line.
@@ -352,7 +352,12 @@ class MacOSWiFiLogTextPlugin(
               and other components, such as storage and dfVFS.
         """
         if self._event_data:
-            self._event_data.text = " ".join(self._text_lines)
+            self._event_data.text = " ".join(self._text_lines) or None
+
+            if self._event_data.function and self._event_data.text:
+                self._event_data.action = self._GetAction(
+                    self._event_data.function, self._event_data.text
+                )
 
             parser_mediator.ProduceEventData(self._event_data)
 
