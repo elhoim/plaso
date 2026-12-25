@@ -34,6 +34,39 @@ class ErrorBytesIO(io.BytesIO):
         raise OSError("Unable to read for testing purposes.")
 
 
+class ReadCountBytesIO(io.BytesIO):
+    """Bytes IO that counts the number of reads.
+
+    Attributes:
+      number_of_reads (int): number of reads.
+    """
+
+    def __init__(self, data):
+        """Initializes a bytes IO that counts the number of reads.
+
+        Args:
+          data (bytes): data.
+        """
+        super().__init__(data)
+        self.number_of_reads = 0
+
+    # The following methods are part of the file-like object interface.
+    # pylint: disable=invalid-name
+
+    def read(self, size=None):
+        """Reads bytes.
+
+        Args:
+          size (Optional[int]): number of bytes to read, where None represents
+              all remaining bytes.
+
+        Returns:
+          bytes: data read.
+        """
+        self.number_of_reads += 1
+        return super().read(size)
+
+
 class ErrorDataTypeMap(dtfabric_data_maps.DataTypeMap):
     """Data type map that errors."""
 
@@ -100,6 +133,19 @@ members:
   type: sequence
   element_data_type: point3d
   number_of_elements: shape3d.number_of_points
+---
+name: char
+type: integer
+attributes:
+  format: signed
+  size: 1
+  units: bytes
+---
+name: cstring
+type: string
+encoding: ascii
+element_data_type: char
+elements_terminator: "\\x00"
 """
 
     _DATA_TYPE_FABRIC = dtfabric_fabric.DataTypeFabric(
@@ -173,6 +219,13 @@ members:
         file_object = io.BytesIO(b"\x01\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00")
 
         test_helper._ReadData(file_object, 0, 12)
+
+        # Test with read ahead.
+        data = test_helper._ReadData(file_object, 0, 4, read_ahead_size=4)
+        self.assertEqual(data, b"\x01\x00\x00\x00\x02\x00\x00\x00")
+
+        data = test_helper._ReadData(file_object, 8, 4, read_ahead_size=4)
+        self.assertEqual(data, b"\x03\x00\x00\x00")
 
         # Test with missing file-like object.
         with self.assertRaises(ValueError):
@@ -258,6 +311,56 @@ members:
 
         data_type_map = self._DATA_TYPE_FABRIC.CreateDataTypeMap("shape3d")
         test_helper._ReadStructureFromFileObject(file_object, 0, data_type_map)
+
+    def testReadStructureFromFileObjectWithReadAhead(self):
+        """Tests the _ReadStructureFromFileObject function with read ahead."""
+        test_helper = dtfabric_helper.DtFabricHelper()
+
+        data_type_map = self._DATA_TYPE_FABRIC.CreateDataTypeMap("cstring")
+
+        for string_size in (0, 1, 255, 256, 257, 5000):
+            string = "a" * string_size
+            data = b"".join([b"\xff", string.encode("ascii"), b"\x00", b"b" * 1000])
+            file_object = ReadCountBytesIO(data)
+
+            result, data_size = test_helper._ReadStructureFromFileObject(
+                file_object, 1, data_type_map
+            )
+            self.assertEqual(result, string)
+            self.assertEqual(data_size, string_size + 1)
+            self.assertEqual(file_object.tell(), string_size + 2)
+            self.assertLess(file_object.number_of_reads, 10)
+
+        # Test with a string at the end of the file.
+        file_object = io.BytesIO(b"abc\x00")
+
+        result, data_size = test_helper._ReadStructureFromFileObject(
+            file_object, 0, data_type_map
+        )
+        self.assertEqual(result, "abc")
+        self.assertEqual(data_size, 4)
+        self.assertEqual(file_object.tell(), 4)
+
+        # Test with a string without a terminator.
+        file_object = io.BytesIO(b"abc")
+
+        with self.assertRaises(errors.ParseError):
+            test_helper._ReadStructureFromFileObject(file_object, 0, data_type_map)
+
+        # Test with a structure followed by other data.
+        file_object = io.BytesIO(
+            b"\x01\x00\x00\x00"
+            b"\x01\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00"
+            b"\xff\xff\xff\xff"
+        )
+        data_type_map = self._DATA_TYPE_FABRIC.CreateDataTypeMap("shape3d")
+
+        result, data_size = test_helper._ReadStructureFromFileObject(
+            file_object, 0, data_type_map
+        )
+        self.assertEqual(len(result.points), 1)
+        self.assertEqual(data_size, 16)
+        self.assertEqual(file_object.tell(), 16)
 
 
 if __name__ == "__main__":

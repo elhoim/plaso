@@ -54,6 +54,9 @@ class DtFabricHelper:
     # The dtFabric definition file, which must be overwritten by a subclass.
     _DEFINITION_FILE = None
 
+    # Number of bytes to read ahead when the size of a structure is not known.
+    _READ_AHEAD_SIZE = 256
+
     def __init__(self):
         """Initializes the dtFabric format definition helper mix-in."""
         super().__init__()
@@ -105,7 +108,7 @@ class DtFabricHelper:
 
         return data_type_map
 
-    def _ReadData(self, file_object, file_offset, data_size):
+    def _ReadData(self, file_object, file_offset, data_size, read_ahead_size=0):
         """Reads data.
 
         Args:
@@ -115,9 +118,12 @@ class DtFabricHelper:
           data_size (int): size of the data. The resulting data size much match
               the requested data size so that dtFabric can map the data type
               definitions onto the byte stream.
+          read_ahead_size (Optional[int]): number of additional bytes to read if
+              available.
 
         Returns:
-          bytes: byte stream containing the data.
+          bytes: byte stream containing the data and the additional data that was
+              read ahead.
 
         Raises:
           ParseError: if the data cannot be read.
@@ -131,9 +137,9 @@ class DtFabricHelper:
         read_error = ""
 
         try:
-            data = file_object.read(data_size)
+            data = file_object.read(data_size + read_ahead_size)
 
-            if len(data) != data_size:
+            if len(data) < data_size:
                 read_error = "missing data"
 
         except OSError as exception:
@@ -212,7 +218,11 @@ class DtFabricHelper:
         number of bytes from the file-like object. If the data type map has a
         variable size, depending on values in the byte stream, this method will
         continue to read from the file-like object until the data type map can be
-        successfully mapped onto the byte stream or until an error occurs.
+        successfully mapped onto the byte stream or until an error occurs. To limit
+        the number of times the data type map is mapped, data is read ahead after
+        the first attempt.
+
+        On return the file-like object is positioned after the structure.
 
         Args:
           file_object (dfvfs.FileIO): a file-like object to parse.
@@ -231,21 +241,31 @@ class DtFabricHelper:
         context = None
         data = b""
         last_data_size = 0
+        read_ahead_size = 0
 
         data_size = data_type_map.GetSizeHint()
 
         while data_size != last_data_size:
-            read_offset = file_offset + last_data_size
-            read_size = data_size - last_data_size
-            data_segment = self._ReadData(file_object, read_offset, read_size)
+            available_size = len(data)
+            if data_size > available_size:
+                data_segment = self._ReadData(
+                    file_object,
+                    file_offset + available_size,
+                    data_size - available_size,
+                    read_ahead_size=read_ahead_size,
+                )
 
-            data = b"".join([data, data_segment])
+                data = b"".join([data, data_segment])
 
             try:
                 context = dtfabric_data_maps.DataTypeMapContext()
                 structure_values_object = data_type_map.MapByteStream(
                     data, context=context
                 )
+                if len(data) > data_size:
+                    data_size = context.byte_size
+                    file_object.seek(file_offset + data_size, os.SEEK_SET)
+
                 return structure_values_object, data_size
 
             except dtfabric_errors.ByteStreamTooSmallError:
@@ -256,6 +276,8 @@ class DtFabricHelper:
                     f"Unable to map {data_type_map.name!s} data at offset: "
                     f"0x{file_offset:08x} with error: {exception!s}"
                 )
+
+            read_ahead_size = max(self._READ_AHEAD_SIZE, len(data))
 
             last_data_size = data_size
             data_size = data_type_map.GetSizeHint(context=context)
