@@ -10,7 +10,6 @@ import pytz
 from acstore.containers import interface as containers_interface
 
 from dfdatetime import interface as dfdatetime_interface
-from dfdatetime import posix_time as dfdatetime_posix_time
 
 from plaso.output import formatting_helper
 from plaso.output import logger
@@ -143,16 +142,10 @@ class L2TCSVFieldFormattingHelper(formatting_helper.FieldFormattingHelper):
         if not event.timestamp:
             return "00/00/0000"
 
-        date_time = event.date_time
-        if not date_time or date_time.is_local_time:
-            date_time = dfdatetime_posix_time.PosixTimeInMicroseconds(
-                timestamp=event.timestamp
-            )
-
-        # Note that GetDateWithTimeOfDay will return the date and time in UTC,
+        # Note that _GetDateWithTimeOfDay will return the date and time in UTC,
         # so no adjustment for date_time.time_zone_offset is needed.
-        year, month, day_of_month, hours, minutes, seconds = (
-            date_time.GetDateWithTimeOfDay()
+        year, month, day_of_month, hours, minutes, seconds = self._GetDateWithTimeOfDay(
+            event
         )
         if output_mediator.time_zone != pytz.UTC:
             try:
