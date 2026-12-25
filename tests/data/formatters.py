@@ -12,6 +12,7 @@ from plaso.parsers.plist_plugins import launchd
 from plaso.parsers.plist_plugins import macos_background_items
 from plaso.parsers.plist_plugins import macos_login_items
 from plaso.parsers.plist_plugins import spotlight_searched_terms
+from plaso.parsers.winreg_plugins import appcompatcache
 from plaso.parsers.winreg_plugins import bagmru
 from plaso.parsers.winreg_plugins import diagnosed_applications
 from plaso.storage.fake import writer as fake_writer
@@ -63,6 +64,40 @@ class MessageFormattersDataTest(plist_plugins_test_lib.PlistPluginTestCase):
             storage_writer.Close()
 
         return message, message_short
+
+    def testAppCompatCacheMessage(self):
+        """Tests the windows:registry:appcompatcache message."""
+        event_data = appcompatcache.AppCompatCacheEventData()
+        event_data.entry_index = 10
+        event_data.insertion_flags = 7
+        event_data.key_path = (
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Control\\Session Manager\\"
+            "AppCompatCache"
+        )
+        event_data.path = "\\??\\C:\\Windows\\PSEXESVC.EXE"
+
+        expected_message = (
+            f"[{event_data.key_path:s}] "
+            "Cached entry: 10 "
+            "Path: \\??\\C:\\Windows\\PSEXESVC.EXE "
+            "Insertion flags: 0x00000007"
+        )
+        expected_message_short = "Path: \\??\\C:\\Windows\\PSEXESVC.EXE"
+        message, message_short = self._GetMessages("windows.yaml", event_data)
+        self.assertEqual(message, expected_message)
+        self.assertEqual(message_short, expected_message_short)
+
+        # Windows XP, 2003 and 10 cached entries do not have insertion flags.
+        event_data.insertion_flags = None
+
+        expected_message = (
+            f"[{event_data.key_path:s}] "
+            "Cached entry: 10 "
+            "Path: \\??\\C:\\Windows\\PSEXESVC.EXE"
+        )
+        message, message_short = self._GetMessages("windows.yaml", event_data)
+        self.assertEqual(message, expected_message)
+        self.assertEqual(message_short, expected_message_short)
 
     def testBagMRUMessage(self):
         """Tests the windows:registry:bagmru message."""
