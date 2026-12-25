@@ -568,10 +568,14 @@ class InSet(GenericBinaryOperator):
             return False
 
         try:
+            # An event value without elements, such as an empty list, is not
+            # considered part of the filter value.
+            has_values = False
             for value in event_value:
+                has_values = True
                 if value not in filter_value:
                     return False
-            return True
+            return has_values
         except TypeError:
             return False
 
