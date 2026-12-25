@@ -691,6 +691,108 @@ class SyslogTextPluginTest(test_lib.TextPluginTestCase):
         self.assertEqual(arguments[113], "arg0112")
         self.assertEqual(arguments[200], "arg0199")
 
+    def testProcessUFW(self):
+        """Tests the Process function with Uncomplicated Firewall (UFW) lines."""
+        plugin = syslog.SyslogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(
+            ["syslog", "syslog_ufw.log"], plugin
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 11)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        # An outgoing packet does not have a link-layer header.
+        expected_event_values = {
+            "action": "AUDIT",
+            "data_type": "syslog:ufw:entry",
+            "destination_ip": "ff02:0000:0000:0000:0000:0000:0000:0002",
+            "destination_port": None,
+            "input_interface": None,
+            "link_layer_header": None,
+            "output_interface": "v1",
+            "protocol": "ICMPv6",
+            "source_ip": "fe80:0000:0000:0000:84ed:94ff:fe32:685f",
+            "source_port": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        # An incoming TCP packet.
+        expected_event_values = {
+            "action": "BLOCK",
+            "data_type": "syslog:ufw:entry",
+            "destination_ip": "192.0.2.2",
+            "destination_port": 3306,
+            "hostname": "myhostname",
+            "input_interface": "v1",
+            "last_written_time": "2026-12-24T22:11:57.017690+00:00",
+            "link_layer_header": "86:ed:94:32:68:5f:3a:a2:df:0e:2b:ef:08:00",
+            "output_interface": None,
+            "protocol": "TCP",
+            "reporter": "kernel",
+            "source_ip": "192.0.2.1",
+            "source_port": 56486,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+        # A packet of a protocol without ports.
+        expected_event_values = {
+            "action": "BLOCK",
+            "data_type": "syslog:ufw:entry",
+            "destination_port": None,
+            "protocol": "ESP",
+            "source_port": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 6)
+        self.CheckEventData(event_data, expected_event_values)
+
+        # An action that consists of multiple words.
+        expected_event_values = {
+            "action": "LIMIT BLOCK",
+            "data_type": "syslog:ufw:entry",
+            "destination_port": 22,
+            "protocol": "TCP",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 8)
+        self.CheckEventData(event_data, expected_event_values)
+
+        # An ICMP error, which contains the fields of the original packet.
+        expected_event_values = {
+            "action": "AUDIT",
+            "data_type": "syslog:ufw:entry",
+            "destination_ip": "192.0.2.1",
+            "destination_port": None,
+            "protocol": "ICMP",
+            "source_ip": "192.0.2.2",
+            "source_port": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 9)
+        self.CheckEventData(event_data, expected_event_values)
+
+        # A kernel message that was not written by UFW.
+        expected_event_values = {
+            "data_type": "syslog:line",
+            "message_body": (
+                "[ 1659.322433] docker0: port 3(vethe51a26f) entered disabled state"
+            ),
+            "reporter": "kernel",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 10)
+        self.CheckEventData(event_data, expected_event_values)
+
 
 class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the traditional syslog text parser plugin."""
@@ -1501,6 +1603,58 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 8)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessUFW(self):
+        """Tests the Process function with Uncomplicated Firewall (UFW) lines."""
+        plugin = syslog.TraditionalSyslogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(
+            ["syslog", "syslog_ufw_traditional.log"], plugin
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 4)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "recovery_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        # A message that starts with the kernel timestamp.
+        expected_event_values = {
+            "action": "BLOCK",
+            "data_type": "syslog:ufw:entry",
+            "destination_ip": "192.0.2.2",
+            "destination_port": 3306,
+            "hostname": "myhostname",
+            "input_interface": "v1",
+            "last_written_time": "0000-12-24T22:16:21",
+            "link_layer_header": "86:ed:94:32:68:5f:3a:a2:df:0e:2b:ef:08:00",
+            "output_interface": None,
+            "protocol": "TCP",
+            "reporter": "kernel",
+            "source_ip": "192.0.2.1",
+            "source_port": 46304,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+        # An incoming UDP packet.
+        expected_event_values = {
+            "action": "BLOCK",
+            "data_type": "syslog:ufw:entry",
+            "destination_port": 53,
+            "protocol": "UDP",
+            "source_port": 40980,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3)
+        self.CheckEventData(event_data, expected_event_values)
+
     def _ProcessByteStream(self, plugin, data):
         """Parses an in-memory byte stream with a traditional syslog plugin.
 
@@ -1532,6 +1686,105 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
         plugin.UpdateChainAndProcess(parser_mediator, file_object=file_object)
 
         return storage_writer
+
+    def testProcessUFWBridgedAndTruncated(self):
+        """Tests the Process function with UFW lines of less common packets."""
+        plugin = syslog.TraditionalSyslogTextPlugin()
+
+        data = (
+            b"Dec 24 22:16:21 myhostname kernel: [UFW BLOCK] IN=br0 OUT=br0 "
+            b"PHYSIN=eth0 PHYSOUT=eth1 MAC=00:11:22:33:44:55:66:77:88:99:aa:bb:08:00 "
+            b"SRC=192.0.2.1 DST=192.0.2.2 LEN=32 TOS=0x00 PREC=0x00 TTL=1 ID=0 DF "
+            b"PROTO=2 \n"
+            b"Dec 24 22:16:22 myhostname kernel: [UFW BLOCK] IN=eth0 OUT= "
+            b"MAC=00:11:22:33:44:55:66:77:88:99:aa:bb:08:00 TRUNCATED\n"
+        )
+
+        storage_writer = self._ProcessByteStream(plugin, data)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        # A bridged packet and a protocol without a name.
+        expected_event_values = {
+            "action": "BLOCK",
+            "data_type": "syslog:ufw:entry",
+            "destination_ip": "192.0.2.2",
+            "input_interface": "br0",
+            "link_layer_header": "00:11:22:33:44:55:66:77:88:99:aa:bb:08:00",
+            "output_interface": "br0",
+            "protocol": "2",
+            "source_ip": "192.0.2.1",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        # A truncated packet does not have addresses.
+        expected_event_values = {
+            "data_type": "syslog:line",
+            "reporter": "kernel",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessUFWInvalidFields(self):
+        """Tests the Process function with UFW lines with invalid fields."""
+        plugin = syslog.TraditionalSyslogTextPlugin()
+
+        # A long line with repeated fields and without a PROTO= field.
+        repeated_fields = b"MAC=1 SRC=1 DST=1 " * 3600
+
+        data = b"".join(
+            [
+                b"Dec 24 22:16:21 myhostname kernel: [UFW BLOCK] IN=a OUT= ",
+                repeated_fields,
+                b"\nDec 24 22:16:22 myhostname kernel: [UFW BLOCK] IN=eth0 OUT= ",
+                b"SRC=192.0.2.1 DST=192.0.2.2 PROTO=TCP SPT=65536 DPT=",
+                b"1" * 5000,
+                b"\nDec 24 22:16:23 myhostname kernel: [UFW BLOCK] IN=eth0 OUT= ",
+                b"SRC=192.0.2.1 DST=192.0.2.2 PROTO=TCP SPT=65535 DPT=22 \n",
+            ]
+        )
+
+        storage_writer = self._ProcessByteStream(plugin, data)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 3)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.data_type, "syslog:line")
+
+        # Invalid ports.
+        expected_event_values = {
+            "data_type": "syslog:ufw:entry",
+            "destination_port": None,
+            "source_ip": "192.0.2.1",
+            "source_port": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "syslog:ufw:entry",
+            "destination_port": 22,
+            "source_port": 65535,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.CheckEventData(event_data, expected_event_values)
 
     def testProcessComment(self):
         """Tests the Process function with a syslog comment line."""

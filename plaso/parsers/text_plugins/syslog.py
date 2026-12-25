@@ -2,6 +2,7 @@
 
 Also see:
   https://docs.rsyslog.com/doc//configuration/templates.html
+  https://help.ubuntu.com/community/UFW
 """
 
 import re
@@ -322,6 +323,43 @@ class SyslogSudoCommandEventData(SyslogLineEventData):
         self.terminal = None
         self.username = None
         self.working_directory = None
+
+
+class SyslogUFWEventData(SyslogLineEventData):
+    """Syslog Uncomplicated Firewall (UFW) event data.
+
+    Attributes:
+      action (str): action in the log prefix, such as "ALLOW", "AUDIT", "BLOCK" or
+          "LIMIT BLOCK".
+      destination_ip (str): destination IP address, the DST= field.
+      destination_port (int): destination port, the DPT= field.
+      input_interface (str): name of the network interface the packet was received
+          on, the IN= field, or None if the packet was generated locally.
+      last_written_time (dfdatetime.DateTimeValues): entry last written date and time.
+      link_layer_header (str): link-layer header, the MAC= field, which for Ethernet
+          consists of the destination and source MAC address and the type.
+      output_interface (str): name of the network interface the packet is sent from,
+          the OUT= field, or None if the packet is delivered locally.
+      protocol (str): transport protocol name or number, the PROTO= field.
+      source_ip (str): source IP address, the SRC= field.
+      source_port (int): source port, the SPT= field.
+    """
+
+    DATA_TYPE = "syslog:ufw:entry"
+
+    def __init__(self):
+        """Initializes event data."""
+        super().__init__(data_type=self.DATA_TYPE)
+        self.action = None
+        self.destination_ip = None
+        self.destination_port = None
+        self.input_interface = None
+        self.last_written_time = None
+        self.link_layer_header = None
+        self.output_interface = None
+        self.protocol = None
+        self.source_ip = None
+        self.source_port = None
 
 
 class BaseSyslogTextPlugin(interface.TextPlugin):
@@ -658,10 +696,35 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
         + pyparsing.StringEnd()
     )
 
+    # UFW sets the log prefix of its netfilter rules to "[UFW ACTION] ", see
+    # backend_iptables.py in UFW. The fields are written by the kernel, see
+    # dump_ipv4_packet and dump_ipv6_packet in net/netfilter/nf_log_syslog.c. An
+    # ICMP error contains the fields of the original packet between brackets after
+    # the PROTO= field, hence the fields end at the first bracket.
+    _UFW_MESSAGE = pyparsing.Regex(
+        r"(?:\[ *\d+\.\d+\] )?\[UFW (?P<action>[^\]]+)\] (?P<fields>[^\[]*)"
+    )
+
     def __init__(self):
         """Initializes a text parser plugin."""
         super().__init__()
         self._sudo_command_event_data = None
+
+    def _GetUFWPort(self, fields, name):
+        """Retrieves a port number from Uncomplicated Firewall (UFW) fields.
+
+        Args:
+          fields (dict[str, str]): values of the fields per name.
+          name (str): name of the field.
+
+        Returns:
+          int: port number or None if not available or invalid.
+        """
+        port = self._GetDecimalValueFromStructure(fields, name)
+        if port is None or not 0 <= port <= 65535:
+            return None
+
+        return port
 
     def _ParseCronMessageBody(self, message_body):
         """Parses a cron syslog message body.
@@ -887,6 +950,47 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
         event_data.terminal = structure.get("terminal")
         event_data.username = structure.get("username")
         event_data.working_directory = structure.get("working_directory")
+
+        return event_data
+
+    def _ParseUFWMessageBody(self, message_body):
+        """Parses an Uncomplicated Firewall (UFW) syslog message body.
+
+        Args:
+          message_body (str): syslog message body.
+
+        Returns:
+          SyslogUFWEventData: event data or None if not available.
+        """
+        try:
+            structure = self._UFW_MESSAGE.parse_string(message_body)
+        except pyparsing.ParseException as exception:
+            logger.debug(f"Unable to parse UFW message body with error: {exception!s}")
+            return None
+
+        fields = {}
+        for field in structure.get("fields").split(" "):
+            name, separator, value = field.partition("=")
+            # Field names can repeat, such as LEN= for the IP and UDP length.
+            if separator and name not in fields:
+                fields[name] = value
+
+        if "IN" not in fields or "OUT" not in fields:
+            return None
+
+        if not (fields.get("SRC") and fields.get("DST") and fields.get("PROTO")):
+            return None
+
+        event_data = SyslogUFWEventData()
+        event_data.action = structure.get("action")
+        event_data.destination_ip = fields["DST"]
+        event_data.destination_port = self._GetUFWPort(fields, "DPT")
+        event_data.input_interface = fields["IN"] or None
+        event_data.link_layer_header = fields.get("MAC") or None
+        event_data.output_interface = fields["OUT"] or None
+        event_data.protocol = fields["PROTO"]
+        event_data.source_ip = fields["SRC"]
+        event_data.source_port = self._GetUFWPort(fields, "SPT")
 
         return event_data
 
@@ -1175,6 +1279,8 @@ class SyslogTextPlugin(BaseSyslogTextPlugin):
             if self._ParseSudoContinuedCommand(message_body):
                 return
             event_data = self._ParseSudoMessageBody(message_body)
+        elif reporter == "kernel" and "[UFW " in message_body:
+            event_data = self._ParseUFWMessageBody(message_body)
 
         if not event_data:
             event_data = SyslogLineEventData()
@@ -1470,6 +1576,8 @@ class TraditionalSyslogTextPlugin(
             if self._ParseSudoContinuedCommand(message_body):
                 return
             event_data = self._ParseSudoMessageBody(message_body)
+        elif reporter == "kernel" and "[UFW " in message_body:
+            event_data = self._ParseUFWMessageBody(message_body)
 
         if not event_data:
             event_data = SyslogLineEventData()

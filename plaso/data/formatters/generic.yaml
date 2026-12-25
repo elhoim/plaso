@@ -1219,6 +1219,27 @@ short_message:
 short_source: 'LOG'
 source: 'sudo log'
 ---
+type: 'conditional'
+data_type: 'syslog:ufw:entry'
+message:
+- 'Action: {action}'
+- 'Protocol: {protocol}'
+- 'Source: {source_ip}'
+- 'Source port: {source_port}'
+- 'Destination: {destination_ip}'
+- 'Destination port: {destination_port}'
+- 'Input interface: {input_interface}'
+- 'Output interface: {output_interface}'
+- 'Link-layer header: {link_layer_header}'
+short_message:
+- '{action}'
+- '{protocol}'
+- 'from: {source_ip}'
+- 'to: {destination_ip}'
+- 'port: {destination_port}'
+short_source: 'LOG'
+source: 'UFW log'
+---
 # It would be nice to have the _MACHINE_ID field, which is an unique identifier
 # for the system, and hopefully more unique than the _HOSTNAME field.
 # Unfortunately, journal files that have not been closed cleanly may contain
