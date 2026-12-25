@@ -198,6 +198,12 @@ class EventExtractionWorker:
           RuntimeError: if the file-like object cannot be retrieved from
               the file entry.
         """
+        if skip_hashers and all(
+            isinstance(analyzer_object, hashing_analyzer.HashingAnalyzer)
+            for analyzer_object in self._analyzers
+        ):
+            return
+
         logger.debug(f"[AnalyzeDataStream] analyzing file: {display_name:s}")
 
         if self._processing_profiler:
@@ -240,15 +246,6 @@ class EventExtractionWorker:
           skip_hashers (Optional[bool]): True if hashers should not process
               the file-like object.
         """
-        maximum_read_size = max(
-            analyzer_object.SIZE_LIMIT for analyzer_object in self._analyzers
-        )
-        hashers_only = True
-        for analyzer_object in self._analyzers:
-            if not isinstance(analyzer_object, hashing_analyzer.HashingAnalyzer):
-                hashers_only = False
-                break
-
         file_size = file_object.get_size()
 
         if not skip_hashers:
@@ -257,8 +254,24 @@ class EventExtractionWorker:
                 and file_size > self._hasher_file_size_limit
             )
 
-        if hashers_only and skip_hashers:
+        analyzers = [
+            analyzer_object
+            for analyzer_object in self._analyzers
+            if not (
+                skip_hashers
+                and isinstance(analyzer_object, hashing_analyzer.HashingAnalyzer)
+            )
+            and (
+                analyzer_object.INCREMENTAL_ANALYZER
+                or file_size <= analyzer_object.SIZE_LIMIT
+            )
+        ]
+        if not analyzers:
             return
+
+        maximum_read_size = max(
+            analyzer_object.SIZE_LIMIT for analyzer_object in analyzers
+        )
 
         file_object.seek(0, os.SEEK_SET)
 
@@ -267,20 +280,9 @@ class EventExtractionWorker:
             if self._abort:
                 break
 
-            for analyzer_object in self._analyzers:
+            for analyzer_object in analyzers:
                 if self._abort:
                     break
-
-                if (
-                    not analyzer_object.INCREMENTAL_ANALYZER
-                    and file_size > analyzer_object.SIZE_LIMIT
-                ):
-                    continue
-
-                if skip_hashers and isinstance(
-                    analyzer_object, hashing_analyzer.HashingAnalyzer
-                ):
-                    continue
 
                 self.processing_status = analyzer_object.PROCESSING_STATUS_HINT
 
@@ -297,7 +299,7 @@ class EventExtractionWorker:
 
             data = file_object.read(maximum_read_size)
 
-        for analyzer_object in self._analyzers:
+        for analyzer_object in analyzers:
             for result in analyzer_object.GetResults():
                 logger.debug(
                     f"[AnalyzeFileObject] attribute {result.attribute_name:s}:"

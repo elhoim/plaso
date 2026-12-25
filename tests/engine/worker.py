@@ -1569,6 +1569,38 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
         md5_hashes = self._GetHashesOfProcessedFileEntry(extraction_worker, file_entry)
         self.assertEqual(md5_hashes, ["d41d8cd98f00b204e9800998ecf8427e"])
 
+    @unittest.skipIf(yara is None, "missing yara support")
+    def testExtractionWorkerHashingSkipExcludedFilesWithYara(self):
+        """Tests that files excluded from extraction are still matched with Yara."""
+        configuration = configurations.ExtractionConfiguration()
+        configuration.hasher_names_string = "md5"
+        configuration.hasher_skip_excluded_files = True
+        configuration.yara_rules_string = (
+            'rule test_pagefile { strings: $a = "pagefile" condition: $a }'
+        )
+        extraction_worker = worker.EventExtractionWorker()
+        extraction_worker.SetExtractionConfiguration(configuration)
+
+        file_entry = self._GetFakeFileEntry("/pagefile.sys", b"pagefile")
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        storage_writer.Open()
+
+        try:
+            extraction_worker.ProcessFileEntry(parser_mediator, file_entry)
+
+            event_data_streams = list(
+                storage_writer.GetAttributeContainers("event_data_stream")
+            )
+            self.assertEqual(len(event_data_streams), 1)
+            self.assertIsNone(event_data_streams[0].md5_hash)
+            self.assertEqual(event_data_streams[0].yara_match, ["test_pagefile"])
+
+        finally:
+            storage_writer.Close()
+
     def testSetYaraRulesWithoutYaraAnalyzer(self):
         """Tests _SetYaraRules when the Yara analyzer is not available."""
         extraction_worker = worker.EventExtractionWorker()
@@ -1665,11 +1697,22 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
         ]
         eds2 = events.EventDataStream()
         extraction_worker._AnalyzeFileObject(file_object, "syslog", eds2)
-        # Hasher was skipped so it hashed zero bytes (empty MD5).
-        self.assertEqual(
-            getattr(eds2, "md5_hash", None), "d41d8cd98f00b204e9800998ecf8427e"
-        )
+        self.assertIsNone(getattr(eds2, "md5_hash", None))
         self.assertEqual(getattr(eds2, "test_result", None), "is_vegetable")
+
+        # The file is not read if there is no analyzer left to process it.
+        extraction_worker._analyzers = extraction_worker._analyzers[:2]
+        file_object.seek(0, os.SEEK_SET)
+        extraction_worker._AnalyzeFileObject(
+            file_object, "syslog", events.EventDataStream()
+        )
+        self.assertEqual(file_object.tell(), 0)
+
+        # The data stream is not opened if only hashers are set and skipped.
+        extraction_worker._analyzers = extraction_worker._analyzers[:1]
+        extraction_worker._AnalyzeDataStream(
+            bad_entry, "", "missing", events.EventDataStream(), skip_hashers=True
+        )
 
         # Abort before loop (outer break) and abort mid-analyzers (inner break).
         extraction_worker._abort = True
