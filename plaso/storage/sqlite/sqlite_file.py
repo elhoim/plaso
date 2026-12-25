@@ -441,7 +441,6 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             self._CacheAttributeContainerForWrite(
                 container.CONTAINER_TYPE, column_names, values
             )
-            self._CacheAttributeContainerByIndex(container, next_sequence_number - 1)
 
     def GetAttributeContainerByIndex(self, container_type, index):
         """Retrieves a specific attribute container.
