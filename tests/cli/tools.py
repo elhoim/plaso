@@ -229,6 +229,10 @@ Test argument parser.
             options.log_file = os.path.join(temp_directory, "file.log")
             test_tool._ParseLogFileOptions(options)
 
+            options.log_file = temp_directory
+            with self.assertRaises(errors.BadConfigOption):
+                test_tool._ParseLogFileOptions(options)
+
             options.log_file = os.path.join(temp_directory, "bogus", "file.log")
             with self.assertRaises(errors.BadConfigOption):
                 test_tool._ParseLogFileOptions(options)

@@ -207,6 +207,11 @@ class CLITool:
                 f"directory: {log_file_directory:s}."
             )
 
+        if os.path.isdir(self._log_file):
+            raise errors.BadConfigOption(
+                f"Unable to write log file: {self._log_file:s}, path is a directory."
+            )
+
         if os.path.exists(self._log_file):
             is_writable = os.access(self._log_file, os.W_OK)
         else:
