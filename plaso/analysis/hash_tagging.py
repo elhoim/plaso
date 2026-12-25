@@ -279,8 +279,10 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
                 )
 
             else:
+                # Note that different data streams can have the same hash.
+                if lookup_hash not in self._data_streams_by_hash:
+                    self._batch_of_lookup_hashes.append(lookup_hash)
                 self._data_streams_by_hash[lookup_hash].add(data_stream_identifier)
-                self._batch_of_lookup_hashes.append(lookup_hash)
 
         event_identifier = event.GetIdentifier()
         self._event_identifiers_by_data_stream[data_stream_identifier].add(
