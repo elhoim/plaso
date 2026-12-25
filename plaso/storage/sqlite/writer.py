@@ -8,6 +8,8 @@ from plaso.storage.sqlite import sqlite_file
 class SQLiteStorageWriter(writer.StorageWriter):
     """SQLite-based storage writer."""
 
+    SUPPORTS_EVENT_SELECTION = True
+
     def __init__(self, storage_type=definitions.STORAGE_TYPE_SESSION):
         """Initializes a storage writer.
 
@@ -119,6 +121,7 @@ class SQLiteStorageWriter(writer.StorageWriter):
         if self._store:
             raise OSError("Storage writer already opened.")
 
+        self._path = path
         self._store = sqlite_file.SQLiteStorageFile()
 
         if self._serializers_profiler:
