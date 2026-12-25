@@ -56,9 +56,7 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         "threads": frozenset(["thread_id", "metadata"]),
     }
 
-    # Note that the threads table is processed first to determine the usernames.
     QUERIES = [
-        (("SELECT thread_id, metadata FROM threads"), "_ParseThreadsRow"),
         (("SELECT message_id, archive FROM messages"), "_ParseMessagesRow"),
     ]
 
@@ -99,13 +97,44 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         }
     ]
 
+    # Query used to determine the usernames.
+    _THREADS_QUERY = "SELECT thread_id, metadata FROM threads"
+
     def __init__(self):
         """Initializes the plugin."""
         super().__init__()
         self._plist_decoder = plist_interface.NSKeyedArchiverDecoder()
 
+    def _GetUsernames(self, parser_mediator, cache, database):
+        """Retrieves the usernames.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          cache (SQLiteCache): cache which contains cached user information.
+          database (SQLiteDatabase): database.
+
+        Returns:
+          dict[str, str]: username per user identifier.
+        """
+        usernames = cache.GetResults("usernames")
+        if usernames is None:
+            usernames = {}
+            try:
+                for row in database.Query(self._THREADS_QUERY):
+                    self._ParseThreadsRow(parser_mediator, row, usernames)
+
+            except Exception as exception:  # pylint: disable=broad-except
+                parser_mediator.ProduceWarning(
+                    f"unable to parse threads with error: {exception!s}"
+                )
+
+            cache.SetResults("usernames", usernames)
+
+        return usernames
+
     def _ParseMessagesRow(
-        self, parser_mediator, query, row, cache=None, **unused_kwargs
+        self, parser_mediator, query, row, cache=None, database=None, **unused_kwargs
     ):
         """Parses a row in the messages table.
 
@@ -114,7 +143,8 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
               other components, such as storage and dfVFS.
           query (str): query that created the row.
           row (sqlite3.Row): row.
-          cache (Optional[SQLiteCache): cache which contains cached user information.
+          cache (Optional[SQLiteCache]): cache which contains cached user information.
+          database (Optional[SQLiteDatabase]): database.
         """
         query_hash = hash(query)
 
@@ -177,30 +207,26 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
         event_data.video_chat_title = thread_activity.get("NSString*voipTitle")
 
         if event_data.sender_identifier:
-            usernames = cache.GetResults("usernames", default_value={})
+            usernames = self._GetUsernames(parser_mediator, cache, database)
             event_data.username = usernames.get(event_data.sender_identifier)
         if image_versions:
             event_data.shared_media_url = image_versions[0].get("url")
 
         parser_mediator.ProduceEventData(event_data)
 
-    def _ParseThreadsRow(
-        self, parser_mediator, query, row, cache=None, **unused_kwargs
-    ):
+    def _ParseThreadsRow(self, parser_mediator, row, usernames):
         """Parses a row in the threads table.
 
         Args:
           parser_mediator (ParserMediator): mediates interactions between parsers and
               other components, such as storage and dfVFS.
-          query (str): query that created the row.
           row (sqlite3.Row): row.
-          cache (Optional[SQLiteCache): cache which contains cached user information.
+          usernames (dict[str, str]): username per user identifier, to which
+              the users of the thread are added.
         """
-        query_hash = hash(query)
+        thread_identifier = row["thread_id"]
 
-        thread_identifier = self._GetRowValue(query_hash, row, "thread_id")
-
-        metadata = self._GetRowValue(query_hash, row, "metadata")
+        metadata = row["metadata"]
         if not metadata:
             return
 
@@ -229,8 +255,6 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
 
         decoded_plist = self._plist_decoder.Decode(top_level_object)
 
-        usernames = cache.GetResults("usernames", default_value={})
-
         inviter = decoded_plist.get("IGUser*inviter", {})
         user_identifier = inviter.get("pk")
         if user_identifier:
@@ -240,8 +264,6 @@ class IOSInstagramPlugin(interface.SQLitePlugin):
             user_identifier = user.get("pk")
             if user_identifier:
                 usernames[user_identifier] = user.get("fullName") or None
-
-        cache.SetResults("usernames", usernames)
 
 
 sqlite.SQLiteParser.RegisterPlugin(IOSInstagramPlugin)

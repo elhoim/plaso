@@ -15,12 +15,22 @@ from plaso.parsers import plugins
 
 
 class SQLiteCache(plugins.BasePluginCache):
-    """Cache for storing results of SQL queries."""
+    """Cache for storing results of SQL queries.
 
-    def __init__(self):
-        """Initializes a SQLite cache."""
+    Attributes:
+      row_caches (dict[int, set[int]]): hashes of the rows that have been parsed per
+          hash of the query.
+    """
+
+    def __init__(self, row_caches=None):
+        """Initializes a SQLite cache.
+
+        Args:
+          row_caches (Optional[dict[int, set[int]]]): hashes of the rows that have
+              been parsed per hash of the query.
+        """
         super().__init__()
-        self._row_caches = {}
+        self.row_caches = {} if row_caches is None else row_caches
 
     def CacheQueryResults(self, sql_results, attribute_name, key_name, column_names):
         """Build a dictionary object based on a SQL command.
@@ -97,9 +107,9 @@ class SQLiteCache(plugins.BasePluginCache):
           set: hashes of the rows that have been parsed.
         """
         query_hash = hash(query)
-        if query_hash not in self._row_caches:
-            self._row_caches[query_hash] = set()
-        return self._row_caches[query_hash]
+        if query_hash not in self.row_caches:
+            self.row_caches[query_hash] = set()
+        return self.row_caches[query_hash]
 
 
 class SQLiteDatabase:
@@ -473,8 +483,10 @@ class SQLiteParser(interface.FileEntryParser):
 
         parser_mediator.ProduceEventDataStream(event_data_stream)
 
-        # Create a cache in which the resulting tables are cached.
-        cache = SQLiteCache()
+        # The rows that were parsed from the database without the WAL file are not
+        # parsed again. The resulting tables need to be cached again since these can
+        # be changed by the WAL file.
+        cache = SQLiteCache(row_caches=cache.row_caches)
 
         display_name = parser_mediator.GetDisplayName(file_entry=wal_file_entry)
 
