@@ -238,6 +238,14 @@ class UserAccountArtifactTest(shared_test_lib.BaseTestCase):
         path_segments = attribute_container.GetUserDirectoryPathSegments()
         self.assertEqual(path_segments, ["", "home", "test1"])
 
+        # Test a POSIX user directory that contains a backslash, such as the home
+        # directory of a domain user.
+        attribute_container = artifacts.UserAccountArtifact(
+            user_directory="/home/CORP\\alice"
+        )
+        path_segments = attribute_container.GetUserDirectoryPathSegments()
+        self.assertEqual(path_segments, ["", "home", "CORP\\alice"])
+
         # Test a Windows user directory without path segment separator, such as
         # a user account read back from storage.
         attribute_container = artifacts.UserAccountArtifact(

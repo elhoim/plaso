@@ -617,8 +617,10 @@ class UserAccountArtifact(ArtifactAttributeContainer):
         if not path_separator:
             # The path segment separator is not preserved by the storage, hence
             # a user directory that contains a backslash, such as a Windows
-            # profile path, is considered to use backslash as separator.
-            if "\\" in self.user_directory:
+            # profile path, is considered to use backslash as separator. Note
+            # that a POSIX path can contain a backslash, such as the home
+            # directory of a domain user "/home/DOMAIN\user".
+            if not self.user_directory.startswith("/") and "\\" in self.user_directory:
                 path_separator = "\\"
             else:
                 path_separator = "/"
