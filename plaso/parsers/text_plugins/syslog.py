@@ -585,9 +585,7 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
         + pyparsing.Literal("port")
         + _SSH_PORT
         + pyparsing.Literal(":")
-        + pyparsing.Word(pyparsing.nums)
-        .set_parse_action(lambda tokens: int(tokens[0], 10))
-        .set_results_name("disconnect_reason_code")
+        + pyparsing.Word(pyparsing.nums).set_results_name("disconnect_reason_code")
         + pyparsing.Literal(":")
         + pyparsing.SkipTo(_SSHD_PREAUTH_SUFFIX + pyparsing.StringEnd())
         .set_parse_action(lambda tokens: tokens[0].strip())
@@ -819,7 +817,9 @@ class BaseSyslogTextPlugin(interface.TextPlugin):
         elif key == "received_disconnect":
             event_data = SyslogSSHReceivedDisconnectEventData()
             event_data.disconnect_reason = structure.get("disconnect_reason")
-            event_data.disconnect_reason_code = structure.get("disconnect_reason_code")
+            event_data.disconnect_reason_code = self._GetDecimalValueFromStructure(
+                structure, "disconnect_reason_code"
+            )
         else:
             return None
 
