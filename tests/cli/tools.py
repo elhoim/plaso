@@ -8,8 +8,6 @@ import sys
 import unittest
 from unittest import mock
 
-from unittest import mock
-
 from plaso.cli import tools
 from plaso.lib import errors
 
