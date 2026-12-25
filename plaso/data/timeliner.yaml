@@ -541,6 +541,12 @@ attribute_mappings:
   description: 'Content Modification Time'
 place_holder_event: true
 ---
+data_type: 'gnome:application_state:entry'
+attribute_mappings:
+- name: 'last_seen_time'
+  description: 'Last Seen Time'
+place_holder_event: true
+---
 data_type: 'google_drive_sync_log:entry'
 attribute_mappings:
 - name: 'added_time'
