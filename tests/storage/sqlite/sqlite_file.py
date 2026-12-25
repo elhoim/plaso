@@ -12,6 +12,8 @@ import zlib
 
 from acstore.containers import interface as containers_interface
 
+from dfdatetime import filetime as dfdatetime_filetime
+
 from plaso.containers import events
 from plaso.engine import configurations
 from plaso.engine import profilers
@@ -206,6 +208,31 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 test_store.Close()
                 storage_profiler.Stop()
 
+    def testCreateEventFromRow(self):
+        """Tests the _CreateEventFromRow function."""
+        column_names = ["_event_data_identifier", "date_time", "timestamp_desc"]
+        date_time = (
+            '{"__class_name__": "Filetime", "__type__": "DateTimeValues", '
+            '"timestamp": 132649609224911432}'
+        )
+        test_store = sqlite_file.SQLiteStorageFile()
+
+        event = test_store._CreateEventFromRow(
+            column_names, (1, "event_data.5", date_time, "Creation Time"), 1
+        )
+        self.assertIsInstance(event, events.EventObject)
+        self.assertIsInstance(event.date_time, dfdatetime_filetime.Filetime)
+        self.assertEqual(event.date_time.timestamp, 132649609224911432)
+        self.assertEqual(event.timestamp_desc, "Creation Time")
+
+        event_data_identifier = event.GetEventDataIdentifier()
+        self.assertEqual(event_data_identifier.CopyToString(), "event_data.5")
+
+        event = test_store._CreateEventFromRow(column_names, (2, None, None, None), 1)
+        self.assertIsNone(event.GetEventDataIdentifier())
+        self.assertIsNone(event.date_time)
+        self.assertIsNone(event.timestamp_desc)
+
     def testDeserializeAttributeContainer(self):
         """Tests the _DeserializeAttributeContainer function."""
         event_data_stream_identifier = (
@@ -260,6 +287,34 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                     )
             finally:
                 serializers_profiler.Stop()
+
+    def testDeserializeDateTimeValues(self):
+        """Tests the _DeserializeDateTimeValues function."""
+        serialized_values = [
+            (
+                f'{{"__class_name__": "Filetime", "__type__": "DateTimeValues", '
+                f'"timestamp": {timestamp:d}}}'
+            )
+            for timestamp in range(3)
+        ]
+        test_store = sqlite_file.SQLiteStorageFile()
+
+        with mock.patch.object(test_store, "_MAXIMUM_CACHED_DATE_TIME_VALUES", 2):
+            date_times = [
+                test_store._DeserializeDateTimeValues(serialized_value)
+                for serialized_value in serialized_values
+            ]
+
+        self.assertEqual([date_time.timestamp for date_time in date_times], [0, 1, 2])
+
+        # Test that the size of the cache is limited.
+        self.assertEqual(len(test_store._date_time_values_cache), 1)
+
+        date_time = test_store._DeserializeDateTimeValues(serialized_values[2])
+        self.assertIs(date_time, date_times[2])
+
+        with self.assertRaises(ValueError):
+            test_store._DeserializeDateTimeValues("bogus")
 
     def testGetAttributeContainersWithFilter(self):
         """Tests the _GetAttributeContainersWithFilter function."""
