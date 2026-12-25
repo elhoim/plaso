@@ -29,6 +29,15 @@ class SingleProcessEngine(engine.BaseEngine):
     # Maximum number of dfVFS file system objects to cache.
     _FILE_SYSTEM_CACHE_SIZE = 3
 
+    # Types of file systems that are not cached, since these only consist of
+    # a root file entry and would remove the parent file system from the cache.
+    _TYPES_NOT_TO_CACHE = frozenset(
+        [
+            dfvfs_definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+            dfvfs_definitions.TYPE_INDICATOR_GZIP,
+        ]
+    )
+
     def __init__(self, status_update_callback=None):
         """Initializes a single process extraction engine.
 
@@ -273,7 +282,7 @@ class SingleProcessEngine(engine.BaseEngine):
             if (
                 path_spec
                 and not path_spec.IsSystemLevel()
-                and path_spec.type_indicator != dfvfs_definitions.TYPE_INDICATOR_GZIP
+                and path_spec.type_indicator not in self._TYPES_NOT_TO_CACHE
             ):
                 self._CacheFileSystem(file_system)
 

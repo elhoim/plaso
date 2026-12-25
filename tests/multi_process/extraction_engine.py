@@ -395,6 +395,53 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
         storage_writer.Close()
 
+    def testInternalOpenFileEntryToProcess(self):
+        """Tests the _OpenFileEntryToProcess function."""
+        # pylint: disable=protected-access
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+
+        test_file_path = self._GetTestFilePath(["syslog.tar"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+        tar_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_TAR, location="/syslog", parent=path_spec
+        )
+        event_source = event_sources.EventSource(
+            file_entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_FILE,
+            path_spec=tar_path_spec,
+        )
+        file_entry = test_engine._OpenFileEntryToProcess(storage_writer, event_source)
+        self.assertIsNotNone(file_entry)
+        self.assertEqual(test_engine._file_system_cache, [file_entry.GetFileSystem()])
+
+        # The file system of a compressed stream is not cached, so that it does not
+        # remove another file system from the cache.
+        test_file_path = self._GetTestFilePath(["syslog.gz"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+        gzip_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_GZIP, parent=path_spec
+        )
+        event_source = event_sources.EventSource(
+            file_entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_FILE,
+            path_spec=gzip_path_spec,
+        )
+        file_system = file_entry.GetFileSystem()
+        file_entry = test_engine._OpenFileEntryToProcess(storage_writer, event_source)
+        self.assertIsNotNone(file_entry)
+        self.assertEqual(test_engine._file_system_cache, [file_system])
+
+        storage_writer.Close()
+
     def testInternalCheckStatusWorkerProcessWithKilledWorker(self):
         """Tests the _CheckStatusWorkerProcess function with a killed worker."""
         # pylint: disable=protected-access
