@@ -68,6 +68,14 @@ plaso.multi\_process.merge\_helpers module
    :show-inheritance:
    :undoc-members:
 
+plaso.multi\_process.ordered\_workers module
+--------------------------------------------
+
+.. automodule:: plaso.multi_process.ordered_workers
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.multi\_process.output\_engine module
 ------------------------------------------
 

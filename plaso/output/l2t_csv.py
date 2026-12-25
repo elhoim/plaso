@@ -291,6 +291,8 @@ class L2TCSVOutputModule(text_file.SortedTextFileOutputModule):
     NAME = "l2tcsv"
     DESCRIPTION = "CSV format used by legacy log2timeline, with 17 fixed fields."
 
+    SUPPORTS_OUTPUT_BUFFER = True
+
     _FIELD_NAMES = [
         "date",
         "time",

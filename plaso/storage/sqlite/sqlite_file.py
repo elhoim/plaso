@@ -419,6 +419,55 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
                 filter_expression=sql_filter_expression,
             )
 
+    def GetEventsByIndexes(self, indexes):
+        """Retrieves specific events.
+
+        Args:
+          indexes (list[int]): event indexes.
+
+        Returns:
+          list[EventObject]: events in the order of the indexes.
+
+        Raises:
+          OSError: when there is an error querying the storage file.
+        """
+        schema = self._GetAttributeContainerSchema(self._CONTAINER_TYPE_EVENT)
+        row_numbers_string = ", ".join(f"{index + 1:d}" for index in indexes)
+
+        events_per_index = {
+            event.GetIdentifier().sequence_number - 1: event
+            for event in self._GetAttributeContainersWithFilter(
+                self._CONTAINER_TYPE_EVENT,
+                column_names=sorted(schema.keys()),
+                filter_expression=f"_identifier IN ({row_numbers_string:s})",
+            )
+        }
+        return [events_per_index[index] for index in indexes]
+
+    def GetSortedEventIndexes(self):
+        """Retrieves the event indexes in increasing chronological order.
+
+        Yields:
+          tuple[int, int]: index and timestamp of the event.
+
+        Raises:
+          OSError: when there is an error querying the storage file.
+        """
+        if not self._HasTable(self._CONTAINER_TYPE_EVENT):
+            return
+
+        # Use a local cursor to prevent another query interrupting the generator.
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(
+                f"SELECT _identifier - 1, timestamp FROM "
+                f"{self._CONTAINER_TYPE_EVENT:s} ORDER BY timestamp"
+            )
+        except (sqlite3.InterfaceError, sqlite3.OperationalError) as exception:
+            raise OSError(f"Unable to query storage file with error: {exception!s}")
+
+        yield from cursor
+
     def GetSortedEvents(self, time_range=None):
         """Retrieves the events in increasing chronological order.
 

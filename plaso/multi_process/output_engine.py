@@ -1,6 +1,10 @@
 """The output and formatting multi-processing engine."""
 
+import functools
 import heapq
+import logging
+import logging.handlers
+import multiprocessing
 import os
 
 from plaso.containers import events
@@ -10,8 +14,35 @@ from plaso.lib import definitions
 from plaso.lib import errors
 from plaso.multi_process import engine
 from plaso.multi_process import logger
+from plaso.multi_process import ordered_workers
 from plaso.output import mediator as output_mediator
 from plaso.storage import time_range as storage_time_range
+
+
+class _BufferedLogHandler(logging.handlers.QueueHandler):
+    """Log handler that buffers log records."""
+
+    def __init__(self):
+        """Initializes a buffered log handler."""
+        super().__init__([])
+
+    def enqueue(self, record):
+        """Buffers a log record.
+
+        Args:
+          record (logging.LogRecord): log record.
+        """
+        self.queue.append(record)
+
+    def GetRecords(self):
+        """Retrieves the buffered log records and starts a new buffer.
+
+        Returns:
+          list[logging.LogRecord]: log records.
+        """
+        records = self.queue
+        self.queue = []
+        return records
 
 
 class PsortEventHeap:
@@ -120,12 +151,38 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
 
     _HEAP_MAXIMUM_EVENTS = 100000
 
+    # Default maximum number of worker processes.
+    _MAXIMUM_WORKER_PROCESSES = 7
+
+    # Minimum number of events for which to use worker processes.
+    _MINIMUM_EVENTS_FOR_WORKER_PROCESSES = 10000
+
+    # Number of events after which a worker process returns formatted events.
+    _WORKER_OUTPUT_BUFFER_SIZE = 8192
+
+    # Number of events that are formatted at once by a worker process.
+    _WORKER_TASK_SIZE = 4096
+
     _MESSAGE_FORMATTERS_DIRECTORY_NAME = "formatters"
 
     _MESSAGE_FORMATTERS_FILE_NAME = "formatters.yaml"
 
-    def __init__(self):
-        """Initializes an output and formatting multi-processing engine."""
+    def __init__(self, number_of_worker_processes=0):
+        """Initializes an output and formatting multi-processing engine.
+
+        Args:
+          number_of_worker_processes (Optional[int]): number of worker processes,
+              where 0 represents the number of available CPUs minus one, with a
+              maximum, and 1 represents to format events in the main process.
+        """
+        if number_of_worker_processes < 1:
+            try:
+                number_of_worker_processes = min(
+                    multiprocessing.cpu_count() - 1, self._MAXIMUM_WORKER_PROCESSES
+                )
+            except NotImplementedError:
+                number_of_worker_processes = 1
+
         super().__init__()
         # The export event heap is used to make sure the events are sorted in
         # a deterministic way.
@@ -133,11 +190,14 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         self._events_status = processing_status.EventsStatus()
         self._export_event_heap = PsortEventHeap()
         self._export_event_timestamp = 0
+        self._log_handler = None
         self._number_of_consumed_events = 0
+        self._number_of_worker_processes = number_of_worker_processes
         self._output_mediator = None
         self._processing_configuration = None
         self._status = definitions.STATUS_INDICATOR_IDLE
         self._status_update_callback = None
+        self._worker_storage_reader = None
 
     def _CreateOutputMediator(self, storage_reader, processing_configuration):
         """Creates an output mediator.
@@ -317,18 +377,7 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         self._events_status.number_of_events_from_time_slice = 0
 
         for event in self._GetSortedEvents(storage_reader, time_range=time_slice_range):
-            event_data_identifier = event.GetEventDataIdentifier()
-            event_data = storage_reader.GetAttributeContainerByIdentifier(
-                events.EventData.CONTAINER_TYPE, event_data_identifier
-            )
-
-            event_data_stream_identifier = event_data.GetEventDataStreamIdentifier()
-            if event_data_stream_identifier:
-                event_data_stream = storage_reader.GetAttributeContainerByIdentifier(
-                    events.EventDataStream.CONTAINER_TYPE, event_data_stream_identifier
-                )
-            else:
-                event_data_stream = None
+            event_data, event_data_stream = self._GetEventData(storage_reader, event)
 
             event_tag = None
             if not resolve_event_tag:
@@ -429,8 +478,53 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                     break
 
         self._FlushExportBuffer(
-            storage_reader, output_module, resolve_event_tag=resolve_event_tag
+            storage_reader,
+            output_module,
+            deduplicate_events=deduplicate_events,
+            resolve_event_tag=resolve_event_tag,
         )
+
+    def _ExportEventsWithWorkers(self, worker_pool, storage_reader, output_module):
+        """Exports events that are formatted by worker processes.
+
+        Args:
+          worker_pool (OrderedWorkerPool): worker pool.
+          storage_reader (StorageReader): storage reader.
+          output_module (OutputModule): output module.
+        """
+        self._status = definitions.STATUS_INDICATOR_EXPORTING
+
+        # The Windows EventLog resources helper logs a message once, but every worker
+        # process has its own helper.
+        winevt_rc_messages = set()
+
+        for output_buffer, events_status, log_records in worker_pool.ProcessWorkItems(
+            self._GetWorkerTasks(storage_reader)
+        ):
+            for log_record in log_records:
+                if log_record.module == "winevt_rc":
+                    if log_record.msg in winevt_rc_messages:
+                        continue
+
+                    winevt_rc_messages.add(log_record.msg)
+
+                logging.getLogger(log_record.name).handle(log_record)
+
+            output_module.WriteOutputBuffer(self._output_mediator, output_buffer)
+
+            (
+                number_of_consumed_events,
+                number_of_duplicate_events,
+                number_of_filtered_events,
+                number_of_macb_grouped_events,
+            ) = events_status
+
+            self._number_of_consumed_events += number_of_consumed_events
+            self._events_status.number_of_duplicate_events += number_of_duplicate_events
+            self._events_status.number_of_filtered_events += number_of_filtered_events
+            self._events_status.number_of_macb_grouped_events += (
+                number_of_macb_grouped_events
+            )
 
     def _FlushExportBuffer(
         self,
@@ -523,6 +617,94 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         if macb_group:
             output_module.WriteFieldValuesOfMACBGroup(self._output_mediator, macb_group)
 
+    def _FormatEvents(
+        self, output_module, deduplicate_events, event_filter, event_indexes
+    ):
+        """Formats events, this function is called in a worker process.
+
+        Args:
+          output_module (OutputModule): output module.
+          deduplicate_events (bool): True if events should be deduplicated.
+          event_filter (EventObjectFilter): event filter or None if not set.
+          event_indexes (list[int]): indexes of the events in chronological order,
+              which must contain all events with a specific timestamp.
+
+        Yields:
+          tuple[list[object], tuple[int, int, int, int], list[logging.LogRecord]]:
+              buffered output, number of consumed, duplicate, filtered and MACB
+              grouped events, and log records.
+        """
+        resolve_event_tag = event_filter is None
+        storage_reader = self._worker_storage_reader
+
+        for index in range(0, len(event_indexes), self._EVENT_DATA_PREFETCH_SIZE):
+            events_batch = storage_reader.GetEventsByIndexes(
+                event_indexes[index : index + self._EVENT_DATA_PREFETCH_SIZE]
+            )
+            self._PrefetchEventData(storage_reader, events_batch)
+
+            for event in events_batch:
+                event_data, event_data_stream = self._GetEventData(
+                    storage_reader, event
+                )
+                event_tag = None
+                if event_filter:
+                    event_tag = self._GetEventTag(storage_reader, event)
+                    filter_match = event_filter.Match(
+                        event, event_data, event_data_stream, event_tag
+                    )
+                    # pylint: disable=singleton-comparison
+                    if filter_match == False:
+                        self._events_status.number_of_filtered_events += 1
+                        continue
+
+                self._ExportEvent(
+                    storage_reader,
+                    output_module,
+                    event,
+                    event_data,
+                    event_data_stream,
+                    event_tag=event_tag,
+                    deduplicate_events=deduplicate_events,
+                    resolve_event_tag=resolve_event_tag,
+                )
+                self._number_of_consumed_events += 1
+
+            if self._number_of_consumed_events >= self._WORKER_OUTPUT_BUFFER_SIZE:
+                yield self._GetFormattedEvents(output_module)
+
+        self._FlushExportBuffer(
+            storage_reader,
+            output_module,
+            deduplicate_events=deduplicate_events,
+            resolve_event_tag=resolve_event_tag,
+        )
+        yield self._GetFormattedEvents(output_module)
+
+    def _GetEventData(self, storage_reader, event):
+        """Retrieves the event data and event data stream of an event.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+          event (EventObject): event.
+
+        Returns:
+          tuple[EventData, EventDataStream]: event data and event data stream,
+              where the event data stream is None if not available.
+        """
+        event_data = storage_reader.GetAttributeContainerByIdentifier(
+            events.EventData.CONTAINER_TYPE, event.GetEventDataIdentifier()
+        )
+        event_data_stream = None
+
+        event_data_stream_identifier = event_data.GetEventDataStreamIdentifier()
+        if event_data_stream_identifier:
+            event_data_stream = storage_reader.GetAttributeContainerByIdentifier(
+                events.EventDataStream.CONTAINER_TYPE, event_data_stream_identifier
+            )
+
+        return event_data, event_data_stream
+
     def _GetEventTag(self, storage_reader, event):
         """Retrieves the event tag of an event.
 
@@ -537,12 +719,75 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
           EventTag: event tag or None if the event has no event tag.
         """
         if self._event_tags is None:
-            self._event_tags = {}
-            for event_tag in storage_reader.GetAttributeContainers("event_tag"):
-                lookup_key = event_tag.GetEventIdentifier().CopyToString()
-                self._event_tags.setdefault(lookup_key, event_tag)
+            self._ReadEventTags(storage_reader)
 
         return self._event_tags.get(event.GetIdentifier().CopyToString())
+
+    def _GetFormattedEvents(self, output_module):
+        """Retrieves the events formatted since the last call in a worker process.
+
+        Args:
+          output_module (OutputModule): output module.
+
+        Returns:
+          tuple[list[object], tuple[int, int, int, int], list[logging.LogRecord]]:
+              buffered output, number of consumed, duplicate, filtered and MACB
+              grouped events, and log records.
+        """
+        events_status = (
+            self._number_of_consumed_events,
+            self._events_status.number_of_duplicate_events,
+            self._events_status.number_of_filtered_events,
+            self._events_status.number_of_macb_grouped_events,
+        )
+        self._events_status = processing_status.EventsStatus()
+        self._number_of_consumed_events = 0
+
+        return (
+            output_module.GetOutputBuffer(),
+            events_status,
+            self._log_handler.GetRecords(),
+        )
+
+    def _GetWorkerTasks(self, storage_reader):
+        """Retrieves the events that should be formatted by the worker processes.
+
+        Events with the same timestamp are always part of the same task, since they
+        are sorted, deduplicated and grouped together.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+
+        Yields:
+          list[int]: event indexes in chronological order.
+        """
+        event_indexes = []
+        last_timestamp = None
+
+        for event_index, timestamp in storage_reader.GetSortedEventIndexes():
+            if (
+                timestamp != last_timestamp
+                and len(event_indexes) >= self._WORKER_TASK_SIZE
+            ):
+                yield event_indexes
+                event_indexes = []
+
+            event_indexes.append(event_index)
+            last_timestamp = timestamp
+
+        if event_indexes:
+            yield event_indexes
+
+    def _ReadEventTags(self, storage_reader):
+        """Reads the event tags from the storage.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+        """
+        self._event_tags = {}
+        for event_tag in storage_reader.GetAttributeContainers("event_tag"):
+            lookup_key = event_tag.GetEventIdentifier().CopyToString()
+            self._event_tags.setdefault(lookup_key, event_tag)
 
     def _ReadMessageFormatters(
         self, output_mediator_object, data_location, custom_formatters_path
@@ -601,6 +846,81 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
                     f"Unable to read custrom message formatters from file: "
                     f"{formatters_file:s} with error: {exception!s}"
                 )
+
+    def _StartFormattingEvents(self, storage_reader, output_module):
+        """Starts formatting events, this function is called in a worker process.
+
+        Args:
+          storage_reader (StorageReader): storage reader of the main process.
+          output_module (OutputModule): output module.
+        """
+        # Pass log records to the main process, so that they are logged in the same
+        # order as the output.
+        self._log_handler = _BufferedLogHandler()
+        logging.root.handlers = [self._log_handler]
+
+        self._worker_storage_reader = storage_reader.Copy()
+        self._output_mediator.SetStorageReader(self._worker_storage_reader)
+
+        self._events_status = processing_status.EventsStatus()
+        self._number_of_consumed_events = 0
+
+        output_module.StartOutputBuffer()
+
+    def _StartWorkerPool(
+        self, storage_reader, output_module, deduplicate_events, event_filter
+    ):
+        """Starts a pool of worker processes to format events.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+          output_module (OutputModule): output module.
+          deduplicate_events (bool): True if events should be deduplicated.
+          event_filter (EventObjectFilter): event filter or None if not set.
+
+        Returns:
+          OrderedWorkerPool: worker pool.
+        """
+        # Read the event tags once, before the worker processes are forked.
+        self._ReadEventTags(storage_reader)
+
+        worker_pool = ordered_workers.OrderedWorkerPool(
+            self._number_of_worker_processes,
+            functools.partial(
+                self._FormatEvents, output_module, deduplicate_events, event_filter
+            ),
+            functools.partial(
+                self._StartFormattingEvents, storage_reader, output_module
+            ),
+        )
+        worker_pool.Start()
+        return worker_pool
+
+    def _SupportsWorkerPool(
+        self, storage_reader, output_module, event_filter, time_slice
+    ):
+        """Determines if the events can be formatted by worker processes.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+          output_module (OutputModule): output module.
+          event_filter (EventObjectFilter): event filter or None if not set.
+          time_slice (TimeSlice): slice of time to output or None if not set.
+
+        Returns:
+          bool: True if the events can be formatted by worker processes.
+        """
+        return (
+            self._number_of_worker_processes > 1
+            and ordered_workers.OrderedWorkerPool.IsSupported()
+            and output_module.SUPPORTS_OUTPUT_BUFFER
+            and storage_reader.SUPPORTS_EVENT_INDEXES
+            and not time_slice
+            and not getattr(event_filter, "limit", None)
+            and not self._processing_configuration.profiling.profilers
+            and storage_reader.GetNumberOfAttributeContainers("event")
+            >= self._MINIMUM_EVENTS_FOR_WORKER_PROCESSES
+        )
 
     def _UpdateForemanProcessStatus(self):
         """Update the foreman process status."""
@@ -685,23 +1005,41 @@ class OutputAndFormattingMultiProcessEngine(engine.MultiProcessEngine):
         )
         output_module.WriteHeader(self._output_mediator)
 
+        # Start the worker processes before the status update thread, since it is not
+        # safe to fork a process with multiple threads.
+        worker_pool = None
+        if self._SupportsWorkerPool(
+            storage_reader, output_module, event_filter, time_slice
+        ):
+            worker_pool = self._StartWorkerPool(
+                storage_reader, output_module, deduplicate_events, event_filter
+            )
+
         self._StartStatusUpdateThread()
 
         self._StartProfiling(self._processing_configuration.profiling)
 
         try:
-            self._ExportEvents(
-                storage_reader,
-                output_module,
-                deduplicate_events=deduplicate_events,
-                event_filter=event_filter,
-                time_slice=time_slice,
-                use_time_slicer=use_time_slicer,
-            )
+            if worker_pool:
+                self._ExportEventsWithWorkers(
+                    worker_pool, storage_reader, output_module
+                )
+            else:
+                self._ExportEvents(
+                    storage_reader,
+                    output_module,
+                    deduplicate_events=deduplicate_events,
+                    event_filter=event_filter,
+                    time_slice=time_slice,
+                    use_time_slicer=use_time_slicer,
+                )
 
             self._status = definitions.STATUS_INDICATOR_COMPLETED
 
         finally:
+            if worker_pool:
+                worker_pool.Stop()
+
             # Stop the status update thread after close of the storage writer
             # so we include the storage sync to disk in the status updates.
             self._StopStatusUpdateThread()

@@ -30,6 +30,11 @@ Some other basic options are:
 $ psort.py [-a] [-o FORMAT] [-w OUTPUTFILE] [--output-time-zone TIME_ZONE] STORAGE_FILE FILTER
 ```
 
+By default **psort** uses multiple worker processes to format the events of larger
+storage files, on Linux and for the dynamic, json_line, l2tcsv, l2ttln, tln and
+xlsx output formats. Use ``--workers`` to change the number of worker processes,
+where ``--workers 1`` formats the events in the main process.
+
 ### Output format
 
 **psort** uses output modules to output in different formats. To see a list of

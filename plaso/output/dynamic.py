@@ -147,6 +147,8 @@ class DynamicOutputModule(shared_dsv.DSVOutputModule):
     NAME = "dynamic"
     DESCRIPTION = "Dynamic selection of fields for a separated value output format."
 
+    SUPPORTS_OUTPUT_BUFFER = True
+
     SUPPORTS_ADDITIONAL_FIELDS = True
     SUPPORTS_CUSTOM_FIELDS = True
 

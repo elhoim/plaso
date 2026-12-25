@@ -404,7 +404,9 @@ class PstealTool(
                 self._storage_file_path
             )
             # TODO: add single process output and formatting engine support.
-            output_engine = multi_output_engine.OutputAndFormattingMultiProcessEngine()
+            output_engine = multi_output_engine.OutputAndFormattingMultiProcessEngine(
+                number_of_worker_processes=self._number_of_extraction_workers
+            )
 
             output_engine.ExportEvents(
                 storage_reader,

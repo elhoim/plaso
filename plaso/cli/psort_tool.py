@@ -56,6 +56,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
         """
         super().__init__(input_reader=input_reader, output_writer=output_writer)
         self._deduplicate_events = True
+        self._number_of_worker_processes = 0
         self._preferred_language = None
         self._process_memory_limit = None
         self._status_view = status_view.StatusView(self._output_writer, self.NAME)
@@ -177,6 +178,14 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
                 f"be 0 or greater."
             )
 
+        number_of_worker_processes = getattr(options, "workers", None) or 0
+
+        if number_of_worker_processes < 0:
+            raise errors.BadConfigOption(
+                f"Invalid number of workers: {number_of_worker_processes:d}, value "
+                f"must be 0 or greater."
+            )
+
         worker_timeout = getattr(options, "worker_timeout", None)
 
         if worker_timeout is not None and worker_timeout <= 0.0:
@@ -185,6 +194,7 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
                 f"than 0.0 minutes."
             )
 
+        self._number_of_worker_processes = number_of_worker_processes
         self._worker_memory_limit = worker_memory_limit
         self._worker_timeout = worker_timeout
 
@@ -227,6 +237,19 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
                 "status updates is considered inactive. The default timeout is "
                 "15.0 minutes. If a worker process exceeds this timeout it is "
                 "killed by the main (foreman) process."
+            ),
+        )
+        argument_group.add_argument(
+            "--workers",
+            dest="workers",
+            action="store",
+            type=int,
+            default=0,
+            help=(
+                "Number of worker processes that format events. The default is the "
+                "number of available system CPUs minus one, for the main (foreman) "
+                "process, with a maximum of 7. Use 1 to format events in the main "
+                "process."
             ),
         )
 
@@ -488,7 +511,9 @@ class PsortTool(analysis_tool.AnalysisTool, tool_options.OutputModuleOptions):
                 self._storage_file_path
             )
             # TODO: add single process output and formatting engine support.
-            output_engine = multi_output_engine.OutputAndFormattingMultiProcessEngine()
+            output_engine = multi_output_engine.OutputAndFormattingMultiProcessEngine(
+                number_of_worker_processes=self._number_of_worker_processes
+            )
 
             output_engine.SetStatusUpdateInterval(self._status_view_interval)
 

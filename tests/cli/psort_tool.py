@@ -103,6 +103,7 @@ class PsortToolTest(test_lib.CLIToolTestCase):
             _EXPECTED_PROCESSING_OPTIONS = f"""\
 usage: psort_test.py [--temporary_directory DIRECTORY]
                      [--worker_memory_limit SIZE] [--worker_timeout MINUTES]
+                     [--workers WORKERS]
 
 Test argument parser.
 
@@ -122,11 +123,16 @@ Test argument parser.
                         default timeout is 15.0 minutes. If a worker process
                         exceeds this timeout it is killed by the main
                         (foreman) process.
+  --workers WORKERS     Number of worker processes that format events. The
+                        default is the number of available system CPUs minus
+                        one, for the main (foreman) process, with a maximum of
+                        7. Use 1 to format events in the main process.
 """
         else:
             _EXPECTED_PROCESSING_OPTIONS = f"""\
 usage: psort_test.py [--temporary_directory DIRECTORY]
                      [--worker_memory_limit SIZE] [--worker_timeout MINUTES]
+                     [--workers WORKERS]
 
 Test argument parser.
 
@@ -146,6 +152,10 @@ Test argument parser.
                         default timeout is 15.0 minutes. If a worker process
                         exceeds this timeout it is killed by the main
                         (foreman) process.
+  --workers WORKERS     Number of worker processes that format events. The
+                        default is the number of available system CPUs minus
+                        one, for the main (foreman) process, with a maximum of
+                        7. Use 1 to format events in the main process.
 """
     else:
         if _PYTHON3_13_OR_LATER:
@@ -153,6 +163,7 @@ Test argument parser.
 usage: psort_test.py [--process_memory_limit SIZE]
                      [--temporary_directory DIRECTORY]
                      [--worker_memory_limit SIZE] [--worker_timeout MINUTES]
+                     [--workers WORKERS]
 
 Test argument parser.
 
@@ -180,12 +191,17 @@ Test argument parser.
                         default timeout is 15.0 minutes. If a worker process
                         exceeds this timeout it is killed by the main
                         (foreman) process.
+  --workers WORKERS     Number of worker processes that format events. The
+                        default is the number of available system CPUs minus
+                        one, for the main (foreman) process, with a maximum of
+                        7. Use 1 to format events in the main process.
 """
         else:
             _EXPECTED_PROCESSING_OPTIONS = f"""\
 usage: psort_test.py [--process_memory_limit SIZE]
                      [--temporary_directory DIRECTORY]
                      [--worker_memory_limit SIZE] [--worker_timeout MINUTES]
+                     [--workers WORKERS]
 
 Test argument parser.
 
@@ -213,6 +229,10 @@ Test argument parser.
                         default timeout is 15.0 minutes. If a worker process
                         exceeds this timeout it is killed by the main
                         (foreman) process.
+  --workers WORKERS     Number of worker processes that format events. The
+                        default is the number of available system CPUs minus
+                        one, for the main (foreman) process, with a maximum of
+                        7. Use 1 to format events in the main process.
 """
 
     def testCreateOutputModule(self):

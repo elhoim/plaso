@@ -62,6 +62,25 @@ class TextFileOutputModuleTest(test_lib.OutputModuleTestCase):
 
         self.assertEqual(output, "x\\udab3\n")
 
+    def testWriteOutputBuffer(self):
+        """Tests the WriteOutputBuffer function."""
+        output_mediator = self._CreateOutputMediator()
+        output_module = text_file.TextFileOutputModule()
+        output_module.StartOutputBuffer()
+
+        output_module.WriteLine("first")
+        output_module.WriteText("second")
+
+        output_buffer = output_module.GetOutputBuffer()
+        self.assertEqual(output_buffer, ["first\n", "second"])
+        self.assertEqual(output_module.GetOutputBuffer(), [])
+
+        output_module = text_file.TextFileOutputModule()
+        output_module._file_object = io.StringIO()
+
+        output_module.WriteOutputBuffer(output_mediator, output_buffer)
+        self.assertEqual(output_module._file_object.getvalue(), "first\nsecond")
+
 
 if __name__ == "__main__":
     unittest.main()
