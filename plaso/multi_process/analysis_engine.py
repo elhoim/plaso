@@ -40,6 +40,14 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
     # plugin.
     _EVENT_TRIPLES_BATCH_SIZE = 256
 
+    # Maximum number of event data streams that are shared between events.
+    _MAXIMUM_CACHED_EVENT_DATA_STREAMS = 256
+
+    # Maximum number of events that are read before an incomplete batch is pushed, so
+    # that the queue of an analysis plugin does not time out if an event filter only
+    # matches few events.
+    _MAXIMUM_EVENTS_READ_PER_BATCH = 4096
+
     # Maximum number of batches of event triples per side of a queue.
     _MAXIMUM_QUEUED_BATCHES = 4
 
@@ -130,8 +138,19 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         event_data_streams = {}
         event_triples = []
+        number_of_read_events = 0
 
         for event in self._GetSortedEvents(storage_writer):
+            if len(event_triples) >= self._EVENT_TRIPLES_BATCH_SIZE or (
+                event_triples
+                and number_of_read_events >= self._MAXIMUM_EVENTS_READ_PER_BATCH
+            ):
+                self._PushEventTriples(event_triples)
+                event_triples = []
+                number_of_read_events = 0
+
+            number_of_read_events += 1
+
             event_data_identifier = event.GetEventDataIdentifier()
             event_data = storage_writer.GetAttributeContainerByIdentifier(
                 events.EventData.CONTAINER_TYPE, event_data_identifier
@@ -168,10 +187,6 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             event_triple.event_data = event_data
             event_triple.event_data_stream = event_data_stream
             event_triples.append(event_triple)
-
-            if len(event_triples) >= self._EVENT_TRIPLES_BATCH_SIZE:
-                self._PushEventTriples(event_triples)
-                event_triples = []
 
             self._number_of_consumed_events += 1
 
@@ -353,7 +368,7 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             event_data_stream = storage_writer.GetAttributeContainerByIdentifier(
                 events.EventDataStream.CONTAINER_TYPE, identifier
             )
-            if len(event_data_streams) >= self._EVENT_TRIPLES_BATCH_SIZE:
+            if len(event_data_streams) >= self._MAXIMUM_CACHED_EVENT_DATA_STREAMS:
                 event_data_streams.clear()
 
             event_data_streams[lookup_key] = event_data_stream

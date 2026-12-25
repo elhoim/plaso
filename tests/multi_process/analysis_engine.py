@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the task-based multi-process processing analysis engine."""
 
+import collections
 import gzip
 import logging
 import multiprocessing
@@ -11,6 +12,7 @@ import unittest
 
 from unittest import mock
 
+from plaso.analysis import sessionize
 from plaso.analysis import tagging
 from plaso.containers import sessions
 from plaso.engine import configurations
@@ -128,6 +130,90 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
             len({id(event_data_stream) for event_data_stream in event_data_streams}),
             len(identifiers),
         )
+
+    def testInternalAnalyzeEventsWithSelectiveEventFilter(self):
+        """Tests the _AnalyzeEvents function with a filter that matches few events."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        # The sessionize analysis plugin adds an event tag for every event it receives.
+        analysis_plugins = {"sessionize": sessionize.SessionizeAnalysisPlugin()}
+
+        # Match events 1, 2, 21 and 38.
+        filter_matches = [number in (1, 2, 21, 38) for number in range(1, 39)]
+        event_filter = mock.Mock(limit=None)
+        event_filter.Match.side_effect = filter_matches
+
+        test_engine = analysis_engine.AnalysisMultiProcessEngine()
+        test_engine._event_labels_counter = collections.Counter()
+        push_event_triples = test_engine._PushEventTriples
+        pushed_batches = []
+
+        def _PushEventTriples(event_triples):
+            """Pushes event triples and keeps track of the number of read events."""
+            pushed_batches.append((event_filter.Match.call_count, event_triples))
+            push_event_triples(event_triples)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            shutil.copyfile(test_file_path, temp_file)
+
+            storage_writer = storage_factory.StorageFactory.CreateStorageWriter(
+                definitions.DEFAULT_STORAGE_FORMAT
+            )
+            test_engine._processing_configuration = (
+                configurations.ProcessingConfiguration()
+            )
+            test_engine._session = sessions.Session()
+
+            test_engine._storage_file_path = temp_directory
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+            test_engine._StartAnalysisProcesses(analysis_plugins)
+
+            storage_writer.Open(path=temp_file)
+
+            try:
+                with mock.patch.multiple(
+                    test_engine,
+                    _MAXIMUM_EVENTS_READ_PER_BATCH=5,
+                    _PushEventTriples=_PushEventTriples,
+                ):
+                    events_counter = test_engine._AnalyzeEvents(
+                        storage_writer, analysis_plugins, event_filter=event_filter
+                    )
+
+                tagged_events = [
+                    event_tag.GetEventIdentifier().CopyToString()
+                    for event_tag in storage_writer.GetAttributeContainers("event_tag")
+                    if any(label.startswith("session_") for label in event_tag.labels)
+                ]
+            finally:
+                storage_writer.Close()
+
+            test_engine._StopAnalysisProcesses()
+
+        self.assertEqual(events_counter["Events filtered"], 34)
+        self.assertEqual(events_counter["Events processed"], 4)
+
+        # Test that incomplete batches are pushed while events are read, and that
+        # nothing is pushed if no events match.
+        self.assertEqual(
+            [
+                (number_of_read_events, len(event_triples))
+                for number_of_read_events, event_triples in pushed_batches
+            ],
+            [(5, 2), (21, 1), (38, 1)],
+        )
+
+        # Test that the analysis plugin received every matching event once.
+        pushed_events = [
+            event_triple.event.GetIdentifier().CopyToString()
+            for _, event_triples in pushed_batches
+            for event_triple in event_triples
+        ]
+        self.assertEqual(len(set(pushed_events)), 4)
+        self.assertEqual(sorted(tagged_events), sorted(pushed_events))
 
     def testInternalCheckStatusAnalysisProcessWithRPCError(self):
         """Tests the _CheckStatusAnalysisProcess function with a RPC error."""
