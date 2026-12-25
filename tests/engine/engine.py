@@ -77,18 +77,6 @@ class BaseEngineTest(shared_test_lib.BaseTestCase):
         "PREFERRED_NTFS_BACK_END",
     ]
 
-    def setUp(self):
-        """Makes preparations before running an individual test."""
-        self._preferred_back_ends = {
-            name: getattr(dfvfs_definitions, name)
-            for name in self._PREFERRED_BACK_END_NAMES
-        }
-
-    def tearDown(self):
-        """Cleans up after running an individual test."""
-        for name, value in self._preferred_back_ends.items():
-            setattr(dfvfs_definitions, name, value)
-
     def testStartStopProfiling(self):
         """Tests the _StartProfiling and _StopProfiling functions."""
         with shared_test_lib.TempDirectory() as temp_directory:
@@ -329,47 +317,49 @@ class BaseEngineTest(shared_test_lib.BaseTestCase):
 
     def testSetPreferredVFSBackEnd(self):
         """Tests the SetPreferredVFSBackEnd function."""
+        preferred_back_ends = {
+            name: getattr(dfvfs_definitions, name)
+            for name in self._PREFERRED_BACK_END_NAMES
+        }
+        for name, value in preferred_back_ends.items():
+            self.addCleanup(setattr, dfvfs_definitions, name, value)
+
         engine.BaseEngine.SetPreferredVFSBackEnd("auto")
 
-        for name, value in self._preferred_back_ends.items():
+        for name, value in preferred_back_ends.items():
             self.assertEqual(getattr(dfvfs_definitions, name), value)
-
-        engine.BaseEngine.SetPreferredVFSBackEnd("fsntfs")
-
-        self.assertEqual(
-            dfvfs_definitions.PREFERRED_NTFS_BACK_END,
-            dfvfs_definitions.TYPE_INDICATOR_NTFS,
-        )
 
         engine.BaseEngine.SetPreferredVFSBackEnd("tsk")
 
-        self.assertEqual(
-            dfvfs_definitions.PREFERRED_EXT_BACK_END,
-            dfvfs_definitions.TYPE_INDICATOR_TSK,
-        )
-        self.assertEqual(
-            dfvfs_definitions.PREFERRED_FAT_BACK_END,
-            dfvfs_definitions.TYPE_INDICATOR_TSK,
-        )
-        self.assertEqual(
-            dfvfs_definitions.PREFERRED_GPT_BACK_END,
-            dfvfs_definitions.TYPE_INDICATOR_TSK_PARTITION,
-        )
-        self.assertEqual(
-            dfvfs_definitions.PREFERRED_HFS_BACK_END,
-            dfvfs_definitions.TYPE_INDICATOR_TSK,
-        )
-        self.assertEqual(
-            dfvfs_definitions.PREFERRED_NTFS_BACK_END,
-            dfvfs_definitions.TYPE_INDICATOR_TSK,
-        )
+        expected_back_ends = {
+            "PREFERRED_EXT_BACK_END": dfvfs_definitions.TYPE_INDICATOR_TSK,
+            "PREFERRED_FAT_BACK_END": dfvfs_definitions.TYPE_INDICATOR_TSK,
+            "PREFERRED_GPT_BACK_END": dfvfs_definitions.TYPE_INDICATOR_TSK_PARTITION,
+            "PREFERRED_HFS_BACK_END": dfvfs_definitions.TYPE_INDICATOR_TSK,
+            "PREFERRED_NTFS_BACK_END": dfvfs_definitions.TYPE_INDICATOR_TSK,
+        }
+        for name, value in expected_back_ends.items():
+            self.assertEqual(getattr(dfvfs_definitions, name), value)
 
-        engine.BaseEngine.SetPreferredVFSBackEnd("vsgpt")
+        # Test that every other back-end only changes its own preferred back-end.
+        for vfs_back_end, name, value in (
+            ("fsext", "PREFERRED_EXT_BACK_END", dfvfs_definitions.TYPE_INDICATOR_EXT),
+            ("fsfat", "PREFERRED_FAT_BACK_END", dfvfs_definitions.TYPE_INDICATOR_FAT),
+            ("fshfs", "PREFERRED_HFS_BACK_END", dfvfs_definitions.TYPE_INDICATOR_HFS),
+            (
+                "fsntfs",
+                "PREFERRED_NTFS_BACK_END",
+                dfvfs_definitions.TYPE_INDICATOR_NTFS,
+            ),
+            ("vsgpt", "PREFERRED_GPT_BACK_END", dfvfs_definitions.TYPE_INDICATOR_GPT),
+        ):
+            engine.BaseEngine.SetPreferredVFSBackEnd(vfs_back_end)
 
-        self.assertEqual(
-            dfvfs_definitions.PREFERRED_GPT_BACK_END,
-            dfvfs_definitions.TYPE_INDICATOR_GPT,
-        )
+            expected_back_ends[name] = value
+            for expected_name, expected_value in expected_back_ends.items():
+                self.assertEqual(
+                    getattr(dfvfs_definitions, expected_name), expected_value
+                )
 
 
 if __name__ == "__main__":
