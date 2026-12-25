@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
 """Tests for the output and formatting multi-processing engine."""
 
+import gzip
 import io
+import logging
 import os
 import unittest
+
+from unittest import mock
 
 from plaso.cli import time_slices
 from plaso.containers import events
 from plaso.engine import configurations
 from plaso.filters import event_filter
 from plaso.lib import definitions
+from plaso.lib import loggers
+from plaso.multi_process import ordered_workers
 from plaso.multi_process import output_engine
 from plaso.output import dynamic
 from plaso.output import interface as output_interface
+from plaso.output import json_line
+from plaso.output import l2t_csv
 from plaso.output import mediator as output_mediator
 from plaso.storage import factory as storage_factory
 
@@ -317,6 +325,62 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
             storage_file.AddAttributeContainer(event)
 
         storage_file.Close()
+
+    def _ExportTestEvents(
+        self,
+        path,
+        output_module,
+        number_of_worker_processes,
+        log_filename=None,
+        **kwargs,
+    ):
+        """Exports the events of a storage file for testing.
+
+        Args:
+          path (str): path of the storage file.
+          output_module (TextFileOutputModule): output module.
+          number_of_worker_processes (int): number of worker processes.
+          log_filename (Optional[str]): name of the log file.
+          kwargs (dict[str, object]): keyword arguments to pass to ExportEvents.
+
+        Returns:
+          tuple[str, EventsStatus]: output and events status.
+        """
+        output_module._file_object = io.StringIO()
+
+        configuration = configurations.ProcessingConfiguration()
+        configuration.data_location = shared_test_lib.DATA_PATH
+        configuration.log_filename = log_filename
+
+        test_engine = output_engine.OutputAndFormattingMultiProcessEngine(
+            number_of_worker_processes=number_of_worker_processes
+        )
+        test_engine.SetStatusUpdateInterval(0.01)
+
+        statuses = []
+        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(path)
+        try:
+            # The test events use the default message formatter.
+            with mock.patch.multiple(
+                test_engine,
+                _MINIMUM_EVENTS_FOR_WORKER_PROCESSES=1,
+                _ReadMessageFormatters=mock.DEFAULT,
+                _WORKER_OUTPUT_BUFFER_SIZE=16,
+                _WORKER_TASK_SIZE=2,
+            ):
+                test_engine.ExportEvents(
+                    storage_reader,
+                    output_module,
+                    configuration,
+                    status_update_callback=lambda status: statuses.append(
+                        dict(status.events_status.__dict__)
+                    ),
+                    **kwargs,
+                )
+        finally:
+            storage_reader.Close()
+
+        return output_module._file_object.getvalue(), statuses[-1]
 
     # TODO: add test for _ExportEvent.
 
@@ -676,6 +740,121 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
             ]
         )
         self.assertEqual(lines[14], expected_line)
+
+    def testExportEventsWithoutDeduplication(self):
+        """Tests the ExportEvents function without deduplication."""
+        # Use duplicate events that all have the last timestamp.
+        event_values_list = [self._TEST_EVENTS[0]] * 3
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            self._CreateTestStorageFile(temp_file, event_values_list=event_values_list)
+
+            for deduplicate_events, expected_number_of_events in (
+                (True, 1),
+                (False, 3),
+            ):
+                output, status = self._ExportTestEvents(
+                    temp_file,
+                    dynamic.DynamicOutputModule(),
+                    1,
+                    deduplicate_events=deduplicate_events,
+                )
+                # Note that the output includes a header.
+                self.assertEqual(output.count("\n"), expected_number_of_events + 1)
+                self.assertEqual(
+                    status["number_of_duplicate_events"], 3 - expected_number_of_events
+                )
+
+    @unittest.skipUnless(
+        ordered_workers.OrderedWorkerPool.IsSupported(), "worker pool not supported"
+    )
+    def testExportEventsWithWorkerProcesses(self):
+        """Tests the ExportEvents function with worker processes."""
+        # Use groups of events with the same timestamp that are larger than a task.
+        event_values_list = []
+        for index in range(60):
+            for event_values in self._TEST_EVENTS[:4]:
+                event_values = dict(event_values)
+                event_values["timestamp"] = 5134324321 + index // 7
+                event_values["text"] = f"text {index % 5:d}"
+                event_values_list.append(event_values)
+
+        test_filter = event_filter.EventObjectFilter()
+        test_filter.CompileFilter("text contains 'text 3'")
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            self._CreateTestStorageFile(temp_file, event_values_list=event_values_list)
+
+            for output_module_class in (
+                dynamic.DynamicOutputModule,
+                json_line.JSONLineOutputModule,
+                l2t_csv.L2TCSVOutputModule,
+            ):
+                for kwargs in (
+                    {},
+                    {"deduplicate_events": False},
+                    {"event_filter": test_filter},
+                ):
+                    expected_output, expected_status = self._ExportTestEvents(
+                        temp_file, output_module_class(), 1, **kwargs
+                    )
+                    self.assertGreater(expected_output.count("\n"), 10)
+
+                    with mock.patch.object(
+                        output_engine.OutputAndFormattingMultiProcessEngine,
+                        "_ExportEvents",
+                    ) as mock_export_events:
+                        output, status = self._ExportTestEvents(
+                            temp_file, output_module_class(), 3, **kwargs
+                        )
+                        mock_export_events.assert_not_called()
+
+                    self.assertEqual(output, expected_output)
+                    self.assertEqual(status, expected_status)
+
+    @unittest.skipUnless(
+        ordered_workers.OrderedWorkerPool.IsSupported(), "worker pool not supported"
+    )
+    def testExportEventsWithWorkerProcessesAndCompressedLog(self):
+        """Tests that worker processes do not damage a compressed log file."""
+        original_handlers = list(logging.root.handlers)
+        original_level = logging.root.level
+        for handler in original_handlers:
+            logging.root.removeHandler(handler)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            self._CreateTestStorageFile(
+                temp_file, event_values_list=self._TEST_EVENTS[:4]
+            )
+            log_file = os.path.join(temp_directory, "test.log.gz")
+
+            try:
+                loggers.ConfigureLogging(filename=log_file, quiet_mode=True)
+                logging.warning("before export")
+
+                self._ExportTestEvents(
+                    temp_file, dynamic.DynamicOutputModule(), 3, log_filename=log_file
+                )
+                logging.info("information after export")
+                logging.warning("after export")
+
+            finally:
+                for handler in list(logging.root.handlers):
+                    logging.root.removeHandler(handler)
+                    handler.close()
+                for handler in original_handlers:
+                    logging.root.addHandler(handler)
+                logging.root.setLevel(original_level)
+
+            with gzip.open(log_file, "rt", encoding="utf-8") as file_object:
+                log_text = file_object.read()
+
+        self.assertIn("before export", log_text)
+        self.assertIn("after export", log_text)
+        self.assertNotIn("information after export", log_text)
 
 
 if __name__ == "__main__":

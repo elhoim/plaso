@@ -17,8 +17,17 @@ class OutputModule:
     # Value to indicate the output module supports outputting custom fields.
     SUPPORTS_CUSTOM_FIELDS = False
 
+    # Value to indicate the output module supports an output buffer, which allows
+    # events to be formatted in a different process than the one that writes them.
+    SUPPORTS_OUTPUT_BUFFER = False
+
     # Value to indicate the output module writes to an output file.
     WRITES_OUTPUT_FILE = False
+
+    def __init__(self):
+        """Initializes an output module."""
+        super().__init__()
+        self._output_buffer = None
 
     def _ReportEventError(self, event, event_data, error_message):
         """Reports an event related error.
@@ -71,9 +80,23 @@ class OutputModule:
         """
         return []
 
+    def GetOutputBuffer(self):
+        """Retrieves the buffered output and starts a new output buffer.
+
+        Returns:
+          list[object]: buffered output, that can be written by WriteOutputBuffer.
+        """
+        output_buffer = self._output_buffer
+        self._output_buffer = []
+        return output_buffer
+
     def Open(self, **kwargs):  # pylint: disable=unused-argument
         """Opens the output."""
         return
+
+    def StartOutputBuffer(self):
+        """Starts buffering the output instead of writing it."""
+        self._output_buffer = []
 
     @abc.abstractmethod
     def WriteFieldValues(self, output_mediator, field_values):
@@ -108,6 +131,18 @@ class OutputModule:
         as writing a file footer.
         """
         return
+
+    def WriteOutputBuffer(self, output_mediator, output_buffer):
+        """Writes buffered output.
+
+        Args:
+          output_mediator (OutputMediator): mediates interactions between output
+              modules and other components, such as storage and dfVFS.
+          output_buffer (list[object]): buffered output of GetOutputBuffer, which
+              by default contains output field values per name.
+        """
+        for field_values in output_buffer:
+            self.WriteFieldValues(output_mediator, field_values)
 
     def WriteHeader(self, output_mediator):  # pylint: disable=unused-argument
         """Writes the header to the output.

@@ -135,7 +135,17 @@ class TextFileOutputModule(interface.OutputModule):
         Args:
           text (str): text to output.
         """
-        self._file_object.write(f"{text:s}\n")
+        self.WriteText(f"{text:s}\n")
+
+    def WriteOutputBuffer(self, output_mediator, output_buffer):
+        """Writes buffered output.
+
+        Args:
+          output_mediator (OutputMediator): mediates interactions between output
+              modules and other components, such as storage and dfVFS.
+          output_buffer (list[str]): buffered output of GetOutputBuffer.
+        """
+        self.WriteText("".join(output_buffer))
 
     def WriteText(self, text):
         """Writes text to the output file.
@@ -143,7 +153,10 @@ class TextFileOutputModule(interface.OutputModule):
         Args:
           text (str): text to output.
         """
-        self._file_object.write(text)
+        if self._output_buffer is None:
+            self._file_object.write(text)
+        else:
+            self._output_buffer.append(text)
 
 
 class SortedTextFileOutputModule(TextFileOutputModule):
@@ -182,6 +195,27 @@ class SortedTextFileOutputModule(TextFileOutputModule):
           str: output string.
         """
 
+    def _WriteSortedString(self, primary_sort_key, sort_key, output_text):
+        """Writes an output string in sorted order.
+
+        Args:
+          primary_sort_key (str): primary key for the sort order, where the output
+              is only sorted between strings with the same primary key.
+          sort_key (str): key for the sort order.
+          output_text (str): output string.
+        """
+        if self._last_primary_sort_key is None:
+            self._last_primary_sort_key = primary_sort_key
+
+        if (
+            primary_sort_key != self._last_primary_sort_key
+            or self._sorted_strings_heap.IsFull()
+        ):
+            self._FlushSortedStringsHeap()
+
+        if output_text:
+            self._sorted_strings_heap.PushString(sort_key, output_text)
+
     def GetFieldValues(
         self, output_mediator, event, event_data, event_data_stream, event_tag
     ):
@@ -211,24 +245,18 @@ class SortedTextFileOutputModule(TextFileOutputModule):
           field_values (dict[str, str]): output field values per name.
         """
         primary_sort_key = field_values.get(self._SORT_KEY_FIELD_NAMES[0])
-        if self._last_primary_sort_key is None:
-            self._last_primary_sort_key = primary_sort_key
-
-        if (
-            primary_sort_key != self._last_primary_sort_key
-            or self._sorted_strings_heap.IsFull()
-        ):
-            self._FlushSortedStringsHeap()
-
+        sort_key = " ".join(
+            [
+                field_values.get(field_name) or ""
+                for field_name in self._SORT_KEY_FIELD_NAMES
+            ]
+        )
         output_text = self._GetString(output_mediator, field_values)
-        if output_text:
-            sort_key = " ".join(
-                [
-                    field_values.get(field_name) or ""
-                    for field_name in self._SORT_KEY_FIELD_NAMES
-                ]
-            )
-            self._sorted_strings_heap.PushString(sort_key, output_text)
+
+        if self._output_buffer is None:
+            self._WriteSortedString(primary_sort_key, sort_key, output_text)
+        else:
+            self._output_buffer.append((primary_sort_key, sort_key, output_text))
 
     def WriteFooter(self):
         """Writes the footer to the output.
@@ -237,3 +265,19 @@ class SortedTextFileOutputModule(TextFileOutputModule):
         as writing a file footer.
         """
         self._FlushSortedStringsHeap()
+
+    def WriteOutputBuffer(self, output_mediator, output_buffer):
+        """Writes buffered output.
+
+        Args:
+          output_mediator (OutputMediator): mediates interactions between output
+              modules and other components, such as storage and dfVFS.
+          output_buffer (list[str|tuple[str, str, str]]): buffered output of
+              GetOutputBuffer, which contains strings that are written as-is and
+              tuples of the arguments of _WriteSortedString.
+        """
+        for buffered_output in output_buffer:
+            if isinstance(buffered_output, str):
+                self.WriteText(buffered_output)
+            else:
+                self._WriteSortedString(*buffered_output)

@@ -7,6 +7,8 @@ from plaso.storage.sqlite import sqlite_file
 class SQLiteStorageReader(reader.StorageReader):
     """SQLite-based storage reader."""
 
+    SUPPORTS_EVENT_INDEXES = True
+
     def __init__(self, path):
         """Initializes a storage reader.
 
@@ -17,6 +19,37 @@ class SQLiteStorageReader(reader.StorageReader):
         self._path = path
         self._store = sqlite_file.SQLiteStorageFile()
         self._store.Open(path=path)
+
+    def Copy(self):
+        """Creates a storage reader of the same storage file.
+
+        A connection to a SQLite database should not be used after a fork, hence
+        a forked process needs its own storage reader.
+
+        Returns:
+          SQLiteStorageReader: storage reader.
+        """
+        return SQLiteStorageReader(self._path)
+
+    def GetEventsByIndexes(self, indexes):
+        """Retrieves specific events.
+
+        Args:
+          indexes (list[int]): event indexes.
+
+        Returns:
+          list[EventObject]: events in the order of the indexes.
+        """
+        return self._store.GetEventsByIndexes(indexes)
+
+    def GetSortedEventIndexes(self):
+        """Retrieves the event indexes in increasing chronological order.
+
+        Returns:
+          generator(tuple[int, int]): generator of the index and timestamp of the
+              events.
+        """
+        return self._store.GetSortedEventIndexes()
 
     def PrefetchAttributeContainers(self, container_type, identifiers):
         """Reads specific attribute containers into the read cache.

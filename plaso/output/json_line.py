@@ -16,6 +16,8 @@ class JSONLineOutputModule(shared_json.SharedJSONOutputModule):
     NAME = "json_line"
     DESCRIPTION = "Saves the events into a JSON line format."
 
+    SUPPORTS_OUTPUT_BUFFER = True
+
     def WriteFieldValues(self, output_mediator, field_values):
         """Writes field values to the output.
 

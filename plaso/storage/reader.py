@@ -13,6 +13,10 @@ class StorageReader:
     _CONTAINER_TYPE_SESSION = sessions.Session.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_TAG = events.EventTag.CONTAINER_TYPE
 
+    # Value to indicate the storage reader supports Copy, GetEventsByIndexes and
+    # GetSortedEventIndexes, which allows multiple processes to read events.
+    SUPPORTS_EVENT_INDEXES = False
+
     def __init__(self):
         """Initializes a storage reader."""
         super().__init__()

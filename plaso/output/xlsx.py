@@ -18,6 +18,8 @@ class XLSXOutputModule(interface.OutputModule):
     NAME = "xlsx"
     DESCRIPTION = "Excel Spreadsheet (XLSX) output"
 
+    SUPPORTS_OUTPUT_BUFFER = True
+
     SUPPORTS_ADDITIONAL_FIELDS = True
     SUPPORTS_CUSTOM_FIELDS = True
 
@@ -232,6 +234,10 @@ class XLSXOutputModule(interface.OutputModule):
               modules and other components, such as storage and dfVFS.
           field_values (dict[str, str]): output field values per name.
         """
+        if self._output_buffer is not None:
+            self._output_buffer.append(field_values)
+            return
+
         for column_index, field_name in enumerate(self._field_names):
             field_value = field_values.get(field_name)
             if field_name == "datetime" and field_value:

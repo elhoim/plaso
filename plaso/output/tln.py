@@ -121,6 +121,8 @@ class TLNOutputModule(shared_dsv.DSVOutputModule):
     NAME = "tln"
     DESCRIPTION = "TLN 5 field | delimited output."
 
+    SUPPORTS_OUTPUT_BUFFER = True
+
     _FIELD_NAMES = ["time", "source", "host", "user", "description"]
 
     _HEADER = "Time|Source|Host|User|Description"
@@ -154,6 +156,8 @@ class L2TTLNOutputModule(shared_dsv.DSVOutputModule):
 
     NAME = "l2ttln"
     DESCRIPTION = "Extended TLN 7 field | delimited output."
+
+    SUPPORTS_OUTPUT_BUFFER = True
 
     _FIELD_NAMES = ["time", "source", "host", "user", "description", "tz", "notes"]
 
