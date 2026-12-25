@@ -4,8 +4,6 @@ import abc
 import collections
 import time
 
-import requests
-
 from plaso.analysis import interface
 from plaso.analysis import logger
 from plaso.containers import events
@@ -102,6 +100,9 @@ class HashTaggingAnalysisPlugin(interface.AnalysisPlugin):
               the request returns a HTTP error.
           ValueError: If an invalid HTTP method is specified.
         """
+        # Import requests when it is used since the import is slow.
+        import requests  # pylint: disable=import-outside-toplevel
+
         method_upper = method.upper()
         if method_upper not in ("GET", "POST"):
             raise ValueError("Method {0:s} is not supported")

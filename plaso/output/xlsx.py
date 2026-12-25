@@ -5,7 +5,6 @@ import os
 import re
 
 import pytz
-import xlsxwriter
 
 from plaso.output import dynamic
 from plaso.output import interface
@@ -179,6 +178,9 @@ class XLSXOutputModule(interface.OutputModule):
             raise OSError(
                 f"Unable to use an already existing file for output [{path:s}]"
             )
+
+        # Import xlsxwriter when it is used since the import is slow.
+        import xlsxwriter  # pylint: disable=import-outside-toplevel
 
         options = {
             "constant_memory": True,

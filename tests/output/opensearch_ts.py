@@ -54,7 +54,7 @@ class OpenSearchTimesketchOutputModuleTest(test_lib.OutputModuleTestCase):
         Raises:
           SkipTest: if opensearch-py is missing.
         """
-        if shared_opensearch.opensearchpy is None:
+        if not shared_opensearch.HAVE_OPENSEARCHPY:
             raise unittest.SkipTest("missing opensearch-py")
 
         output_mediator = self._CreateOutputMediator()
@@ -95,7 +95,7 @@ class OpenSearchTimesketchOutputModuleTest(test_lib.OutputModuleTestCase):
         Raises:
           SkipTest: if opensearch-py is missing.
         """
-        if shared_opensearch.opensearchpy is None:
+        if not shared_opensearch.HAVE_OPENSEARCHPY:
             raise unittest.SkipTest("missing opensearch-py")
 
         output_mediator = self._CreateOutputMediator()
@@ -134,7 +134,7 @@ class OpenSearchTimesketchOutputModuleTest(test_lib.OutputModuleTestCase):
         Raises:
           SkipTest: if opensearch-py is missing.
         """
-        if shared_opensearch.opensearchpy is None:
+        if not shared_opensearch.HAVE_OPENSEARCHPY:
             raise unittest.SkipTest("missing opensearch-py")
 
         output_mediator = self._CreateOutputMediator()

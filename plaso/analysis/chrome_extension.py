@@ -2,8 +2,6 @@
 
 import re
 
-import requests
-
 from plaso.analysis import interface
 from plaso.analysis import logger
 from plaso.analysis import manager
@@ -39,6 +37,9 @@ class ChromeExtensionPlugin(interface.AnalysisPlugin):
         Returns:
           str: page content or None.
         """
+        # Import requests when it is used since the import is slow.
+        import requests  # pylint: disable=import-outside-toplevel
+
         web_store_url = self._WEB_STORE_URL.format(xid=extension_identifier)
         try:
             response = requests.get(web_store_url, timeout=self._REQUEST_TIMEOUT)
