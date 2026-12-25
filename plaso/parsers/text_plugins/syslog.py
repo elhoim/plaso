@@ -1444,7 +1444,9 @@ class TraditionalSyslogTextPlugin(
 
     _FACILITY_PATTERN = f"[{re.escape(_FACILITY_CHARACTERS):s}]+"
 
-    _REPORTER_PATTERN = f"[{re.escape(_REPORTER_CHARACTERS):s}]+"
+    # Pattern of a single character, so that the negative lookahead in the log line
+    # regular expression does not read the remainder of the reporter.
+    _REPORTER_CHARACTER_PATTERN = f"[{re.escape(_REPORTER_CHARACTERS):s}]"
 
     # Regular expression of the rsyslog traditional file format log line up to
     # the message body, which is used to parse the most common lines without
@@ -1456,7 +1458,8 @@ class TraditionalSyslogTextPlugin(
     _LOG_LINE_REGEX = re.compile(
         rf"{_DATE_TIME_PATTERN:s}(?:\.(?P<fraction_of_second>[0-9]+))? +"
         r"(?!kernel|[.:])(?P<hostname>[!-~]+) +"
-        rf"(?P<reporter>{_REPORTER_PATTERN:s})(?!{_REPORTER_PATTERN:s})"
+        rf"(?P<reporter>{_REPORTER_CHARACTER_PATTERN:s}+)"
+        rf"(?!{_REPORTER_CHARACTER_PATTERN:s})"
         r"(?:\[(?P<pid>[0-9]{1,5})\])?"
         rf"(?:<(?P<facility>{_FACILITY_PATTERN:s})>)?"
         r"(?::[ ]*(?=\S)|[ ]*(?=[^\s:<\[]))"

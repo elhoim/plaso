@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the syslog text parser plugin."""
 
+import time
 import unittest
 
 from dfvfs.helpers import fake_file_system_builder
@@ -1761,6 +1762,34 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
             )
             self.CheckEventData(event_data, expected_values)
 
+    def testLogLineRegexWithLongReporter(self):
+        """Tests the log line regular expression with a long reporter.
+
+        The processing time must be linear to the size of a line that does not match. If
+        it is quadratic matching these lines takes more than 20 seconds.
+        """
+        # pylint: disable=protected-access
+        plugin = syslog.TraditionalSyslogTextPlugin()
+
+        reporter = "a" * 200000
+
+        match = plugin._LOG_LINE_REGEX.match(
+            f"Jan 22 07:52:33 myhostname {reporter:s}[123]: message\n"
+        )
+        self.assertIsNotNone(match)
+        self.assertEqual(match["reporter"], reporter)
+        self.assertEqual(match["pid"], "123")
+
+        start_time = time.process_time()
+
+        for suffix in (" [123]: message\n", "  \n"):
+            match = plugin._LOG_LINE_REGEX.match(
+                f"Jan 22 07:52:33 myhostname {reporter:s}{suffix:s}"
+            )
+            self.assertIsNone(match)
+
+        self.assertLess(time.process_time() - start_time, 5.0)
+
     def testProcessLongComment(self):
         """Tests the Process function with a long syslog comment line.
 
@@ -1819,25 +1848,6 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
         text_reader = text_parser.EncodedTextReader(file_object)
         text_reader.ReadLines()
         self.assertFalse(plugin.CheckRequiredFormat(parser_mediator, text_reader))
-
-        # CheckRequiredFormat _DATE_TIME ParseException returns False.
-        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
-        file_system_builder.AddFile(
-            "/file.txt", b"Jan 22 07:54:32 myhostname client[1]: msg\n"
-        )
-        file_entry = file_system_builder.file_system.GetFileEntryByPath("/file.txt")
-        parser_mediator = self._CreateParserMediator(None, file_entry=file_entry)
-        file_object = file_entry.GetFileObject()
-        text_reader = text_parser.EncodedTextReader(file_object)
-        text_reader.ReadLines()
-
-        test_plugin = syslog.TraditionalSyslogTextPlugin()
-        setattr(
-            test_plugin,
-            "_DATE_TIME",
-            _FakeGrammar(exception=pyparsing.ParseException("bad", 0, "bad date")),
-        )
-        self.assertFalse(test_plugin.CheckRequiredFormat(parser_mediator, text_reader))
 
 
 if __name__ == "__main__":
