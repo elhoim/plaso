@@ -1590,6 +1590,46 @@ class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessSshdUnsupportedReasonCode(self):
+        """Tests the Process function with an unsupported sshd reason code."""
+        plugin = syslog.TraditionalSyslogTextPlugin()
+
+        data = (
+            b"Jan 22 07:54:32 myhostname client[30840]: starting up\n"
+            b"Jan 22 07:54:33 myhostname sshd[1588]: Received disconnect from "
+            b"192.0.2.1 port 63234:" + b"1" * 5000 + b": disconnected by user\n"
+            b"Jan 22 07:54:34 myhostname client[30840]: shutting down\n"
+        )
+
+        storage_writer = self._ProcessByteStream(plugin, data)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 3)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "data_type": "syslog:ssh:received_disconnect",
+            "disconnect_reason": "disconnected by user",
+            "disconnect_reason_code": None,
+            "ip_address": "192.0.2.1",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
+        expected_event_values = {
+            "data_type": "syslog:line",
+            "message_body": "shutting down",
+            "reporter": "client",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.CheckEventData(event_data, expected_event_values)
+
 
 if __name__ == "__main__":
     unittest.main()
