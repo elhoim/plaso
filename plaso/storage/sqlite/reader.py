@@ -7,6 +7,8 @@ from plaso.storage.sqlite import sqlite_file
 class SQLiteStorageReader(reader.StorageReader):
     """SQLite-based storage reader."""
 
+    SUPPORTS_EVENT_SELECTION = True
+
     def __init__(self, path):
         """Initializes a storage reader.
 
