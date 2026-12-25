@@ -3,6 +3,8 @@
 
 import unittest
 
+from unittest import mock
+
 from plaso.parsers.esedb_plugins import msie_webcache
 
 from tests.parsers.esedb_plugins import test_lib
@@ -33,6 +35,25 @@ class MsieWebCacheESEDBPluginTest(test_lib.ESEDBPluginTestCase):
 
         headers_value = plugin._ConvertHeadersValues(binary_value)
         self.assertEqual(headers_value, expected_headers_value)
+
+    def testParseContainerTableWithUnsupportedContainer(self):
+        """Tests the _ParseContainerTable function with an unsupported container."""
+        plugin = msie_webcache.MsieWebCacheESEDBPlugin()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        table = mock.MagicMock(records=[mock.MagicMock()])
+
+        with mock.patch.object(plugin, "_GetRecordValues") as mock_method:
+            plugin._ParseContainerTable(parser_mediator, table, "iecompat")
+
+        mock_method.assert_not_called()
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
 
     def testProcessOnDatabaseWithPartitionsTable(self):
         """Tests the Process function on database with a Partitions table."""

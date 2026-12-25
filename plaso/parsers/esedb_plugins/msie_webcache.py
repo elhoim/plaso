@@ -256,16 +256,21 @@ class MsieWebCacheESEDBPlugin(interface.ESEDBPlugin):
           table (pyesedb.table): table.
           container_name (str): container name, which indicates the table type.
         """
+        # TODO: add support for:
+        # wpnidm, iecompat, iecompatua, DNTException, DOMStore
+        if (
+            container_name not in self._SUPPORTED_CONTAINER_NAMES
+            and not container_name.startswith("MSHist")
+        ):
+            return
+
+        value_mappings = None
+        if container_name == "Content":
+            value_mappings = self._CONTAINER_TABLE_VALUE_MAPPINGS
+
         for record_index, esedb_record in enumerate(table.records):
             if parser_mediator.abort:
                 break
-
-            # TODO: add support for:
-            # wpnidm, iecompat, iecompatua, DNTException, DOMStore
-            if container_name == "Content":
-                value_mappings = self._CONTAINER_TABLE_VALUE_MAPPINGS
-            else:
-                value_mappings = None
 
             try:
                 record_values, corrupted = self._GetRecordValues(
@@ -282,58 +287,54 @@ class MsieWebCacheESEDBPlugin(interface.ESEDBPlugin):
                 )
                 continue
 
-            if (
-                container_name in self._SUPPORTED_CONTAINER_NAMES
-                or container_name.startswith("MSHist")
-            ):
-                url = record_values.get("Url", "")
-                # Ignore a URL that start with a binary value.
-                if ord(url[0]) < 0x20 or ord(url[0]) == 0x7F:
-                    url = None
+            url = record_values.get("Url", "")
+            # Ignore a URL that start with a binary value.
+            if ord(url[0]) < 0x20 or ord(url[0]) == 0x7F:
+                url = None
 
-                request_headers = record_values.get("RequestHeaders")
-                # Ignore non-Unicode request headers values.
-                if not isinstance(request_headers, str):
-                    request_headers = None
+            request_headers = record_values.get("RequestHeaders")
+            # Ignore non-Unicode request headers values.
+            if not isinstance(request_headers, str):
+                request_headers = None
 
-                response_headers = record_values.get("ResponseHeaders")
-                # Ignore non-Unicode response headers values.
-                if not isinstance(response_headers, str):
-                    response_headers = None
+            response_headers = record_values.get("ResponseHeaders")
+            # Ignore non-Unicode response headers values.
+            if not isinstance(response_headers, str):
+                response_headers = None
 
-                event_data = MsieWebCacheContainerEventData()
-                event_data.access_count = record_values.get("AccessCount")
-                event_data.access_time = self._GetDateTimeValue(
-                    record_values, "AccessedTime"
-                )
-                event_data.cached_filename = record_values.get("Filename")
-                event_data.cached_file_size = record_values.get("FileSize")
-                event_data.cache_identifier = record_values.get("CacheId")
-                event_data.container_identifier = record_values.get("ContainerId")
-                event_data.creation_time = self._GetDateTimeValue(
-                    record_values, "CreationTime"
-                )
-                event_data.entry_identifier = record_values.get("EntryId")
-                event_data.expiration_time = self._GetDateTimeValue(
-                    record_values, "ExpiryTime"
-                )
-                event_data.file_extension = record_values.get("FileExtension")
-                event_data.modification_time = self._GetDateTimeValue(
-                    record_values, "ModifiedTime"
-                )
-                event_data.post_check_time = self._GetDateTimeValue(
-                    record_values, "PostCheckTime"
-                )
-                event_data.redirect_url = record_values.get("RedirectUrl")
-                event_data.request_headers = request_headers
-                event_data.response_headers = response_headers
-                event_data.synchronization_count = record_values.get("SyncCount")
-                event_data.synchronization_time = self._GetDateTimeValue(
-                    record_values, "SyncTime"
-                )
-                event_data.url = url
+            event_data = MsieWebCacheContainerEventData()
+            event_data.access_count = record_values.get("AccessCount")
+            event_data.access_time = self._GetDateTimeValue(
+                record_values, "AccessedTime"
+            )
+            event_data.cached_filename = record_values.get("Filename")
+            event_data.cached_file_size = record_values.get("FileSize")
+            event_data.cache_identifier = record_values.get("CacheId")
+            event_data.container_identifier = record_values.get("ContainerId")
+            event_data.creation_time = self._GetDateTimeValue(
+                record_values, "CreationTime"
+            )
+            event_data.entry_identifier = record_values.get("EntryId")
+            event_data.expiration_time = self._GetDateTimeValue(
+                record_values, "ExpiryTime"
+            )
+            event_data.file_extension = record_values.get("FileExtension")
+            event_data.modification_time = self._GetDateTimeValue(
+                record_values, "ModifiedTime"
+            )
+            event_data.post_check_time = self._GetDateTimeValue(
+                record_values, "PostCheckTime"
+            )
+            event_data.redirect_url = record_values.get("RedirectUrl")
+            event_data.request_headers = request_headers
+            event_data.response_headers = response_headers
+            event_data.synchronization_count = record_values.get("SyncCount")
+            event_data.synchronization_time = self._GetDateTimeValue(
+                record_values, "SyncTime"
+            )
+            event_data.url = url
 
-                parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
+            parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
     def _CookieHexToAscii(self, raw_cookie):
         """Translates a cookie from a binary string to a string.
