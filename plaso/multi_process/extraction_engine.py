@@ -120,6 +120,15 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
     # Maximum number of dfVFS file system objects to cache in the foreman process.
     _FILE_SYSTEM_CACHE_SIZE = 3
 
+    # Types of file systems that are not cached, since these only consist of
+    # a root file entry and would remove the parent file system from the cache.
+    _TYPES_NOT_TO_CACHE = frozenset(
+        [
+            dfvfs_definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+            dfvfs_definitions.TYPE_INDICATOR_GZIP,
+        ]
+    )
+
     # Minimum and maximum number of seconds the task scheduler loop sleeps when
     # an iteration did not produce any work.
     _IDLE_SLEEP_MINIMUM_SECONDS = 0.001
@@ -826,7 +835,10 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         file_system = file_entry.GetFileSystem()
 
-        if not event_source.path_spec.IsSystemLevel():
+        if (
+            not event_source.path_spec.IsSystemLevel()
+            and event_source.path_spec.type_indicator not in self._TYPES_NOT_TO_CACHE
+        ):
             self._CacheFileSystem(file_system)
 
         if self._CheckExcludedPathSpec(file_system, event_source.path_spec):
