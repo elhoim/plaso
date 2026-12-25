@@ -114,6 +114,65 @@ class OpenBSMParserTest(test_lib.ParserTestCase):
 
         return storage_writer
 
+    def testParseFileObjectWithExecutionArguments(self):
+        """Tests the ParseFileObject function with execution arguments tokens."""
+        # Note that the last argument is shorter than the one before.
+        token_data = b"".join(
+            [
+                b"\x3c\x00\x00\x00\x02/usr/bin/ssh\x00-v\x00",
+                b"\x23\x00\x0d/usr/bin/ssh\x00",
+                b"\x27\x00\x00\x00\x00\x00",
+            ]
+        )
+        # The header and trailer tokens are 18 and 7 bytes in size.
+        record_size = (len(token_data) + 25).to_bytes(4, byteorder="big")
+        record_data = b"".join(
+            [
+                b"\x14",
+                record_size,
+                b"\x0b\x00\x17\x00\x00\x5f\x5e\x10\x00\x00\x00\x00\x01",
+                token_data,
+                b"\x13\xb1\x05",
+                record_size,
+            ]
+        )
+        storage_writer = self._ParseData(record_data + record_data)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "data_type": "bsm:entry",
+            "event_type": 23,
+            "extra_tokens": [
+                {
+                    "AUT_EXEC_ARGS": {
+                        "number_of_strings": 2,
+                        "strings": "/usr/bin/ssh, -v",
+                    }
+                },
+                {"AUT_PATH": {"path": "/usr/bin/ssh"}},
+                {
+                    "AUT_RETURN32": {
+                        "call_status": 0,
+                        "error": "Success",
+                        "token_status": 0,
+                    }
+                },
+            ],
+            "offset": len(record_data),
+            "record_length": len(record_data),
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.CheckEventData(event_data, expected_event_values)
+
     def testParseFileObjectWithCorruptedRecord(self):
         """Tests the ParseFileObject function with a corrupted event record."""
         test_file_path = self._GetTestFilePath(["openbsm.bsm"])

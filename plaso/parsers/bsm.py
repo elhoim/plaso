@@ -3,6 +3,8 @@
 import os
 
 from dfdatetime import posix_time as dfdatetime_posix_time
+from dtfabric import errors as dtfabric_errors
+from dtfabric.runtime import data_maps as dtfabric_data_maps
 
 from plaso.containers import events
 from plaso.lib import definitions
@@ -46,6 +48,9 @@ class BSMParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
     DATA_FORMAT = "Basic Security Module (BSM) event auditing file"
 
     _DEFINITION_FILE = os.path.join(os.path.dirname(__file__), "bsm.yaml")
+
+    # Maximum number of bytes of an event record to read at once.
+    _MAXIMUM_RECORD_DATA_SIZE = 1024 * 1024
 
     _TOKEN_TYPE_AUT_TRAILER = 0x13
     _TOKEN_TYPE_AUT_HEADER32 = 0x14
@@ -881,12 +886,27 @@ class BSMParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         return_token_values = None
 
         file_offset = file_object.tell()
-        while file_offset < record_end_offset:
-            token_type, token_data = self._ParseToken(file_object, file_offset)
-            if not token_data:
-                raise errors.ParseError(f"Unsupported token type: 0x{token_type:02x}")
 
-            file_offset = file_object.tell()
+        # Tokens are small, hence the event record is read at once.
+        record_data_offset = file_offset
+        record_data_size = max(0, record_end_offset - record_data_offset)
+        record_data = file_object.read(
+            min(record_data_size, self._MAXIMUM_RECORD_DATA_SIZE)
+        )
+        while file_offset < record_end_offset:
+            token_type, token_data, token_size = self._ParseTokenFromByteStream(
+                record_data, file_offset - record_data_offset
+            )
+            if token_data:
+                file_offset += token_size
+            else:
+                token_type, token_data = self._ParseToken(file_object, file_offset)
+                if not token_data:
+                    raise errors.ParseError(
+                        f"Unsupported token type: 0x{token_type:02x}"
+                    )
+
+                file_offset = file_object.tell()
 
             if token_type == self._TOKEN_TYPE_AUT_TRAILER:
                 break
@@ -908,6 +928,8 @@ class BSMParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
                     f"'token_status': {token_status:d}, "
                     f"'call_status': {call_status:d}}}"
                 )
+
+        file_object.seek(file_offset, os.SEEK_SET)
 
         if token_data.record_size != header_record_size:
             raise errors.ParseError(
@@ -950,6 +972,42 @@ class BSMParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
             )
 
         return token_type, token_data
+
+    def _ParseTokenFromByteStream(self, byte_stream, byte_offset):
+        """Parses a token from a byte stream.
+
+        Args:
+          byte_stream (bytes): byte stream.
+          byte_offset (int): offset of the token relative to the start of the byte
+              stream.
+
+        Returns:
+          tuple[int, object, int]: token type, token data and size of the token or
+              (None, None, 0) if the token type is not supported or the token cannot
+              be read from the byte stream.
+        """
+        if byte_offset >= len(byte_stream):
+            return None, None, 0
+
+        token_type = byte_stream[byte_offset]
+        token_data_map_name = self._DATA_TYPE_MAP_PER_TOKEN_TYPE.get(token_type)
+        if not token_data_map_name:
+            return None, None, 0
+
+        context = dtfabric_data_maps.DataTypeMapContext()
+        token_data_map = self._GetDataTypeMap(token_data_map_name)
+
+        try:
+            token_data = token_data_map.MapByteStream(
+                byte_stream, byte_offset=byte_offset + 1, context=context
+            )
+        except (
+            dtfabric_errors.ByteStreamTooSmallError,
+            dtfabric_errors.MappingError,
+        ):
+            return None, None, 0
+
+        return token_type, token_data, context.byte_size + 1
 
     def _ParseTokenType(self, file_object, file_offset):
         """Parses a token type.
