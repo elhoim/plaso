@@ -5,7 +5,9 @@ import unittest
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.resolver import resolver as path_spec_resolver
 
+from plaso.containers import tasks
 from plaso.parsers import ntfs
 
 from tests.parsers import test_lib
@@ -303,6 +305,62 @@ class NTFSMFTParserTest(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseWithItemRange(self):
+        """Tests the Parse function with ranges of MFT entries."""
+        parser = ntfs.NTFSMFTParser()
+
+        test_file_path = self._GetTestFilePath(["multi_partition_image.vmdk"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_TSK_PARTITION,
+            location="/p1",
+            part_index=2,
+            start_offset=0x00010000,
+            parent=path_spec,
+        )
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_TSK, location="/$MFT", parent=path_spec
+        )
+        file_entry = path_spec_resolver.Resolver.OpenFileEntry(path_spec)
+        file_object = file_entry.GetFileObject()
+
+        results = []
+        for item_ranges in (
+            [None],
+            [
+                tasks.FileItemRange(first_item=first_item, end_item=first_item + 15)
+                for first_item in range(0, 300, 15)
+            ],
+        ):
+            event_values = []
+            for item_range in item_ranges:
+                storage_writer = self._CreateStorageWriter()
+                parser_mediator = self._CreateParserMediator(
+                    storage_writer, file_entry=file_entry
+                )
+                parser_mediator.SetItemRange(item_range)
+                parser.Parse(parser_mediator, file_object)
+
+                event_values.extend(
+                    (
+                        event_data.data_type,
+                        event_data.file_reference,
+                        getattr(event_data, "attribute_type", None),
+                        getattr(event_data, "path_hints", None),
+                    )
+                    for event_data in storage_writer.GetAttributeContainers(
+                        "event_data"
+                    )
+                )
+            results.append(event_values)
+
+        self.assertGreater(len(results[0]), 15)
+        self.assertEqual(results[1], results[0])
 
 
 class NTFSUsnJrnlParser(test_lib.ParserTestCase):

@@ -359,7 +359,10 @@ class NTFSMFTParser(interface.FileObjectParser):
             )
             return
 
-        for entry_index in range(0, mft_metadata_file.number_of_file_entries):
+        first_entry, end_entry = parser_mediator.SelectItemRange(
+            mft_metadata_file.number_of_file_entries
+        )
+        for entry_index in range(first_entry, end_entry):
             try:
                 mft_entry = mft_metadata_file.get_file_entry(entry_index)
                 if (
