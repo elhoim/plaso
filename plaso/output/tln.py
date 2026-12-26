@@ -95,7 +95,7 @@ class TLNFieldFormattingHelper(formatting_helper.FieldFormattingHelper):
         Returns:
           str: POSIX timestamp in seconds or 0 on error.
         """
-        if not event.date_time:
+        if not event.date_time or event.date_time.is_local_time:
             posix_timestamp, _ = divmod(event.timestamp, 1000000)
         else:
             posix_timestamp = event.date_time.CopyToPosixTimestamp()
@@ -133,6 +133,7 @@ class TLNOutputModule(shared_dsv.DSVOutputModule):
             self._FIELD_NAMES,
             delimiter="|",
             header=self._HEADER,
+            quote_fields=False,
         )
 
 
@@ -166,6 +167,7 @@ class L2TTLNOutputModule(shared_dsv.DSVOutputModule):
             self._FIELD_NAMES,
             delimiter="|",
             header=self._HEADER,
+            quote_fields=False,
         )
 
 
