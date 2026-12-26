@@ -307,18 +307,17 @@ class MultiProcessBaseProcess(multiprocessing.Process):
 
         try:
             self._Main()
-
+        finally:
             logger.debug(f"Process: {self._name:s} (PID: {self._pid:d}) exit main.")
 
-        finally:
             # The process status RPC server runs in a non-daemon thread, which
             # prevents the process from exiting if the server is not stopped.
             self._StopProcessStatusRPCServer()
 
-        logger.debug(f"Process: {self._name:s} (PID: {self._pid:d}) stopped.")
+            logger.debug(f"Process: {self._name:s} (PID: {self._pid:d}) stopped.")
 
-        # Make sure log files are cleanly closed.
-        logging.shutdown()
+            # Make sure log files are cleanly closed.
+            logging.shutdown()
 
     @abc.abstractmethod
     def SignalAbort(self):

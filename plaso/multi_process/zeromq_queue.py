@@ -245,13 +245,14 @@ class ZeroMQQueue(plaso_queue.Queue):
         if not self._terminate_event:
             self._terminate_event = threading.Event()
 
-        if not abort and self._closed_event.is_set():
+        was_closed = self._closed_event.is_set()
+        if not abort and was_closed:
             raise errors.QueueAlreadyClosed()
 
         self._closed_event.set()
 
         if abort:
-            if not self._closed_event.is_set():
+            if not was_closed:
                 logger.warning(f"[{self.name:s}] Queue aborting, contents may be lost.")
 
             self._linger_seconds = 0
@@ -460,6 +461,9 @@ class ZeroMQPushQueue(ZeroMQQueue):
                     logger.error(f"{self.name:s} unable to push item, raising.")
                     raise errors.QueueFull
 
+                if not block:
+                    time.sleep(0.01)
+
             except KeyboardInterrupt:
                 self.Close(abort=True)
                 raise
@@ -525,6 +529,9 @@ class ZeroMQRequestQueue(ZeroMQQueue):
 
                 continue
 
+        # Once the REQ frame is sent, keep polling until a reply arrives or
+        # the queue is terminated; aborting early breaks REQ/REP lockstep and
+        # causes the server's next reply (for example a task) to be lost.
         while not self._terminate_event.is_set():
             try:
                 return self._ReceiveItemOnActivity(self._zmq_socket)
@@ -732,7 +739,7 @@ class ZeroMQBufferedReplyQueue(ZeroMQBufferedQueue):
                 break
 
         logger.info(f"[{self.name:s}] Responder exiting.")
-        self._zmq_socket.close(self._linger_seconds)
+        self._zmq_socket.close(self._linger_seconds * 1000)
 
     def PopItem(self):
         """Pops an item of the queue.
@@ -761,14 +768,14 @@ class ZeroMQBufferedReplyQueue(ZeroMQBufferedQueue):
               push the item to the buffer within the timeout.
           RuntimeError: if closed event is missing.
         """
+        if not self._zmq_socket:
+            self._CreateZMQSocket()
+
         if not self._closed_event:
             raise RuntimeError("Missing closed event.")
 
         if self._closed_event.is_set():
             raise errors.QueueAlreadyClosed()
-
-        if not self._zmq_socket:
-            self._CreateZMQSocket()
 
         try:
             if block:
