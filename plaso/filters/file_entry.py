@@ -82,7 +82,7 @@ class DateTimeFileEntryFilter(FileEntryFilter):
         if not isinstance(time_value, str):
             raise ValueError("Filter type must be a string.")
 
-        if start_time_string is None and end_time_string is None:
+        if not start_time_string and not end_time_string:
             raise ValueError(
                 "Filter must have either a start or an end date time value."
             )
