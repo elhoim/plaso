@@ -966,20 +966,30 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
             self.assertEqual(events_counter["Events filtered"], 1)
             self.assertEqual(events_counter["Events processed"], 1)
 
-            # Now test hitting `if self._abort: break` inside `while plugin_names:`.
+            # Test that hitting abort cleanly exits the merge loop.
             empty_writer = fake_writer.FakeStorageWriter()
             empty_writer.Open()
             try:
                 toggle_engine = _ToggleAbortEngine()
                 toggle_engine._event_queues = {"p1": _FakeEventQueue()}
                 toggle_engine._AnalyzeEvents(empty_writer, {"p1": object()})
-                self.assertGreaterEqual(toggle_engine._abort_reads, 2)
+                self.assertEqual(toggle_engine._abort_reads, 1)
 
-                # Test with a plugin whose queue was removed, since its process
+                # Test with a plugin without a process and queue, since its process
                 # could not be monitored.
-                toggle_engine = _ToggleAbortEngine()
-                toggle_engine._AnalyzeEvents(empty_writer, {"p1": object()})
-                self.assertGreaterEqual(toggle_engine._abort_reads, 2)
+                test_engine = analysis_engine.AnalysisMultiProcessEngine()
+                with _PatchAttribute(
+                    test_engine,
+                    "_CheckTaskReadyForMerge",
+                    lambda unused_storage_format, unused_task: False,
+                ):
+                    test_engine._AnalyzeEvents(empty_writer, {"p1": object()})
+
+                analysis_warnings = list(
+                    empty_writer.GetAttributeContainers("analysis_warning")
+                )
+                self.assertEqual(len(analysis_warnings), 1)
+                self.assertEqual(analysis_warnings[0].plugin_name, "p1")
             finally:
                 empty_writer.Close()
         finally:

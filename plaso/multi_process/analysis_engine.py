@@ -185,9 +185,8 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         # TODO: use a task based approach.
         plugin_names = list(analysis_plugins.keys())
-        while plugin_names:
-            number_of_plugins = len(plugin_names)
-
+        while plugin_names and not self._abort:
+            merged_any = False
             for plugin_name in list(plugin_names):
                 if self._abort:
                     break
@@ -230,12 +229,13 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                     )
                     self._status = definitions.STATUS_INDICATOR_MERGING
 
-                    # The analysis process no longer reads from the queue, which
-                    # can already have been closed if the process was terminated or
-                    # removed if the process could not be monitored.
                     event_queue = self._event_queues.pop(plugin_name, None)
                     if event_queue:
-                        event_queue.Close(abort=True)
+                        try:
+                            event_queue.Close()
+                        except errors.QueueAlreadyClosed:
+                            # The queue is closed if the process was terminated.
+                            pass
 
                     task_storage_reader = self._GetMergeTaskStorage(
                         definitions.STORAGE_FORMAT_SQLITE, task
@@ -272,9 +272,9 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
                     # TODO: temporary solution.
                     plugin_names.remove(plugin_name)
+                    merged_any = True
 
-            if len(plugin_names) == number_of_plugins:
-                # Prevent a busy loop while waiting for the analysis processes.
+            if plugin_names and not merged_any and not self._abort:
                 time.sleep(0.05)
 
         events_counter = collections.Counter()
@@ -501,9 +501,9 @@ class AnalysisMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 )
             )
             process.terminate()
-
-            del self._event_queues[process_name]
-            output_event_queue.Close(abort=True)
+            output_event_queue = self._event_queues.pop(process_name, None)
+            if output_event_queue:
+                output_event_queue.Close(abort=True)
             return None
 
         self._RegisterProcess(process)
