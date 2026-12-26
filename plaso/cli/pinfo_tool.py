@@ -4,6 +4,7 @@ import argparse
 import collections
 import json
 import os
+import sqlite3
 import uuid
 
 from dfdatetime import posix_time as dfdatetime_posix_time
@@ -19,6 +20,7 @@ from plaso.containers import events
 from plaso.containers import reports
 from plaso.containers import warnings
 from plaso.engine import path_helper
+from plaso.lib import definitions
 from plaso.lib import errors
 from plaso.lib import loggers
 from plaso.serializer import json_serializer
@@ -702,16 +704,20 @@ class PinfoTool(tools.CLITool, tool_options.StorageFileOptions):
           BadConfigOption: if the storage file format is not supported or
               the storage file cannot be opened.
         """
-        try:
-            storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
-                path
-            )
-        except OSError as exception:
-            raise errors.BadConfigOption(
-                f"Unable to open storage file: {path:s} with error: {exception!s}"
-            )
-
+        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(path)
         if not storage_reader:
+            # Open the storage file to determine why it is not supported.
+            storage_file = storage_factory.StorageFactory.CreateStorageFile(
+                definitions.STORAGE_FORMAT_SQLITE
+            )
+            try:
+                storage_file.Open(path=path)
+                storage_file.Close()
+            except (OSError, sqlite3.DatabaseError) as exception:
+                raise errors.BadConfigOption(
+                    f"Unable to open storage file: {path:s} with error: {exception!s}"
+                )
+
             raise errors.BadConfigOption(
                 f"Format of storage file: {path:s} not supported."
             )

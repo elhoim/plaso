@@ -770,6 +770,15 @@ Storage files are different.
         with self.assertRaises(errors.BadConfigOption):
             test_tool._GetStorageReader("bogus.plaso")
 
+        with shared_test_lib.TempDirectory() as temp_directory:
+            storage_file_path = os.path.join(temp_directory, "storage.plaso")
+            with open(storage_file_path, "wb") as file_object:
+                file_object.write(b"This is not a storage file.")
+
+            expected_error = "with error: file is not a database"
+            with self.assertRaisesRegex(errors.BadConfigOption, expected_error):
+                test_tool._GetStorageReader(storage_file_path)
+
     def _CreateCounter(self, container_class, number_of_events_per_key):
         """Creates a counter for testing.
 
@@ -1294,7 +1303,8 @@ Storage files are different.
 
             test_tool.ParseOptions(options)
 
-            with self.assertRaises(errors.BadConfigOption):
+            expected_error = "Format version: 20200101 is too old"
+            with self.assertRaisesRegex(errors.BadConfigOption, expected_error):
                 test_tool.PrintStorageInformation()
 
     def _CreateRichStorageFile(self, storage_path, include_none_parser_chain=True):
