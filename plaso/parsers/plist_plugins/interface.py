@@ -63,6 +63,24 @@ class NSKeyedArchiverDecoder:
         )
         self._decoded_object_cache = {}
 
+    def _CheckNumberOfDecodedObjects(self):
+        """Checks if the maximum number of decoded objects was exceeded.
+
+        Skipped references back to an object that is still being decoded count
+        towards the maximum as well.
+
+        Raises:
+          RuntimeError: if the maximum number of decoded objects was exceeded.
+        """
+        if (
+            self._number_of_decoded_objects + self._number_of_cyclic_references
+            > self._maximum_number_of_decoded_objects
+        ):
+            raise RuntimeError(
+                f"Unsupported plist: maximum number of decoded objects: "
+                f"{self._maximum_number_of_decoded_objects:d} exceeded."
+            )
+
     def _DecodeCompositeObject(self, plist_property, objects_array, parent_objects):
         """Decodes a composite object.
 
@@ -94,6 +112,7 @@ class NSKeyedArchiverDecoder:
 
             if value_plist_uid in parent_objects:
                 self._number_of_cyclic_references += 1
+                self._CheckNumberOfDecodedObjects()
                 continue
 
             composite_object[key] = self._DecodeReferencedObject(
@@ -135,6 +154,7 @@ class NSKeyedArchiverDecoder:
 
             if ns_object_plist_uid in parent_objects:
                 self._number_of_cyclic_references += 1
+                self._CheckNumberOfDecodedObjects()
                 continue
 
             ns_array_element = self._DecodeReferencedObject(
@@ -252,6 +272,7 @@ class NSKeyedArchiverDecoder:
 
             if ns_key_plist_uid in parent_objects:
                 self._number_of_cyclic_references += 1
+                self._CheckNumberOfDecodedObjects()
                 continue
 
             ns_key_referenced_property = self._GetReferencedObject(
@@ -287,6 +308,7 @@ class NSKeyedArchiverDecoder:
 
             if ns_object_plist_uid in parent_objects:
                 self._number_of_cyclic_references += 1
+                self._CheckNumberOfDecodedObjects()
                 continue
 
             ns_dictionary[ns_key] = self._DecodeReferencedObject(
@@ -541,14 +563,7 @@ class NSKeyedArchiverDecoder:
               decoded objects was exceeded.
         """
         self._number_of_decoded_objects += 1
-        if (
-            self._number_of_decoded_objects + self._number_of_cyclic_references
-            > self._maximum_number_of_decoded_objects
-        ):
-            raise RuntimeError(
-                f"Unsupported plist: maximum number of decoded objects: "
-                f"{self._maximum_number_of_decoded_objects:d} exceeded."
-            )
+        self._CheckNumberOfDecodedObjects()
 
         if isinstance(plist_property, dict) and "$class" in plist_property:
             return self._DecodeNSObject(plist_property, objects_array, parent_objects)
@@ -583,10 +598,12 @@ class NSKeyedArchiverDecoder:
           object: decoded object.
 
         Raises:
-          RuntimeError: if the object cannot be decoded.
+          RuntimeError: if the object cannot be decoded or the maximum number of
+              decoded objects was exceeded.
         """
         if plist_uid in self._decoded_object_cache:
             self._number_of_decoded_objects += 1
+            self._CheckNumberOfDecodedObjects()
             return self._decoded_object_cache[plist_uid]
 
         number_of_cyclic_references = self._number_of_cyclic_references
