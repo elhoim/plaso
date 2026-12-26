@@ -14,6 +14,7 @@ from plaso.analysis import virustotal
 from plaso.containers import events
 from plaso.containers import reports
 from plaso.lib import definitions
+from plaso.parsers import pe
 
 from tests.analysis import test_lib
 
@@ -43,10 +44,12 @@ class VirusTotalTest(test_lib.AnalysisPluginTestCase):
 
     _FAKE_API_KEY = "4"
 
+    _EVENT_2_HASH = "91"
+
     _TEST_EVENTS = [
         {
             "_parser_chain": "pe",
-            "data_type": "pe:compilation:compilation_time",
+            "data_type": "pe_coff:file",
             "path_spec": fake_path_spec.FakePathSpec(
                 location="C:\\WINDOWS\\system32\\evil.exe"
             ),
@@ -54,7 +57,17 @@ class VirusTotalTest(test_lib.AnalysisPluginTestCase):
             "sha256_hash": _EVENT_1_HASH,
             "timestamp": "2015-01-01 17:00:00",
             "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
-        }
+        },
+        {
+            "_parser_chain": "filestat",
+            "data_type": "fs:stat",
+            "path_spec": fake_path_spec.FakePathSpec(
+                location="C:\\WINDOWS\\system32\\evil.txt"
+            ),
+            "sha256_hash": _EVENT_2_HASH,
+            "timestamp": "2015-01-01 17:00:00",
+            "timestamp_desc": definitions.TIME_DESCRIPTION_MODIFICATION,
+        },
     ]
 
     # pylint: disable=unused-argument
@@ -93,6 +106,19 @@ class VirusTotalTest(test_lib.AnalysisPluginTestCase):
     def tearDown(self):
         """Cleans up after running an individual test."""
         self.requests_patcher.stop()
+
+    def testDataTypes(self):
+        """Tests that the data types are those produced by the PE parser."""
+        expected_data_types = frozenset(
+            [
+                pe.PEDLLImportEventData.DATA_TYPE,
+                pe.PEFileEventData.DATA_TYPE,
+                pe.PEResourceEventData.DATA_TYPE,
+            ]
+        )
+        self.assertEqual(
+            virustotal.VirusTotalAnalysisPlugin.DATA_TYPES, expected_data_types
+        )
 
     def testExamineEventAndCompileReport(self):
         """Tests the ExamineEvent and CompileReport functions."""
@@ -159,6 +185,46 @@ class VirusTotalTest(test_lib.AnalysisPluginTestCase):
         self.assertIn("apikey=4a1b...9f2e&", logged_text)
         self.assertNotIn(api_key, logged_text)
         self.assertNotIn("SECRETAPIKEYVALUE", logged_text)
+
+    def testAnalyzeAndGenerateLabelsEdgeCases(self):
+        """Tests _Analyze and _GenerateLabels on unexpected VirusTotal payloads."""
+        # pylint: disable=protected-access
+        plugin = virustotal.VirusTotalAnalysisPlugin()
+        plugin.SetAPIKey(self._FAKE_API_KEY)
+
+        # Unexpected non-list/non-dict JSON body.
+        with mock.patch.object(plugin, "_QueryHashes", return_value="unexpected"):
+            self.assertEqual(plugin._Analyze(["abc"]), [])
+
+        # List with non-dict entry and dict missing "resource".
+        with mock.patch.object(
+            plugin, "_QueryHashes", return_value=["bad", {"error": "quota"}]
+        ):
+            self.assertEqual(plugin._Analyze(["abc"]), [])
+
+        # _GenerateLabels edge cases: non-dict, not present, no detections,
+        # invalid positives, pending, unknown response_code.
+        self.assertEqual(plugin._GenerateLabels("not-a-dict"), [])
+        self.assertEqual(
+            plugin._GenerateLabels({"response_code": 0}),
+            ["virustotal_not_present"],
+        )
+        self.assertEqual(
+            plugin._GenerateLabels({"response_code": 1, "positives": 0}),
+            ["virustotal_no_detections"],
+        )
+        self.assertEqual(
+            plugin._GenerateLabels({"response_code": 1, "positives": "bad"}),
+            ["virustotal_invalid_positives"],
+        )
+        self.assertEqual(
+            plugin._GenerateLabels({"response_code": -2}),
+            ["virustotal_analysis_pending"],
+        )
+        self.assertEqual(
+            plugin._GenerateLabels({"response_code": 99}),
+            ["virustotal_unknown_response_code_99"],
+        )
 
 
 if __name__ == "__main__":

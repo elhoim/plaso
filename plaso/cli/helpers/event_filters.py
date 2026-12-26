@@ -2,6 +2,7 @@
 
 from dfdatetime import time_elements as dfdatetime_time_elements
 
+from plaso.cli import logger
 from plaso.cli import time_slices
 from plaso.cli import tools
 from plaso.cli.helpers import interface
@@ -118,7 +119,7 @@ class EventFiltersArgumentsHelper(interface.ArgumentsHelper):
 
             try:
                 filter_object.CompileFilter(filter_expression)
-            except errors.ParseError as exception:
+            except (errors.ParseError, ValueError) as exception:
                 raise errors.BadConfigOption(
                     f"Unable to compile filter expression with error: {exception!s}"
                 )
@@ -126,6 +127,12 @@ class EventFiltersArgumentsHelper(interface.ArgumentsHelper):
         time_slice_event_time_string = getattr(options, "slice", None)
         time_slice_duration = getattr(options, "slice_size", 5)
         use_time_slicer = getattr(options, "slicer", False)
+
+        if time_slice_duration is not None and time_slice_duration <= 0:
+            raise errors.BadConfigOption(
+                f"Invalid time slice size: {time_slice_duration:d}, value must be "
+                f"greater than 0."
+            )
 
         # The slice and slicer cannot be set at the same time.
         if time_slice_event_time_string and use_time_slicer:
@@ -152,6 +159,17 @@ class EventFiltersArgumentsHelper(interface.ArgumentsHelper):
                         f"{time_slice_event_time_string:s}. The date and time must be "
                         f"defined in ISO 8601 format, for example: "
                         f"2020-06-19T20:09:23+02:00"
+                    )
+                )
+
+            if "T" not in time_slice_event_time_string.upper():
+                logger.warning(
+                    (
+                        f"Time slice date and time: {time_slice_event_time_string:s} "
+                        f"does not define a time of day and is interpreted as "
+                        f"midnight (00:00:00). The time slice therefore covers "
+                        f"{time_slice_duration:d} minutes before and after "
+                        f"midnight and not the entire day."
                     )
                 )
 
