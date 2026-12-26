@@ -13,6 +13,15 @@ from plaso.parsers.winreg_plugins import task_scheduler
 from tests.parsers.winreg_plugins import test_lib
 
 
+class _TestWindowsRegistryValueWithoutData(dfwinreg_fake.FakeWinRegistryValue):
+    """Test Windows Registry value whose data is None."""
+
+    @property
+    def data(self):
+        """None: value data is not available."""
+        return None
+
+
 class _TestTaskCachePluginWithReadError(task_scheduler.TaskCacheWindowsRegistryPlugin):
     """Test TaskCache plugin whose _ReadStructureFromByteStream fails."""
 
@@ -33,7 +42,8 @@ class TaskCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         """Creates Registry keys and values for testing.
 
         Args:
-          id_value_data (bytes): data of the "Id" value of the task in the Tree key.
+          id_value_data (bytes): data of the "Id" value of the task in the Tree key,
+              where None represents a value without data.
           id_value_data_type (int): data type of the "Id" value.
 
         Returns:
@@ -66,9 +76,14 @@ class TaskCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         tree_task_key = dfwinreg_fake.FakeWinRegistryKey("SynchronizeTime")
         tree_key.AddSubkey(tree_task_key.name, tree_task_key)
 
-        registry_value = dfwinreg_fake.FakeWinRegistryValue(
-            "Id", data=id_value_data, data_type=id_value_data_type
-        )
+        if id_value_data is None:
+            registry_value = _TestWindowsRegistryValueWithoutData(
+                "Id", data_type=id_value_data_type
+            )
+        else:
+            registry_value = dfwinreg_fake.FakeWinRegistryValue(
+                "Id", data=id_value_data, data_type=id_value_data_type
+            )
         tree_task_key.AddValue(registry_value)
 
         return registry_key
@@ -77,7 +92,8 @@ class TaskCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         """Parses a test key with the plugin.
 
         Args:
-          id_value_data (bytes): data of the "Id" value of the task in the Tree key.
+          id_value_data (bytes): data of the "Id" value of the task in the Tree key,
+              where None represents a value without data.
           id_value_data_type (int): data type of the "Id" value.
 
         Returns:
@@ -184,7 +200,29 @@ class TaskCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
             dfwinreg_definitions.REG_SZ,
         )
         self.assertEqual(task_name, self._TASK_IDENTIFIER)
-        self.assertEqual(number_of_warnings, 2)
+        self.assertEqual(number_of_warnings, 1)
+
+    def testProcessWithIdValueWithoutData(self):
+        """Tests the Process function with an "Id" value without data."""
+        for id_value_data in (None, b""):
+            task_name, number_of_warnings = self._ParseTestKey(
+                id_value_data, dfwinreg_definitions.REG_SZ
+            )
+            self.assertEqual(task_name, self._TASK_IDENTIFIER)
+            self.assertEqual(number_of_warnings, 1)
+
+    def testProcessWithIdValueNotDecodable(self):
+        """Tests the Process function with an "Id" value that cannot be decoded."""
+        id_value_data = self._TASK_IDENTIFIER.encode("utf-16-le")
+
+        # The "Id" value is truncated in the middle of a character and has
+        # an unpaired surrogate, respectively.
+        for invalid_data in (id_value_data[:-1], id_value_data + b"\x00\xd8"):
+            task_name, number_of_warnings = self._ParseTestKey(
+                invalid_data, dfwinreg_definitions.REG_SZ
+            )
+            self.assertEqual(task_name, self._TASK_IDENTIFIER)
+            self.assertEqual(number_of_warnings, 1)
 
     def testProcessWithIdValueNotString(self):
         """Tests the Process function with an "Id" value that is not a string."""
@@ -216,7 +254,7 @@ class TaskCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         task_cache_key.AddSubkey("Tree", tree_key)
         task_cache_key.AddSubkey("Tasks", tasks_key)
 
-        # Tree entry with unsupported Id size (!= 78 bytes).
+        # Tree entry with Id data that is not a valid UTF-16 string.
         bad_tree_task = dfwinreg_fake.FakeWinRegistryKey("BadIdTask")
         bad_tree_task.AddValue(
             dfwinreg_fake.FakeWinRegistryValue(

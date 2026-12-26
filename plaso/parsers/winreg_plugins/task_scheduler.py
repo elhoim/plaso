@@ -5,6 +5,8 @@ import re
 
 from dfdatetime import filetime as dfdatetime_filetime
 
+from dfwinreg import errors as dfwinreg_errors
+
 from plaso.containers import events
 from plaso.lib import dtfabric_helper
 from plaso.lib import errors
@@ -118,19 +120,27 @@ class TaskCacheWindowsRegistryPlugin(
                     )
                     continue
 
-                id_value_data_size = len(id_value.data) if id_value.data else 0
-                if id_value_data_size != self._ID_VALUE_DATA_SIZE:
+                try:
+                    guid_string = id_value.GetDataAsObject()
+                except dfwinreg_errors.WinRegistryValueError as exception:
                     parser_mediator.ProduceWarning(
-                        f'unexpected "Id" value data size: {id_value_data_size:d} '
-                        f"in key: {value_key.path:s}."
+                        f'unable to read "Id" value data in key: {value_key.path:s} '
+                        f"with error: {exception!s}."
                     )
+                    continue
 
-                guid_string = id_value.GetDataAsObject()
                 if not guid_string or not self._GUID_STRING_RE.fullmatch(guid_string):
                     parser_mediator.ProduceWarning(
                         f'unsupported "Id" value data in key: {value_key.path:s}.'
                     )
                     continue
+
+                id_value_data_size = len(id_value.data)
+                if id_value_data_size != self._ID_VALUE_DATA_SIZE:
+                    parser_mediator.ProduceWarning(
+                        f'unexpected "Id" value data size: {id_value_data_size:d} '
+                        f"in key: {value_key.path:s}."
+                    )
 
                 task_guids[guid_string] = value_key.name
 
