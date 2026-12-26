@@ -9,8 +9,8 @@ from plaso.lib import definitions
 from plaso.parsers import filestat
 from plaso.parsers import winevt
 from plaso.parsers import winevtx
-from plaso.parsers import winlnk
 from plaso.parsers import winjob
+from plaso.parsers import winlnk
 from plaso.parsers import winprefetch
 from plaso.parsers.bencode_plugins import utorrent
 from plaso.parsers.olecf_plugins import summary
@@ -671,7 +671,7 @@ class WindowsTaggingFileTest(test_lib.TaggingFileTestCase):
     def testDocumentPrint(self):
         """Tests the document_print tagging rule."""
         # Test: data_type is 'olecf:summary_info' AND
-        #       timestamp_desc is 'Last Printed Time'
+        #       timestamp_desc is 'Document Last Printed Time'
         event = events.EventObject()
         event.timestamp = self._TEST_TIMESTAMP
         event.timestamp_desc = definitions.TIME_DESCRIPTION_UNKNOWN
@@ -682,7 +682,7 @@ class WindowsTaggingFileTest(test_lib.TaggingFileTestCase):
 
         self._CheckLabels(storage_writer, [])
 
-        event.timestamp_desc = definitions.TIME_DESCRIPTION_LAST_PRINTED
+        event.timestamp_desc = "Document Last Printed Time"
 
         storage_writer = self._TagEvent(event, event_data, None)
 

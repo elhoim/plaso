@@ -3,12 +3,11 @@
 import getpass
 import json
 import os
+import uuid
 
-from uuid import uuid4
-
+from plaso.cli import logger
 from plaso.cli.helpers import interface
 from plaso.cli.helpers import manager
-from plaso.cli import logger
 from plaso.lib import errors
 from plaso.output import shared_opensearch
 
@@ -20,19 +19,8 @@ class OpenSearchOutputArgumentsHelper(interface.ArgumentsHelper):
     CATEGORY = "output"
     DESCRIPTION = "Argument helper for the OpenSearch output modules."
 
-    _DEFAULT_FIELDS = [
-        "datetime",
-        "display_name",
-        "message",
-        "source_long",
-        "source_short",
-        "tag",
-        "timestamp",
-        "timestamp_desc",
-    ]
-
     _DEFAULT_FLUSH_INTERVAL = 1000
-    _DEFAULT_INDEX_NAME = uuid4().hex
+    _DEFAULT_INDEX_NAME = uuid.uuid4().hex
     _DEFAULT_PORT = 9200
     _DEFAULT_SERVER = "127.0.0.1"
 
@@ -223,15 +211,17 @@ class OpenSearchOutputArgumentsHelper(interface.ArgumentsHelper):
         output_module.SetCACertificatesPath(ca_certificates_path)
         output_module.SetURLPrefix(opensearch_url_prefix)
 
-        if not mappings_file_path or not os.path.isfile(mappings_file_path):
+        if not mappings_file_path:
             mappings_filename = output_module.MAPPINGS_FILENAME
 
             mappings_path = getattr(output_module, "MAPPINGS_PATH", None)
             if mappings_path:
                 mappings_file_path = os.path.join(mappings_path, mappings_filename)
             else:
-                data_location = getattr(options, "data_location", None) or os.path.join(
-                    "plaso", "data"
+                data_location = (
+                    getattr(options, "data_location", None)
+                    or getattr(options, "_data_location", None)
+                    or os.path.join("plaso", "data")
                 )
                 mappings_file_path = os.path.join(data_location, mappings_filename)
 
