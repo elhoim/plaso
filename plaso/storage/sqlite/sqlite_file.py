@@ -225,16 +225,14 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         Raises:
           OSError: when there is an error querying the attribute container store.
         """
-        super()._FlushWriteCache(container_type, write_cache)
-
+        # Move the in-memory database before writing the values, so that the values
+        # remain cached if the database cannot be moved.
         if self._in_memory_path:
             page_count = self._connection.execute("PRAGMA page_count").fetchone()[0]
             if page_count > self._maximum_in_memory_pages:
-                # Prevent the values being written again on close if moving the
-                # in-memory database to file fails.
-                self._write_cache[container_type.lower()] = write_cache[:1]
-
                 self._MoveInMemoryDatabaseToFile()
+
+        super()._FlushWriteCache(container_type, write_cache)
 
     def _GetCachedSchemaColumns(self, container_type):
         """Retrieves cached sorted column names and types for a container type.

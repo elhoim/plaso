@@ -93,6 +93,12 @@ class _TestSQLiteStorageFileWithoutInMemorySize(sqlite_file.SQLiteStorageFile):
     _MAXIMUM_IN_MEMORY_SIZE = 0
 
 
+class _TestSQLiteStorageFileWithoutCacheSize(_TestSQLiteStorageFileWithoutInMemorySize):
+    """Test class for testing writing cached values after every 2 containers."""
+
+    _MAXIMUM_WRITE_CACHE_SIZE = 3
+
+
 class _TestSQLiteStorageFileWithoutMetadata(sqlite_file.SQLiteStorageFile):
     """Test class for testing an error when opening an in-memory database."""
 
@@ -1247,6 +1253,49 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             try:
                 number_of_containers = test_store.GetNumberOfAttributeContainers(
                     events.EventDataStream.CONTAINER_TYPE
+                )
+                self.assertEqual(number_of_containers, 2)
+
+            finally:
+                test_store.Close()
+
+    def testMoveInMemoryDatabaseToFileWithErrorOnAdd(self):
+        """Tests adding containers when the in-memory database cannot be moved."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_directory = os.path.join(temp_directory, "missing")
+            test_path = os.path.join(test_directory, "plaso.sqlite")
+            test_store = _TestSQLiteStorageFileWithoutCacheSize()
+            test_store.Open(in_memory=True, path=test_path, read_only=False)
+
+            try:
+                test_store.AddAttributeContainer(events.EventDataStream())
+
+                with self.assertRaises(OSError):
+                    test_store.AddAttributeContainer(events.EventDataStream())
+
+                os.mkdir(test_directory)
+
+                event_data_stream = events.EventDataStream()
+                event_data_stream.md5_hash = "8f0bf95a7959baad9666b21a7feed79d"
+                test_store.AddAttributeContainer(event_data_stream)
+
+            finally:
+                test_store.Close()
+
+            # The identifier should match the attribute container in the file.
+            identifier = event_data_stream.GetIdentifier()
+
+            test_store = sqlite_file.SQLiteStorageFile()
+            test_store.Open(path=test_path, read_only=True)
+
+            try:
+                container = test_store.GetAttributeContainerByIdentifier(
+                    event_data_stream.CONTAINER_TYPE, identifier
+                )
+                self.assertEqual(container.md5_hash, "8f0bf95a7959baad9666b21a7feed79d")
+
+                number_of_containers = test_store.GetNumberOfAttributeContainers(
+                    event_data_stream.CONTAINER_TYPE
                 )
                 self.assertEqual(number_of_containers, 2)
 
