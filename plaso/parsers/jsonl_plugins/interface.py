@@ -41,7 +41,7 @@ class JSONLPlugin(plugins.BasePlugin):
           object: value of the JSON log entry or None if not set.
         """
         json_value = json_dict.get(name, default_value)
-        if json_value == "":
+        if json_value in (None, ""):
             json_value = default_value
         return json_value
 
@@ -65,12 +65,19 @@ class JSONLPlugin(plugins.BasePlugin):
         if not iso8601_string:
             return None, False
 
+        if not isinstance(iso8601_string, str):
+            parser_mediator.ProduceWarning(
+                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string!s} "
+                f"with error: unsupported value type"
+            )
+            return None, True
+
         try:
             date_time = dfdatetime_time_elements.TimeElementsInMicroseconds()
             date_time.CopyFromStringISO8601(iso8601_string)
         except ValueError as exception:
             parser_mediator.ProduceWarning(
-                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string:s} "
+                f"Unable to parse value: {name:s} ISO8601 string: {iso8601_string!s} "
                 f"with error: {exception!s}"
             )
             return None, True
@@ -133,9 +140,10 @@ class JSONLPlugin(plugins.BasePlugin):
             try:
                 line = text_file_object.readline()
             except UnicodeDecodeError as exception:
+                file_offset = text_file_object.get_offset()
                 parser_mediator.ProduceWarning(
                     f"unable to read and decode log line at offset: "
-                    f"{text_file_object.get_offset():d} with error: {exception!s}"
+                    f"{file_offset:d} with error: {exception!s}"
                 )
                 break
 

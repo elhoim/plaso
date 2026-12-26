@@ -2,6 +2,7 @@
 
 import glob
 import os
+
 import pytz
 
 from plaso.engine import path_helper
@@ -131,7 +132,7 @@ class OutputMediator:
           UserAccountArtifact: user account or None if not available.
         """
         # TODO: get username related to the source.
-        filter_expression = f'identifier == "{user_identifier:s}"'
+        filter_expression = f"identifier == {user_identifier!r}"
 
         user_accounts = list(
             self._storage_reader.GetAttributeContainers(
@@ -317,8 +318,8 @@ class OutputMediator:
           data_type (str): data type.
 
         Returns:
-          EventFormatter: corresponding message formatter or the default message
-              formatter if not available.
+          EventFormatter: corresponding message formatter or None if not
+              available.
         """
         data_type = data_type.lower()
         return self._message_formatters.get(data_type)
