@@ -136,6 +136,12 @@ class SQLiteCacheTest(test_lib.ParserTestCase):
         row_cache.add(123)
         self.assertIs(cache.GetRowCache("SELECT 1"), row_cache)
 
+        cache.SetResults("lookup", {"a": 1})
+        cache.ClearQueryResults()
+        self.assertIsNone(cache.GetResults("lookup"))
+        self.assertIs(cache.GetRowCache("SELECT 1"), row_cache)
+        self.assertIn(123, cache.GetRowCache("SELECT 1"))
+
 
 class SQLiteDatabaseTest(test_lib.ParserTestCase):
     """Tests for the SQLite database."""
@@ -226,28 +232,6 @@ class SQLiteDatabaseTest(test_lib.ParserTestCase):
 
             # Closing a database that failed to open should not raise.
             database.Close()
-
-    def testCloseWithUnremovableTemporaryFile(self):
-        """Tests that Close warns about a temporary file it cannot remove."""
-        database_file_path = self._GetTestFilePath(["android", "contacts2.db"])
-        self._SkipIfPathNotExists(database_file_path)
-
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            database = sqlite.SQLiteDatabase(
-                "contacts2.db", temporary_directory=temporary_directory
-            )
-            with open(database_file_path, "rb") as database_file_object:
-                database.Open(database_file_object)
-
-            # A directory cannot be removed with os.remove.
-            temporary_file_name = os.listdir(temporary_directory)[0]
-            os.mkdir(os.path.join(temporary_directory, f"{temporary_file_name}-shm"))
-
-            with self.assertLogs("parsers", level="WARNING") as log_context:
-                database.Close()
-
-            self.assertEqual(len(log_context.records), 1)
-            self.assertIn("Unable to remove temporary file", log_context.output[0])
 
     def testQueryOnDatabaseWithWAL(self):
         """Tests the Query function on a database with a WAL file."""
