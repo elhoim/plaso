@@ -499,6 +499,7 @@ class PstealToolTest(test_lib.CLIToolTestCase):
 
         options = test_lib.TestOptions()
         options.artifact_definitions_path = test_artifacts_path
+        options.output_format = "null"
         options.quiet = True
         options.status_view_interval = 0.5
         options.status_view_mode = "none"
@@ -507,7 +508,6 @@ class PstealToolTest(test_lib.CLIToolTestCase):
         with shared_test_lib.TempDirectory() as temp_directory:
             options.log_file = os.path.join(temp_directory, "output.log")
             options.storage_file = os.path.join(temp_directory, "storage.plaso")
-            options.write = os.path.join(temp_directory, "output.txt")
 
             shutil.copyfile(test_storage_file_path, options.storage_file)
 
