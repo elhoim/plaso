@@ -21,8 +21,8 @@ class TaskCacheEventData(events.EventData):
           registered.
       last_written_time (dfdatetime.DateTimeValues): entry last written date and time.
       launch_time (dfdatetime.DateTimeValues): date and time the task was last launched.
-      task_name (str): name of the task.
       task_identifier (str): identifier of the task.
+      task_name (str): name of the task.
       unknown_time (dfdatetime.DateTimeValues): unknown date and time.
     """
 
@@ -118,7 +118,7 @@ class TaskCacheWindowsRegistryPlugin(
                     )
                     continue
 
-                id_value_data_size = len(id_value.data)
+                id_value_data_size = len(id_value.data) if id_value.data else 0
                 if id_value_data_size != self._ID_VALUE_DATA_SIZE:
                     parser_mediator.ProduceWarning(
                         f'unexpected "Id" value data size: {id_value_data_size:d} '
@@ -139,7 +139,7 @@ class TaskCacheWindowsRegistryPlugin(
 
         for sub_key in tasks_key.GetSubkeys():
             dynamic_info_value = sub_key.GetValueByName("DynamicInfo")
-            if not dynamic_info_value:
+            if not dynamic_info_value or not dynamic_info_value.data:
                 continue
 
             dynamic_info_record_map = None
