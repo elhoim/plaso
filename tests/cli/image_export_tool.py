@@ -270,6 +270,60 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
 
         return results
 
+    def _ExportWithFilter(self, source_path, include=None, exclude=None, **kwargs):
+        """Exports files from a source using a filter.
+
+        Args:
+          source_path (str): path of the source.
+          include (Optional[list[str]]): paths to include.
+          exclude (Optional[list[str]]): paths to exclude.
+          kwargs (dict[str, object]): additional tool options.
+
+        Returns:
+          list[str]: sorted paths in hashes.json, with "/" as the separator, where
+              a path that was processed multiple times is repeated.
+        """
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options = test_lib.TestOptions()
+            options.artifact_definitions_path = test_artifacts_path
+            options.image = source_path
+            options.path = os.path.join(temp_directory, "export")
+            options.quiet = True
+
+            path_filters = [
+                {"description": "Test filter", "type": filter_type, "paths": paths}
+                for filter_type, paths in (("include", include), ("exclude", exclude))
+                if paths
+            ]
+            if path_filters:
+                options.file_filter = os.path.join(temp_directory, "filter_file.yaml")
+                with open(options.file_filter, "wt", encoding="utf-8") as file_object:
+                    # Note that JSON is a subset of YAML.
+                    file_object.write("\n---\n".join(map(json.dumps, path_filters)))
+
+            for name, value in kwargs.items():
+                setattr(options, name, value)
+
+            test_tool.ParseOptions(options)
+
+            test_tool.ProcessSource()
+
+            hashes_path = os.path.join(options.path, "hashes.json")
+            with open(hashes_path, "rt", encoding="utf-8") as file_object:
+                hashes = json.load(file_object)
+
+        return sorted(
+            path.replace(os.path.sep, "/")
+            for entry in hashes
+            for path in entry["paths"]
+        )
+
     def testCalculateDigestHash(self):
         """Tests the _CalculateDigestHash function."""
         test_file_path = self._GetTestFilePath(["ímynd.dd"])
@@ -1313,6 +1367,68 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
             extracted_files = self._RecursiveList(temp_directory)
 
         self.assertEqual(sorted(extracted_files), expected_extracted_files)
+
+    def testProcessSourceExtractWithOverlappingFilters(self):
+        """Tests the ProcessSource function exports every path once."""
+        test_file_path = self._GetTestFilePath(["image.qcow2"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        # A directory and a file inside the directory.
+        exported_paths = self._ExportWithFilter(
+            test_file_path, include=["/a_directory", "/a_directory/a_file"]
+        )
+        self.assertEqual(
+            exported_paths, ["a_directory/a_file", "a_directory/another_file"]
+        )
+
+        # A glob star that matches a directory and the files inside the directory.
+        with shared_test_lib.TempDirectory() as temp_directory:
+            custom_artifacts_path = os.path.join(temp_directory, "artifacts.yaml")
+            with open(custom_artifacts_path, "wt", encoding="utf-8") as file_object:
+                file_object.write(
+                    "name: TestGlobStar\n"
+                    "doc: Test glob star.\n"
+                    "sources:\n"
+                    "- type: FILE\n"
+                    "  attributes: {paths: ['/**']}\n"
+                )
+
+            exported_paths = self._ExportWithFilter(
+                test_file_path,
+                artifact_filter_string="TestGlobStar",
+                custom_artifact_definitions_path=custom_artifacts_path,
+            )
+
+        self.assertEqual(
+            exported_paths,
+            ["a_directory/a_file", "a_directory/another_file", "passwords.txt"],
+        )
+
+        # A directory with files that have multiple data streams.
+        test_file_path = self._GetTestFilePath(["vsstest.qcow2"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        exported_paths = self._ExportWithFilter(test_file_path, include=["/[$]Extend"])
+        self.assertIn("_Extend/_RmMetadata/_Repair", exported_paths)
+        self.assertIn("_Extend/_RmMetadata/_Repair__Config", exported_paths)
+        self.assertEqual(len(exported_paths), len(set(exported_paths)))
+
+    def testProcessSourceExtractWithExcludedDirectory(self):
+        """Tests the ProcessSource function with an excluded directory."""
+        test_file_path = self._GetTestFilePath(["image.qcow2"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        for include, exclude, expected_paths in (
+            (["/a_directory"], ["/a_directory"], []),
+            (["/"], ["/a_directory"], ["passwords.txt"]),
+            (None, ["/a_directory"], ["passwords.txt"]),
+            (["/a_directory"], ["/a_directory/a_file"], ["a_directory/another_file"]),
+        ):
+            with self.subTest(include=include, exclude=exclude):
+                exported_paths = self._ExportWithFilter(
+                    test_file_path, include=include, exclude=exclude
+                )
+                self.assertEqual(exported_paths, expected_paths)
 
     def testProcessSourceExtractWithArtifactsFilter(self):
         """Tests the ProcessSource function with a artifacts filter file."""

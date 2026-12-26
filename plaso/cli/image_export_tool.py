@@ -374,37 +374,86 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
         if not self._no_hashes and digest is not None:
             self._paths_by_hash[digest].append(path)
 
-    def _ExtractPathSpecs(self, file_system_path_spec, find_specs=None):
-        """Extracts path specifications from a source file system.
+    def _ExtractFileEntries(
+        self,
+        path_spec,
+        excluded_find_specs=None,
+        included_find_specs=None,
+        processed_path_specs=None,
+    ):
+        """Extracts file entries.
 
-        A directory that matches the find specifications is expanded into the
-        path specifications of its files and subdirectories.
+        A directory that matches the included find specifications is expanded into its
+        files and subdirectories. The contents of an excluded directory are skipped.
 
         Args:
-          file_system_path_spec (dfvfs.PathSpec): path specification of the source
-              file system.
-          find_specs (Optional[list[dfvfs.FindSpec]]): find specifications used
-              in path specification extraction.
+          path_spec (dfvfs.PathSpec): path specification of the source file system or
+              directory.
+          excluded_find_specs (Optional[list[dfvfs.FindSpec]]): find specifications
+              of file entries to exclude.
+          included_find_specs (Optional[list[dfvfs.FindSpec]]): find specifications
+              of file entries to include, where None represents all file entries.
+          processed_path_specs (Optional[set[str]]): comparables of the path
+              specifications that were already processed, where None indicates
+              the path specifications should not be tracked.
 
         Yields:
-          dfvfs.PathSpec: path specification of a file entry.
+          dfvfs.FileEntry: file entry.
         """
-        path_spec_generator = self._path_spec_extractor.ExtractPathSpecs(
-            file_system_path_spec,
-            find_specs=find_specs,
-            resolver_context=self._resolver_context,
-        )
-        for path_spec in path_spec_generator:
-            yield path_spec
 
-            if find_specs:
-                file_entry = path_spec_resolver.Resolver.OpenFileEntry(
-                    path_spec, resolver_context=self._resolver_context
+        def _CheckExcluded(file_entry):
+            return any(
+                find_spec.CompareLocation(file_entry)
+                for find_spec in excluded_find_specs or []
+            )
+
+        if included_find_specs and processed_path_specs is None:
+            processed_path_specs = set()
+
+        path_spec_generator = self._path_spec_extractor.ExtractPathSpecs(
+            path_spec,
+            find_specs=included_find_specs,
+            resolver_context=self._resolver_context,
+            skip_directory_callback=_CheckExcluded,
+        )
+        for sub_path_spec in path_spec_generator:
+            # A file entry is extracted with all its data streams, hence a path
+            # specification of an individual data stream can be ignored.
+            if getattr(sub_path_spec, "data_stream", None):
+                continue
+
+            if processed_path_specs is not None:
+                if sub_path_spec.comparable in processed_path_specs:
+                    continue
+
+                processed_path_specs.add(sub_path_spec.comparable)
+
+            file_entry = path_spec_resolver.Resolver.OpenFileEntry(
+                sub_path_spec, resolver_context=self._resolver_context
+            )
+            if not file_entry:
+                path_spec_string = self._GetPathSpecificationString(sub_path_spec)
+                logger.warning(
+                    f"Unable to open file entry for path specification: "
+                    f"{path_spec_string:s}"
                 )
-                if file_entry and file_entry.IsDirectory():
-                    yield from self._path_spec_extractor.ExtractPathSpecs(
-                        path_spec, resolver_context=self._resolver_context
-                    )
+                continue
+
+            if _CheckExcluded(file_entry):
+                logger.info(
+                    f"Skipped: {file_entry.path_spec.location:s} because of "
+                    f"exclusion filter."
+                )
+                continue
+
+            yield file_entry
+
+            if included_find_specs and file_entry.IsDirectory():
+                yield from self._ExtractFileEntries(
+                    sub_path_spec,
+                    excluded_find_specs=excluded_find_specs,
+                    processed_path_specs=processed_path_specs,
+                )
 
     def _ExtractFileEntry(self, file_entry, destination_path, skip_duplicates=True):
         """Extracts a file entry.
@@ -532,34 +581,11 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
         output_writer.Write("Extracting file entries.\n")
 
         for file_system_path_spec in file_system_path_specs:
-            path_spec_generator = self._ExtractPathSpecs(
-                file_system_path_spec, find_specs=included_find_specs
-            )
-            for path_spec in path_spec_generator:
-                file_entry = path_spec_resolver.Resolver.OpenFileEntry(
-                    path_spec, resolver_context=self._resolver_context
-                )
-                if not file_entry:
-                    path_spec_string = self._GetPathSpecificationString(path_spec)
-                    logger.warning(
-                        f"Unable to open file entry for path specification: "
-                        f"{path_spec_string:s}"
-                    )
-                    continue
-
-                skip_file_entry = False
-                for find_spec in excluded_find_specs or []:
-                    skip_file_entry = find_spec.CompareLocation(file_entry)
-                    if skip_file_entry:
-                        break
-
-                if skip_file_entry:
-                    logger.info(
-                        f"Skipped: {file_entry.path_spec.location:s} because of "
-                        f"exclusion filter."
-                    )
-                    continue
-
+            for file_entry in self._ExtractFileEntries(
+                file_system_path_spec,
+                excluded_find_specs=excluded_find_specs,
+                included_find_specs=included_find_specs,
+            ):
                 self._ExtractFileEntry(
                     file_entry, destination_path, skip_duplicates=skip_duplicates
                 )
