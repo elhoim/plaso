@@ -5,10 +5,9 @@ For documentation on the L2T CSV format see:
 """
 
 import datetime
+
 import pytz
-
 from acstore.containers import interface as containers_interface
-
 from dfdatetime import interface as dfdatetime_interface
 from dfdatetime import posix_time as dfdatetime_posix_time
 
@@ -321,6 +320,20 @@ class L2TCSVOutputModule(text_file.SortedTextFileOutputModule):
         )
         super().__init__(event_formatting_helper)
 
+    def _GetPrimarySortKey(self, field_values):
+        """Retrieves the primary sort key for flushing the sorted strings heap.
+
+        Args:
+          field_values (dict[str, str]): output field values per name.
+
+        Returns:
+          tuple[str, str]: date and time sort key, or None if time is not set.
+        """
+        time_value = field_values.get("time")
+        if time_value is None:
+            return None
+        return (field_values.get("date"), time_value)
+
     def _GetString(self, output_mediator, field_values):
         """Retrieves an output string.
 
@@ -347,6 +360,7 @@ class L2TCSVOutputModule(text_file.SortedTextFileOutputModule):
               group of event, event_data, event_data_stream and event_tag objects
               with identical timestamps, attributes and values.
         """
+        self._FlushSortedStringsHeap()
         output_text = self._event_formatting_helper.GetFormattedMACBGroup(
             output_mediator, macb_group
         )

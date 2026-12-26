@@ -141,6 +141,8 @@ class ParsersManager:
 
                 elif not plugin_name:
                     known_parser_elements.add(element)
+                else:
+                    unknown_parser_elements.add(element)
 
         return known_parser_elements, unknown_parser_elements
 
@@ -253,7 +255,7 @@ class ParsersManager:
                     data_format = getattr(plugin_class, "DATA_FORMAT", "")
                     if data_format:
                         if data_format.endswith(" file"):
-                            description = f"Parser for {data_format}s."
+                            description = f"Parser for {data_format:s}s."
                         else:
                             description = f"Parser for {data_format:s}."
 
@@ -316,7 +318,7 @@ class ParsersManager:
             data_format = getattr(parser_class, "DATA_FORMAT", "")
             if data_format:
                 if data_format.endswith(" file"):
-                    description = f"Parser for {data_format}s."
+                    description = f"Parser for {data_format:s}s."
                 else:
                     description = f"Parser for {data_format:s}."
 
