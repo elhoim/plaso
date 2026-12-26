@@ -451,7 +451,10 @@ class LessThanOperator(GenericBinaryOperator):
         Returns:
           bool: True if the event value is less than the second, False otherwise.
         """
-        return event_value < filter_value
+        try:
+            return event_value < filter_value
+        except TypeError:
+            return False
 
 
 class LessEqualOperator(GenericBinaryOperator):
@@ -470,7 +473,10 @@ class LessEqualOperator(GenericBinaryOperator):
           bool: True if the event value is than or equals the second, False
               otherwise.
         """
-        return event_value <= filter_value
+        try:
+            return event_value <= filter_value
+        except TypeError:
+            return False
 
 
 class GreaterThanOperator(GenericBinaryOperator):
@@ -488,7 +494,10 @@ class GreaterThanOperator(GenericBinaryOperator):
         Returns:
           bool: True if the event value is greater than the second, False otherwise.
         """
-        return event_value > filter_value
+        try:
+            return event_value > filter_value
+        except TypeError:
+            return False
 
 
 class GreaterEqualOperator(GenericBinaryOperator):
@@ -507,7 +516,10 @@ class GreaterEqualOperator(GenericBinaryOperator):
           bool: True if the event value is greater than or equals the second, False
               otherwise.
         """
-        return event_value >= filter_value
+        try:
+            return event_value >= filter_value
+        except TypeError:
+            return False
 
 
 class Contains(GenericBinaryOperator):
@@ -532,6 +544,13 @@ class Contains(GenericBinaryOperator):
 
             if isinstance(event_value, str):
                 return filter_value.lower() in event_value.lower()
+
+            if isinstance(event_value, (list, tuple)) and isinstance(filter_value, str):
+                filter_value_lower = filter_value.lower()
+                return any(
+                    isinstance(value, str) and filter_value_lower in value.lower()
+                    for value in event_value
+                )
 
             return filter_value in event_value
         except (AttributeError, TypeError):
@@ -559,7 +578,6 @@ class InSet(GenericBinaryOperator):
             if event_value in filter_value:
                 return True
         except TypeError:
-            # For example a list event value and a string filter value.
             pass
 
         # event_value might be an iterable
@@ -568,8 +586,6 @@ class InSet(GenericBinaryOperator):
             return False
 
         try:
-            # An event value without elements, such as an empty list, is not
-            # considered part of the filter value.
             has_values = False
             for value in event_value:
                 has_values = True
