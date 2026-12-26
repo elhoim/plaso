@@ -12,6 +12,7 @@ from plaso.cli import psteal_tool
 from plaso.cli import views
 from plaso.lib import errors
 from plaso.output import opensearch
+from plaso.output import shared_opensearch
 
 from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
@@ -142,7 +143,14 @@ class PstealToolTest(test_lib.CLIToolTestCase):
                 test_tool.ParseOptions(options)
 
     def testParseOptionsWithOpenSearchOutput(self):
-        """Tests the ParseOptions function with the OpenSearch output format."""
+        """Tests the ParseOptions function with the OpenSearch output format.
+
+        Raises:
+          SkipTest: if opensearch-py is missing.
+        """
+        if shared_opensearch.opensearchpy is None:
+            raise unittest.SkipTest("missing opensearch-py")
+
         test_artifacts_path = self._GetTestFilePath(["artifacts"])
         self._SkipIfPathNotExists(test_artifacts_path)
 
