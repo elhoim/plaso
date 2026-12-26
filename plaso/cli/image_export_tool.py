@@ -500,6 +500,12 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
         output_writer.Write("Extracting file entries.\n")
 
         for file_system_path_spec in file_system_path_specs:
+            # Exclusion filters are relative to the source directory. A single file
+            # has no path relative to itself.
+            mount_point = None
+            if self._source_type == dfvfs_definitions.SOURCE_TYPE_DIRECTORY:
+                mount_point = file_system_path_spec
+
             path_spec_generator = self._path_spec_extractor.ExtractPathSpecs(
                 file_system_path_spec,
                 find_specs=included_find_specs,
@@ -519,9 +525,14 @@ class ImageExportTool(storage_media_tool.StorageMediaTool):
 
                 skip_file_entry = False
                 for find_spec in excluded_find_specs or []:
-                    skip_file_entry = find_spec.CompareLocation(
-                        file_entry, mount_point=file_system_path_spec
-                    )
+                    try:
+                        skip_file_entry = find_spec.CompareLocation(
+                            file_entry, mount_point=mount_point
+                        )
+                    except ValueError:
+                        # The file entry location is outside the mount point.
+                        continue
+
                     if skip_file_entry:
                         break
 

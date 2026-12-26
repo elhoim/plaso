@@ -6,6 +6,7 @@ from artifacts import errors as artifacts_errors
 from artifacts import reader as artifacts_reader
 from artifacts import registry as artifacts_registry
 
+from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver as path_spec_resolver
@@ -46,6 +47,7 @@ class BaseEngine:
         self._excluded_file_system_find_specs = None
         self._included_file_system_find_specs = None
         self._memory_profiler = None
+        self._mount_point_path_specs = []
         self._name = "Main"
         self._processing_status = processing_status.ProcessingStatus()
         self._processing_profiler = None
@@ -57,6 +59,74 @@ class BaseEngine:
         self._task_queue_profiler = None
 
         self.knowledge_base = knowledge_base.KnowledgeBase()
+
+    def _CheckExcludedPathSpec(self, file_system, path_spec):
+        """Determines if the path specification should be excluded from extraction.
+
+        The location of a path specification inside a mount point is compared relative
+        to that mount point, in the same way as the inclusion filters.
+
+        Args:
+          file_system (dfvfs.FileSystem): file system which the path specification
+              is part of.
+          path_spec (dfvfs.PathSpec): path specification.
+
+        Returns:
+          bool: True if the path specification should be excluded from extraction.
+        """
+        for find_spec in self._excluded_file_system_find_specs or []:
+            in_mount_point = False
+            for mount_point in self._mount_point_path_specs:
+                try:
+                    if find_spec.ComparePathSpecLocation(
+                        path_spec, file_system, mount_point=mount_point
+                    ):
+                        return True
+
+                    in_mount_point = True
+
+                except ValueError:
+                    # The path specification location is outside the mount point.
+                    pass
+
+            if not in_mount_point and find_spec.ComparePathSpecLocation(
+                path_spec, file_system
+            ):
+                return True
+
+        return False
+
+    def _SetMountPointPathSpecs(self, file_system_path_specs, resolver_context=None):
+        """Sets the mount points that exclusion filters are relative to.
+
+        Only an operating system directory is used as a mount point, given
+        the location of a single file has no path relative to the file itself.
+
+        Args:
+          file_system_path_specs (list[dfvfs.PathSpec]): path specifications of
+              the source file systems to process.
+          resolver_context (Optional[dfvfs.Context]): resolver context.
+        """
+        self._mount_point_path_specs = []
+
+        for path_spec in file_system_path_specs:
+            if path_spec.type_indicator != dfvfs_definitions.TYPE_INDICATOR_OS:
+                continue
+
+            try:
+                file_entry = path_spec_resolver.Resolver.OpenFileEntry(
+                    path_spec, resolver_context=resolver_context
+                )
+            except (
+                dfvfs_errors.AccessError,
+                dfvfs_errors.BackEndError,
+                dfvfs_errors.PathSpecError,
+            ) as exception:
+                logger.warning(f"Unable to open file entry with error: {exception!s}")
+                continue
+
+            if file_entry and file_entry.IsDirectory():
+                self._mount_point_path_specs.append(path_spec)
 
     def _StartProfiling(self, configuration):
         """Starts profiling.
