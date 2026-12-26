@@ -1420,7 +1420,6 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
 
         for include, exclude, expected_paths in (
             (["/a_directory"], ["/a_directory"], []),
-            (["/"], ["/a_directory"], ["passwords.txt"]),
             (None, ["/a_directory"], ["passwords.txt"]),
             (["/a_directory"], ["/a_directory/a_file"], ["a_directory/another_file"]),
         ):
@@ -1429,6 +1428,23 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
                     test_file_path, include=include, exclude=exclude
                 )
                 self.assertEqual(exported_paths, expected_paths)
+
+        # An excluded subdirectory of an included directory.
+        test_file_path = self._GetTestFilePath(["vsstest.qcow2"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        exported_paths = self._ExportWithFilter(
+            test_file_path,
+            include=["/[$]Extend"],
+            exclude=["/[$]Extend/[$]RmMetadata/[$]TxfLog"],
+        )
+        self.assertEqual(
+            exported_paths,
+            [
+                "_Extend/_RmMetadata/_Repair",
+                "_Extend/_RmMetadata/_Repair__Config",
+            ],
+        )
 
     def testProcessSourceExtractWithArtifactsFilter(self):
         """Tests the ProcessSource function with a artifacts filter file."""
