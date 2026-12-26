@@ -8,7 +8,7 @@ from acstore.containers import interface as containers_interface
 from dfdatetime import interface as dfdatetime_interface
 from dfdatetime import posix_time as dfdatetime_posix_time
 
-from dfvfs.serializer.json_serializer import JsonPathSpecSerializer
+from dfvfs.serializer import json_serializer
 
 try:
     import opensearchpy
@@ -36,6 +36,7 @@ class SharedOpenSearchFieldFormattingHelper(formatting_helper.FieldFormattingHel
         "display_name": "_FormatDisplayName",
         "inode": "_FormatInode",
         "message": "_FormatMessage",
+        "parser": "_FormatParser",
         "source_long": "_FormatSource",
         "source_short": "_FormatSourceShort",
         "tag": "_FormatTag",
@@ -222,7 +223,7 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
         self._client = None
         self._custom_fields = {}
         self._event_documents = []
-        self._field_names = self._DEFAULT_FIELD_NAMES
+        self._field_names = list(self._DEFAULT_FIELD_NAMES)
         self._field_formatting_helper = SharedOpenSearchFieldFormattingHelper()
         self._flush_interval = self._DEFAULT_FLUSH_INTERVAL
         self._host = None
@@ -292,6 +293,12 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
 
     def _FlushEvents(self):
         """Inserts the buffered event documents into OpenSearch."""
+        if not self._client or not self._event_documents:
+            self._event_documents = []
+            self._number_of_buffered_events = 0
+            return
+
+        inserted = False
         try:
             # pylint: disable=unexpected-keyword-arg
             bulk_arguments = {
@@ -300,6 +307,7 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
                 "request_timeout": self._DEFAULT_REQUEST_TIMEOUT,
             }
             response = self._client.bulk(**bulk_arguments)
+            inserted = True
 
             # The bulk response indicates documents that could not be inserted,
             # for example due to a mapping conflict, per item.
@@ -314,12 +322,12 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
                 if item_errors:
                     first_error = item_errors[0]
                     if isinstance(first_error, dict):
-                        first_error = (
-                            f"{first_error.get('type', None)!s}: "
-                            f"{first_error.get('reason', None)!s}"
-                        )
+                        error_type = first_error.get("type", None)
+                        error_reason = first_error.get("reason", None)
+                        first_error = f"{error_type!s}: {error_reason!s}"
+                    number_of_errors = len(item_errors)
                     logger.warning(
-                        f"Unable to insert {len(item_errors):d} of "
+                        f"Unable to insert {number_of_errors:d} of "
                         f"{self._number_of_buffered_events:d} events into OpenSearch "
                         f"with first error: {first_error!s}"
                     )
@@ -328,9 +336,10 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
             # Ignore problematic events
             logger.warning(f"Unable to bulk insert with error: {exception!s}")
 
-        logger.debug(
-            f"Inserted {self._number_of_buffered_events:d} events into OpenSearch"
-        )
+        if inserted:
+            logger.debug(
+                f"Inserted {self._number_of_buffered_events:d} events into OpenSearch"
+            )
         self._event_documents = []
         self._number_of_buffered_events = 0
 
@@ -425,8 +434,10 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
         for attribute_name, attribute_value in event_values.items():
             if attribute_name == "path_spec":
                 try:
-                    field_value = JsonPathSpecSerializer.WriteSerialized(
-                        attribute_value
+                    field_value = (
+                        json_serializer.JsonPathSpecSerializer.WriteSerialized(
+                            attribute_value
+                        )
                     )
                 except TypeError:
                     continue
@@ -564,4 +575,4 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
           url_prefix (str): URL prefix.
         """
         self._url_prefix = url_prefix
-        logger.debug("OpenSearch URL prefix: {0!s}")
+        logger.debug(f"OpenSearch URL prefix: {url_prefix!s}")

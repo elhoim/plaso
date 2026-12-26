@@ -2,6 +2,7 @@
 """Tests for the browser search analysis plugin."""
 
 import collections
+import re
 import unittest
 
 from plaso.analysis import browser_search
@@ -107,6 +108,245 @@ class BrowserSearchAnalysisTest(test_lib.AnalysisPluginTestCase):
         self.assertEqual(analysis_result.search_engine, "Google Search")
         self.assertEqual(analysis_result.search_term, search_term)
         self.assertEqual(analysis_result.number_of_queries, 1)
+
+    def testExtractSearchQueries(self):
+        """Tests search query extraction methods across supported search engines."""
+        # pylint: disable=protected-access
+        plugin = browser_search.BrowserSearchPlugin()
+
+        # DuckDuckGo
+        self.assertIsNone(
+            plugin._ExtractQueryStringValue("https://duckduckgo.com/", "q")
+        )
+        self.assertEqual(
+            plugin._ExtractQueryStringValue(
+                "https://duckduckgo.com/?q=funny+cats&t=h_", "q"
+            ),
+            "funny cats",
+        )
+
+        # GMail
+        self.assertIsNone(
+            plugin._ExtractGMailSearchQuery("https://mail.google.com/mail/u/0/#inbox")
+        )
+        self.assertEqual(
+            plugin._ExtractGMailSearchQuery(
+                "https://mail.google.com/mail/u/0/#search/funny+cats/123?zx=1"
+            ),
+            "funny cats",
+        )
+
+        # Google Docs
+        self.assertIsNone(
+            plugin._ExtractQueryStringValue(
+                "https://docs.google.com/document/u/0/", "q"
+            )
+        )
+        self.assertIsNone(
+            plugin._ExtractQueryStringValue(
+                "https://docs.google.com/document/u/0/?q=", "q"
+            )
+        )
+        self.assertEqual(
+            plugin._ExtractQueryStringValue(
+                "https://docs.google.com/document/u/0/?q=funny+cats&usp=docs", "q"
+            ),
+            "funny cats",
+        )
+
+        # Google Search
+        self.assertIsNone(
+            plugin._ExtractSearchQueryStringValue("https://www.google.com/search", "q")
+        )
+        self.assertIsNone(
+            plugin._ExtractSearchQueryStringValue(
+                "https://www.google.com/search?q=", "q"
+            )
+        )
+        self.assertEqual(
+            plugin._ExtractSearchQueryStringValue(
+                "https://www.google.com/search?oq=draft&q=actual+query", "q"
+            ),
+            "actual query",
+        )
+        self.assertEqual(
+            plugin._ExtractSearchQueryStringValue(
+                "https://www.google.com/search?client=firefox-b-d&oq=&q=funny+cats", "q"
+            ),
+            "funny cats",
+        )
+
+        # Yahoo
+        self.assertIsNone(
+            plugin._ExtractKeyValue("https://search.yahoo.com/search", "p")
+        )
+        self.assertIsNone(
+            plugin._ExtractKeyValue("https://search.yahoo.com/search?p=&fr=1", "p")
+        )
+        self.assertEqual(
+            plugin._ExtractKeyValue(
+                "https://search.yahoo.com/search?p=funny+cats&fr=yfp", "p"
+            ),
+            "funny cats",
+        )
+
+        # Yandex
+        self.assertIsNone(
+            plugin._ExtractKeyValue("https://www.yandex.com/search/", "text")
+        )
+        self.assertIsNone(
+            plugin._ExtractKeyValue("https://www.yandex.com/search/?text=&lr=1", "text")
+        )
+        self.assertEqual(
+            plugin._ExtractKeyValue(
+                "https://www.yandex.com/search/?text=funny+cats&lr=1", "text"
+            ),
+            "funny cats",
+        )
+
+        # Bing / generic URL
+        self.assertIsNone(
+            plugin._ExtractSearchQueryStringValue("https://www.bing.com/search", "q")
+        )
+        self.assertEqual(
+            plugin._ExtractSearchQueryStringValue(
+                "https://www.bing.com/search?q=funny+cats&form=QBLH", "q"
+            ),
+            "funny cats",
+        )
+
+    def testExamineEventEdgeCases(self):
+        """Tests ExamineEvent with unsupported events, missing URLs, and warnings."""
+        plugin = browser_search.BrowserSearchPlugin()
+
+        event_values_list = [
+            # Unsupported data type.
+            {
+                "data_type": "fs:stat",
+                "timestamp": "2020-01-01 12:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_LAST_VISITED,
+                "url": "https://www.google.com/search?q=ignored",
+            },
+            # Supported data type without URL.
+            {
+                "data_type": "chrome:history:page_visited",
+                "timestamp": "2020-01-01 12:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_LAST_VISITED,
+            },
+            # Matching URL without extractable query produces warning.
+            {
+                "data_type": "chrome:history:page_visited",
+                "timestamp": "2020-01-01 12:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_LAST_VISITED,
+                "url": "https://duckduckgo.com/",
+            },
+            # Various supported search engines.
+            {
+                "data_type": "chrome:history:page_visited",
+                "timestamp": "2020-01-01 12:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_LAST_VISITED,
+                "url": "https://www.bing.com/search?q=bing+test",
+            },
+            {
+                "data_type": "chrome:history:page_visited",
+                "timestamp": "2020-01-01 12:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_LAST_VISITED,
+                "url": "https://search.yahoo.com/search?p=yahoo+test",
+            },
+            {
+                "data_type": "chrome:history:page_visited",
+                "timestamp": "2020-01-01 12:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_LAST_VISITED,
+                "url": "https://www.yandex.com/search/?text=yandex+test",
+            },
+            {
+                "data_type": "chrome:history:page_visited",
+                "timestamp": "2020-01-01 12:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_LAST_VISITED,
+                "url": "https://mail.google.com/mail/u/0/#search/gmail+test",
+            },
+            {
+                "data_type": "chrome:history:page_visited",
+                "timestamp": "2020-01-01 12:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_LAST_VISITED,
+                "url": "https://docs.google.com/document/u/0/?q=docs+test",
+            },
+            {
+                "data_type": "chrome:history:page_visited",
+                "timestamp": "2020-01-01 12:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_LAST_VISITED,
+                "url": "https://www.youtube.com/search?q=youtube+test",
+            },
+        ]
+
+        storage_writer = self._AnalyzeEvents(event_values_list, plugin)
+
+        analysis_results = list(
+            storage_writer.GetAttributeContainers("browser_search_analysis_result")
+        )
+        results_by_engine = {
+            result.search_engine: result.search_term for result in analysis_results
+        }
+        self.assertEqual(
+            results_by_engine,
+            {
+                "Bing": "bing test",
+                "GMail": "gmail test",
+                "Google Docs": "docs test",
+                "Yahoo": "yahoo test",
+                "Yandex": "yandex test",
+                "Youtube": "youtube test",
+            },
+        )
+        warnings = list(storage_writer.GetAttributeContainers("analysis_warning"))
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("Unable to determine search query", warnings[0].message)
+
+    def testExamineEventMissingCallbackAndDecodeError(self):
+        """Tests missing callback warning and unquote TypeError handling."""
+
+        class _BrokenCallbackBrowserSearchPlugin(browser_search.BrowserSearchPlugin):
+            """Browser search plugin with a missing callback for testing."""
+
+            _URL_FILTERS = frozenset(
+                [("Broken", re.compile(r"google\.com"), "_NonExistentCallback", ())]
+            )
+
+        plugin = _BrokenCallbackBrowserSearchPlugin()
+
+        event_values_list = [
+            {
+                "data_type": "chrome:history:page_visited",
+                "timestamp": "2020-01-01 12:00:00",
+                "timestamp_desc": definitions.TIME_DESCRIPTION_LAST_VISITED,
+                "url": "https://www.google.com/search?q=test",
+            }
+        ]
+
+        with self.assertLogs("analysis", level="WARNING") as context_manager:
+            self._AnalyzeEvents(event_values_list, plugin)
+
+        self.assertTrue(
+            any(
+                "Missing callback method" in record.getMessage()
+                for record in context_manager.records
+            )
+        )
+
+        def _RaiseTypeError(unused_value):
+            raise TypeError("bad type")
+
+        plugin = browser_search.BrowserSearchPlugin()
+        original_unquote = browser_search.urlparse.unquote
+        browser_search.urlparse.unquote = _RaiseTypeError
+        try:
+            storage_writer = self._AnalyzeEvents(event_values_list, plugin)
+        finally:
+            browser_search.urlparse.unquote = original_unquote
+
+        warnings = list(storage_writer.GetAttributeContainers("analysis_warning"))
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("Unable to decode search query", warnings[0].message)
 
     def testExamineEventWithSearchEngines(self):
         """Tests the ExamineEvent function with URLs of each search engine."""

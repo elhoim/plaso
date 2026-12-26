@@ -120,8 +120,8 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
             (
                 "Youtube",
                 re.compile(r"youtube\.com"),
-                "_ExtractSearchQueryStringValue",
-                ("q",),
+                "_ExtractYouTubeSearchQuery",
+                (),
             ),
         ]
     )
@@ -165,18 +165,14 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
         """
         _, _, value = url.partition(f"{key:s}=")
         value, _, _ = value.partition("&")
+        value = value.strip()
         if not value:
             return None
 
-        value = value.split()[0]
-
-        return value.replace("+", " ")
+        return value.split()[0].replace("+", " ")
 
     def _ExtractQueryStringValue(self, url, key):
         """Extracts a search query from the query string of a URL.
-
-        The value is that of the first occurrence of "key=" after the first "?"
-        and runs up to the next "&".
 
         DuckDuckGo: https://duckduckgo.com/?q=query
         Google Docs: https://docs.google.com/.*/u/0/?q=query
@@ -188,9 +184,7 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
         Returns:
           str: search query or None if no query was found.
         """
-        _, _, query_string = url.partition("?")
-        _, _, value = query_string.partition(f"{key:s}=")
-        value, _, _ = value.partition("&")
+        value = self._GetQueryStringValue(url, key)
         if not value:
             return None
 
@@ -207,7 +201,6 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
         Google Search: https://www.google.com/search?q=query
         Google Sites: https://sites.google.com/site/.*/system/app/pages/
                       search?q=query
-        YouTube: https://www.youtube.com/search?q=query
 
         Args:
           url (str): URL.
@@ -220,6 +213,41 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
             return None
 
         return self._ExtractQueryStringValue(url, key)
+
+    def _ExtractYouTubeSearchQuery(self, url):
+        """Extracts a search query from a YouTube search URL.
+
+        YouTube: https://www.youtube.com/results?search_query=query
+        YouTube: https://www.youtube.com/search?q=query
+
+        Args:
+          url (str): URL.
+
+        Returns:
+          str: search query or None if no query was found.
+        """
+        if "search_query=" in url:
+            return self._ExtractKeyValue(url, "search_query")
+
+        return self._ExtractSearchQueryStringValue(url, "q")
+
+    def _GetQueryStringValue(self, url, key):
+        """Retrieves a value from the query string of a URL.
+
+        Args:
+          url (str): URL.
+          key (str): key of the key value pair, such as "q".
+
+        Returns:
+          str: value of the first key value pair with the key, which can be an
+              empty string, or None if the query string does not contain the key.
+        """
+        _, _, query_string = url.partition("?")
+        for parameter in query_string.split("&"):
+            if parameter.startswith(f"{key:s}="):
+                return parameter[len(key) + 1 :]
+
+        return None
 
     def CompileReport(self, analysis_mediator):
         """Compiles an analysis report.
