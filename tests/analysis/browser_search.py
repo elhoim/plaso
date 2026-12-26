@@ -189,6 +189,24 @@ class BrowserSearchAnalysisTest(test_lib.AnalysisPluginTestCase):
             ),
             "funny cats",
         )
+        self.assertIsNone(
+            plugin._ExtractKeyValue("https://search.yahoo.com/search?p= &fr=1", "p")
+        )
+        self.assertIsNone(
+            plugin._ExtractKeyValue("https://search.yahoo.com/search?top=1&fr=1", "p")
+        )
+        self.assertEqual(
+            plugin._ExtractKeyValue(
+                "https://search.yahoo.com/search?top=1&p=actual+query", "p"
+            ),
+            "actual query",
+        )
+        self.assertEqual(
+            plugin._ExtractKeyValue(
+                "https://search.yahoo.com/search;?p=funny+cats", "p"
+            ),
+            "funny cats",
+        )
 
         # Yandex
         self.assertIsNone(
@@ -202,6 +220,39 @@ class BrowserSearchAnalysisTest(test_lib.AnalysisPluginTestCase):
                 "https://www.yandex.com/search/?text=funny+cats&lr=1", "text"
             ),
             "funny cats",
+        )
+        self.assertIsNone(
+            plugin._ExtractKeyValue(
+                "https://www.yandex.com/search/?text= &lr=1", "text"
+            )
+        )
+        self.assertEqual(
+            plugin._ExtractKeyValue(
+                "https://www.yandex.com/search/?oldtext=draft&text=actual+query", "text"
+            ),
+            "actual query",
+        )
+
+        # YouTube
+        self.assertIsNone(
+            plugin._ExtractYouTubeSearchQuery("https://www.youtube.com/watch?v=cats")
+        )
+        self.assertIsNone(
+            plugin._ExtractYouTubeSearchQuery(
+                "https://www.youtube.com/results?search_query= &sp=1"
+            )
+        )
+        self.assertEqual(
+            plugin._ExtractYouTubeSearchQuery(
+                "https://www.youtube.com/results?search_query=funny+cats&sp=1"
+            ),
+            "funny cats",
+        )
+        self.assertEqual(
+            plugin._ExtractYouTubeSearchQuery(
+                "https://www.youtube.com/search?oq=draft&q=actual+query"
+            ),
+            "actual query",
         )
 
         # Bing / generic URL
@@ -368,7 +419,7 @@ class BrowserSearchAnalysisTest(test_lib.AnalysisPluginTestCase):
             ),
             ("Yahoo", "https://search.yahoo.com/search?p=funny+cats&fr=yfp"),
             ("Yandex", "https://www.yandex.com/search/?text=funny+cats&lr=1"),
-            ("Youtube", "https://www.youtube.com/search?q=funny+cats"),
+            ("Youtube", "https://www.youtube.com/results?search_query=funny+cats"),
         ]
 
         event_values_list = [

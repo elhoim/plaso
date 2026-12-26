@@ -147,10 +147,10 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
         return line.replace("+", " ")
 
     def _ExtractKeyValue(self, url, key):
-        """Extracts a search query from the first key value pair in a URL.
+        """Extracts a search query from the query string of a URL.
 
-        Unlike _ExtractQueryStringValue the key is searched for in the entire
-        URL and only the value up to the first whitespace is used.
+        Unlike _ExtractQueryStringValue only the value up to the first whitespace
+        is used.
 
         Yahoo: https://search.yahoo.com/search?p=query
         Yahoo: https://search.yahoo.com/search;?p=query
@@ -163,9 +163,9 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
         Returns:
           str: search query or None if no query was found.
         """
-        _, _, value = url.partition(f"{key:s}=")
-        value, _, _ = value.partition("&")
-        value = value.strip()
+        value = self._GetQueryStringValue(url, key)
+        if value:
+            value = value.strip()
         if not value:
             return None
 
@@ -226,7 +226,7 @@ class BrowserSearchPlugin(interface.AnalysisPlugin):
         Returns:
           str: search query or None if no query was found.
         """
-        if "search_query=" in url:
+        if self._GetQueryStringValue(url, "search_query") is not None:
             return self._ExtractKeyValue(url, "search_query")
 
         return self._ExtractSearchQueryStringValue(url, "q")
