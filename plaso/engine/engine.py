@@ -389,7 +389,6 @@ class BaseEngine:
           list[SystemConfigurationArtifact]: system configurations found in
               the source.
         """
-        detected_operating_systems = []
         system_configurations = []
         for path_spec in file_system_path_specs:
             try:
@@ -411,8 +410,6 @@ class BaseEngine:
             operating_system = mediator.GetValue("operating_system")
             if not operating_system:
                 continue
-
-            detected_operating_systems.append(operating_system)
 
             system_configuration = artifacts.SystemConfigurationArtifact(
                 code_page=mediator.code_page, language=mediator.language
