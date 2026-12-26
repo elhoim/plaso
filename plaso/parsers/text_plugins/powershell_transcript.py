@@ -145,25 +145,6 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
         self._has_footer = False
         self._in_command_history = False
 
-    def _ParseFinalize(self, parser_mediator):
-        """Finalizes parsing.
-
-        Args:
-          parser_mediator (ParserMediator): mediates interactions between parsers
-              and other components, such as storage and dfVFS.
-        """
-        if self._event_data and not self._has_footer:
-            if self._in_command_history and self._command_history:
-                self._event_data.commands = "; ".join(self._command_history)
-
-                parser_mediator.ProduceEventData(self._event_data)
-
-            parser_mediator.ProduceWarning(
-                "missing PowerShell transcript footer, file is likely incomplete."
-            )
-
-        self._ResetState()
-
     def _ParseHeader(self, parser_mediator, text_reader):
         """Parses a text-log file header.
 
@@ -227,6 +208,8 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
         )
 
         date_time_structure = self._GetStringValueFromStructure(structure, "date_time")
+        if not date_time_structure:
+            raise errors.ParseError("Missing date time.")
 
         try:
             time_elements_structure = self._DATE_TIME.parse_string(date_time_structure)
@@ -239,6 +222,25 @@ class PowerShellTranscriptLogTextPlugin(interface.TextPlugin):
         self._in_command_history = True
 
         text_reader.SkipAhead(end)
+
+    def _ParseFinalize(self, parser_mediator):
+        """Finalizes parsing.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+        """
+        if self._event_data and not self._has_footer:
+            if self._in_command_history and self._command_history:
+                self._event_data.commands = "; ".join(self._command_history)
+
+                parser_mediator.ProduceEventData(self._event_data)
+
+            parser_mediator.ProduceWarning(
+                "missing PowerShell transcript footer, file is likely incomplete."
+            )
+
+        self._ResetState()
 
     def _ParseRecord(self, parser_mediator, key, structure):
         """Parses a pyparsing structure.
