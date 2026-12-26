@@ -833,6 +833,45 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
         result = manager.GetFailedTasks()
         self.assertEqual(result, [retry_task])
 
+    def testHasPendingTasksWithTerminatedWorker(self):
+        """Tests the HasPendingTasks function with a worker that did not report."""
+        manager = task_manager.TaskManager()
+
+        lost_task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+
+        # The worker that processed the lost task was terminated before it reported
+        # the task, while another worker did report.
+        lost_task.start_time -= 1
+        manager.UpdateTaskAsProcessingByIdentifier(task.identifier)
+        task.storage_file_size = 10
+        manager.UpdateTaskAsPendingMerge(task)
+        manager.GetTaskPendingMerge(None)
+        manager.CompleteTask(task)
+
+        manager._latest_task_processing_time -= int(
+            2 * manager._TASK_INACTIVE_TIME * definitions.MICROSECONDS_PER_SECOND
+        )
+
+        result = manager.HasPendingTasks()
+        self.assertTrue(result)
+
+        self.assertEqual(len(manager._tasks_queued), 0)
+        self.assertEqual(len(manager._tasks_abandoned), 1)
+
+        retry_task = manager.CreateRetryTask()
+        self.assertEqual(retry_task.number_of_retries, 1)
+
+        # Processing stops if no worker reports after the retry task was created.
+        retry_task.start_time = manager._latest_report_time + 1
+        manager._latest_task_processing_time = 0
+
+        result = manager.HasPendingTasks()
+        self.assertFalse(result)
+
+        result = manager.GetFailedTasks()
+        self.assertEqual(result, [retry_task])
+
     def testRemoveTask(self):
         """Tests the RemoveTask function."""
         manager = task_manager.TaskManager()

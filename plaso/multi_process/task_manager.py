@@ -155,6 +155,10 @@ class TaskManager:
             time.time() * definitions.MICROSECONDS_PER_SECOND
         )
 
+        # The latest time a worker reported a task. Unlike the latest processing time,
+        # this value is not updated when a task becomes available.
+        self._latest_report_time = 0
+
         # This dictionary maps task identifiers to tasks that are being merged
         # by the foreman.
         self._tasks_merging = {}
@@ -277,6 +281,9 @@ class TaskManager:
         """
         self._latest_task_processing_time = max(
             self._latest_task_processing_time, task.last_processing_time
+        )
+        self._latest_report_time = max(
+            self._latest_report_time, task.last_processing_time
         )
 
     def _UpdateLatestProcessingTimeIfIdle(self):
@@ -536,7 +543,16 @@ class TaskManager:
                 inactive_time = int(inactive_time * definitions.MICROSECONDS_PER_SECOND)
 
                 if self._latest_task_processing_time < inactive_time:
+                    # A worker that was terminated before it reported its task leaves
+                    # the task queued. Retry the task if workers have reported since it
+                    # was created.
+                    has_active_workers = any(
+                        task.start_time < self._latest_report_time
+                        for task in self._tasks_queued.values()
+                    )
                     self._AbandonQueuedTasks()
+                    if has_active_workers:
+                        return True
 
             if self._tasks_queued:
                 return True
