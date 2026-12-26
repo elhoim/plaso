@@ -91,11 +91,12 @@ class FormattersDataTest(shared_test_lib.BaseTestCase):
         formatter.FormatEventValues(None, event_values)
 
         expected_message = (
-            "Heart Rate: 73 BPM Context: Background Device: Apple Watch (Watch4,3) "
-            "Source: This Is’s Apple Watch (v6.1.3) Time Zone: America/New_York"
+            "Heart Rate: 73 BPM Context: Background Device: Apple Watch "
+            "Hardware: Watch4,3 Source: This Is’s Apple Watch "
+            "Software version: 6.1.3 Time Zone: America/New_York"
         )
         self.assertEqual(formatter.GetMessage(event_values), expected_message)
-        self.assertEqual(formatter.GetMessageShort(event_values), "73 BPM (1.0)")
+        self.assertEqual(formatter.GetMessageShort(event_values), "73 BPM (Background)")
 
         event_values = {
             "bpm": 73,
@@ -129,7 +130,7 @@ class FormattersDataTest(shared_test_lib.BaseTestCase):
 
         expected_message = (
             "Device Name: iPhone Manufacturer: Apple Inc. Model: iPhone "
-            "Hardware Version: iPhone8,4 Software/Firmware: 13.3.1 "
+            "Hardware Version: iPhone8,4 Software: 13.3.1 "
             "Synchronization Provenance: 0"
         )
         self.assertEqual(formatter.GetMessage(event_values), expected_message)
@@ -138,10 +139,11 @@ class FormattersDataTest(shared_test_lib.BaseTestCase):
         )
 
         event_values["firmware"] = "1.0"
+        event_values["software"] = None
 
         expected_message = (
             "Device Name: iPhone Manufacturer: Apple Inc. Model: iPhone "
-            "Hardware Version: iPhone8,4 Software/Firmware: 13.3.1 / 1.0 "
+            "Hardware Version: iPhone8,4 Firmware: 1.0 "
             "Synchronization Provenance: 0"
         )
         self.assertEqual(formatter.GetMessage(event_values), expected_message)
