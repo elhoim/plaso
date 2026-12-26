@@ -133,20 +133,18 @@ class VsftpdLogTextPlugin(interface.TextPlugin):
 
     _END_OF_LINE = pyparsing.Suppress(pyparsing.LineEnd())
 
+    # Note that the whitespace characters of the expressions that follow the date
+    # and time are set explicitly, since those of a class level expression are
+    # the pyparsing defaults, which include the newline character.
+
     # Process identifier formatted as: [pid 3]
-    _PROCESS_IDENTIFIER = (
-        pyparsing.Suppress("[pid")
-        + pyparsing.Word(pyparsing.nums)
-        .set_parse_action(lambda tokens: int(tokens[0], 10))
-        .set_results_name("process_identifier")
-        + pyparsing.Suppress("]")
-    )
+    _PROCESS_IDENTIFIER = pyparsing.Regex(
+        r"\[pid (?P<process_identifier>[0-9]+)\]"
+    ).set_whitespace_chars(" \t")
 
     # Name of the user, when logged in, formatted as: [jean]
-    _USERNAME = (
-        pyparsing.Suppress("[")
-        + pyparsing.CharsNotIn("]\n").set_results_name("username")
-        + pyparsing.Suppress("]")
+    _USERNAME = pyparsing.Regex(r"\[(?P<username>[^\]\n]+)\]").set_whitespace_chars(
+        " \t"
     )
 
     # Log line formatted as:
@@ -179,10 +177,10 @@ class VsftpdLogTextPlugin(interface.TextPlugin):
             r"(?P<access_mode>[agr]) (?P<username>\S+) (?P<service_name>\S+) "
             r"(?P<authentication_method>[01]) "
             r"(?P<authenticated_user_identifier>\S+) "
-            r"(?P<completion_status>[ci])(?=\r?$)"
+            r"(?P<completion_status>[ci])(?=[ \t]*\r?$)"
         ),
         flags=re.MULTILINE,
-    )
+    ).set_whitespace_chars(" \t")
 
     # Transfer log line formatted as:
     # Mon Jun  6 18:43:59 2016 1 192.168.1.9 7664 /home/jean/trains/a.jpg b _ i r
@@ -264,8 +262,9 @@ class VsftpdLogTextPlugin(interface.TextPlugin):
             event_data.text = self._GetStringValueFromStructure(structure, "text")
 
             if key == "process_log_line":
-                event_data.process_identifier = self._GetValueFromStructure(
-                    structure, "process_identifier"
+                event_data.process_identifier = int(
+                    self._GetStringValueFromStructure(structure, "process_identifier"),
+                    10,
                 )
                 event_data.username = self._GetStringValueFromStructure(
                     structure, "username"

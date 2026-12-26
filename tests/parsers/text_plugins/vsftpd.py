@@ -14,6 +14,29 @@ from tests.parsers.text_plugins import test_lib
 class VsftpdLogTextPluginText(test_lib.TextPluginTestCase):
     """Tests for the vsftpd log file text parser plugin."""
 
+    def _ParseLogLines(self, data):
+        """Parses log lines with the plugin.
+
+        Args:
+          data (bytes): log lines.
+
+        Returns:
+          tuple[list[EventData], int]: event data and number of extraction warnings.
+        """
+        storage_writer = self._CreateStorageWriter()
+
+        parser_mediator = parsers_mediator.ParserMediator()
+        parser_mediator.SetStorageWriter(storage_writer)
+
+        plugin = vsftpd.VsftpdLogTextPlugin()
+        plugin.Process(parser_mediator, file_object=io.BytesIO(data))
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        event_data = list(storage_writer.GetAttributeContainers("event_data"))
+        return event_data, number_of_warnings
+
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
         plugin = vsftpd.VsftpdLogTextPlugin()
@@ -178,6 +201,93 @@ class VsftpdLogTextPluginText(test_lib.TextPluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 5)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithIncompleteLines(self):
+        """Tests the Process function with incomplete lines."""
+        # A line without text does not consume the line that follows.
+        for incomplete_line, process_identifier in (
+            (b"Mon Jun  6 18:43:28 2016\n", None),
+            (b"Mon Jun  6 18:43:28 2016 [pid 2]\n", 2),
+        ):
+            event_data, number_of_warnings = self._ParseLogLines(
+                incomplete_line
+                + b'Mon Jun  6 18:43:32 2016 [pid 1] [jean] OK LOGIN: Client "::1"\n'
+            )
+            self.assertEqual(len(event_data), 2)
+            self.assertEqual(number_of_warnings, 0)
+
+            expected_event_values = {
+                "added_time": "2016-06-06T18:43:28",
+                "data_type": "vsftpd:log",
+                "process_identifier": process_identifier,
+                "text": None,
+                "username": None,
+            }
+            self.CheckEventData(event_data[0], expected_event_values)
+
+            expected_event_values = {
+                "added_time": "2016-06-06T18:43:32",
+                "data_type": "vsftpd:log",
+                "process_identifier": 1,
+                "text": 'OK LOGIN: Client "::1"',
+                "username": "jean",
+            }
+            self.CheckEventData(event_data[1], expected_event_values)
+
+        # Remaining values on the line that follows are not part of the event.
+        for data, process_identifier in (
+            (b"Mon Jun  6 18:43:28 2016 [pid 2]\n[foo] bar\n", 2),
+            (b"Mon Jun  6 18:43:28 2016\n[pid 2] CONNECT\n", None),
+            (
+                b"Mon Jun  6 18:43:28 2016\n"
+                b"1 192.168.1.9 7664 /a.jpg b _ i r jean ftp 0 * c\n",
+                None,
+            ),
+        ):
+            event_data, number_of_warnings = self._ParseLogLines(data)
+            self.assertEqual(len(event_data), 1)
+            self.assertEqual(number_of_warnings, 1)
+
+            expected_event_values = {
+                "added_time": "2016-06-06T18:43:28",
+                "data_type": "vsftpd:log",
+                "process_identifier": process_identifier,
+                "text": None,
+                "username": None,
+            }
+            self.CheckEventData(event_data[0], expected_event_values)
+
+    def testProcessWithProcessIdentifierWithoutSpace(self):
+        """Tests the Process function with a process identifier without a space."""
+        event_data, number_of_warnings = self._ParseLogLines(
+            b'Mon Jun  6 18:43:28 2016 [pid1234] CONNECT: Client "1.2.3.4"\n'
+        )
+        self.assertEqual(len(event_data), 1)
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "data_type": "vsftpd:log",
+            "process_identifier": None,
+            "text": '[pid1234] CONNECT: Client "1.2.3.4"',
+        }
+        self.CheckEventData(event_data[0], expected_event_values)
+
+    def testProcessWithTransferLogTrailingWhitespace(self):
+        """Tests the Process function with trailing whitespace in a transfer log."""
+        for end_of_line in (b" \n", b" \t\n", b" \r\n"):
+            event_data, number_of_warnings = self._ParseLogLines(
+                b"Mon Jun  6 18:43:59 2016 1 192.168.1.9 7664 /a b.jpg b _ i r jean "
+                b"ftp 0 * c" + end_of_line
+            )
+            self.assertEqual(len(event_data), 1)
+            self.assertEqual(number_of_warnings, 0)
+
+            expected_event_values = {
+                "completion_status": "c",
+                "data_type": "vsftpd:xferlog",
+                "filename": "/a b.jpg",
+            }
+            self.CheckEventData(event_data[0], expected_event_values)
 
 
 if __name__ == "__main__":
