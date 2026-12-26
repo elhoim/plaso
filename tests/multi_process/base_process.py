@@ -6,6 +6,7 @@ import os
 import random
 import signal
 import sys
+import time
 import types
 import unittest
 
@@ -397,13 +398,15 @@ class MultiProcessBaseProcessTest(shared_test_lib.BaseTestCase):
         test_process._StopProcessStatusRPCServer()
         self.assertIsNone(test_process._rpc_server)
 
-        # Calling when RPC server is running stops and resets state.
+        # Calling when RPC server is running stops and resets state without waiting.
         fake_server = TestRPCServer()
         test_process._rpc_server = fake_server
         test_process.rpc_port.value = 12345
 
+        start_time = time.monotonic()
         test_process._StopProcessStatusRPCServer()
 
+        self.assertLess(time.monotonic() - start_time, 1.0)
         self.assertTrue(fake_server.stopped)
         self.assertIsNone(test_process._rpc_server)
         self.assertEqual(test_process.rpc_port.value, 0)

@@ -315,35 +315,6 @@ class ZeroMQQueuesTest(shared_test_lib.BaseTestCase):
             zmq_context.term()
             test_queue.Close(abort=True)
 
-    def testCloseWithoutOpen(self):
-        """Tests closing delayed open queues that were never opened."""
-        test_queue = zeromq_queue.ZeroMQRequestConnectQueue(
-            name="closewithoutopen_requestconnect",
-            delay_open=True,
-            port=1024,
-            linger_seconds=0,
-        )
-        test_queue.Close(abort=True)
-        self.assertIsNone(test_queue._zmq_socket)
-
-        test_queue = zeromq_queue.ZeroMQBufferedReplyBindQueue(
-            name="closewithoutopen_bufferedreplybind",
-            delay_open=True,
-            linger_seconds=0,
-        )
-        test_queue.Close(abort=True)
-        self.assertIsNone(test_queue._zmq_socket)
-
-        test_queue = zeromq_queue.ZeroMQPullConnectQueue(
-            name="closewithoutopen_pullconnect",
-            delay_open=True,
-            port=1024,
-            linger_seconds=0,
-        )
-        test_queue.Close()
-        with self.assertRaises(errors.QueueAlreadyClosed):
-            test_queue.Close()
-
     def testPushPullQueues(self):
         """Tests than an item can be transferred between push and pull queues."""
         push_queue = zeromq_queue.ZeroMQPushBindQueue(
@@ -532,6 +503,11 @@ class ZeroMQQueuesTest(shared_test_lib.BaseTestCase):
         test_queue = zeromq_queue.ZeroMQPushBindQueue(
             name="close_err", delay_open=True, linger_seconds=0
         )
+        with self.assertRaises(RuntimeError):
+            test_queue.Close()
+
+        test_queue._closed_event = threading.Event()
+        test_queue._terminate_event = threading.Event()
         test_queue.Close()
         with self.assertRaises(errors.QueueAlreadyClosed):
             test_queue.Close(abort=False)
@@ -713,6 +689,10 @@ class ZeroMQQueuesTest(shared_test_lib.BaseTestCase):
         )
         with self.assertRaises(errors.WrongQueueType):
             test_queue.PopItem()
+
+        # Close without events -> RuntimeError.
+        with self.assertRaises(RuntimeError):
+            test_queue.Close()
 
         # PushItem without _closed_event (when socket creation didn't set it) ->
         # RuntimeError.

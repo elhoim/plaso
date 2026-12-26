@@ -310,8 +310,6 @@ class MultiProcessBaseProcess(multiprocessing.Process):
         finally:
             logger.debug(f"Process: {self._name:s} (PID: {self._pid:d}) exit main.")
 
-            # The process status RPC server runs in a non-daemon thread, which
-            # prevents the process from exiting if the server is not stopped.
             self._StopProcessStatusRPCServer()
 
             logger.debug(f"Process: {self._name:s} (PID: {self._pid:d}) stopped.")
