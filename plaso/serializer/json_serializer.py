@@ -13,8 +13,8 @@ from dfdatetime import interface as dfdatetime_interface
 from dfdatetime import serializer as dfdatetime_serializer
 
 from dfvfs.lib import definitions as dfvfs_definitions
-from dfvfs.path import path_spec as dfvfs_path_spec
 from dfvfs.path import factory as dfvfs_path_spec_factory
+from dfvfs.path import path_spec as dfvfs_path_spec
 
 # The following import is needed to make sure TSKTime is registered with the dfDateTime
 # factory.
@@ -28,6 +28,9 @@ schema_helper.SchemaHelper.RegisterDataTypes(
             "json": serializers.JSONDateTimeAttributeSerializer()
         },
         "dfvfs.PathSpec": {"json": serializers.JSONPathSpecAttributeSerializer()},
+        "List[dfvfs.PathSpec]": {
+            "json": serializers.JSONPathSpecListAttributeSerializer()
+        },
         "List[int]": {"json": serializers.JSONValueListAttributeSerializer()},
         "List[str]": {"json": serializers.JSONValueListAttributeSerializer()},
     }
@@ -65,6 +68,7 @@ class JSONAttributeContainerSerializer(
           dict[str, object]: JSON serialized objects.
         """
         if attribute_container.CONTAINER_TYPE not in (
+            "analysis_report",
             "event_data",
             "event_triple",
             "system_configuration",
@@ -156,6 +160,7 @@ class JSONAttributeContainerSerializer(
         container_type = json_dict.get("__container_type__")
 
         if container_type not in (
+            "analysis_report",
             "event_data",
             "event_triple",
             "system_configuration",
@@ -166,6 +171,11 @@ class JSONAttributeContainerSerializer(
             container_type
         )
         for attribute_name, attribute_value in json_dict.items():
+            if attribute_name in ("__container_type__", "__type__") or (
+                attribute_name.startswith("__")
+            ):
+                continue
+
             if isinstance(attribute_value, dict):
                 attribute_value = cls._ConvertJSONToValue(attribute_value)
 
@@ -178,7 +188,16 @@ class JSONAttributeContainerSerializer(
                     f"is not supported."
                 )
 
-            if isinstance(attribute_value, dict):
+            if (
+                container_type == "analysis_report"
+                and attribute_name == "analysis_counter"
+                and isinstance(attribute_value, dict)
+            ):
+                attribute_value = collections.Counter(attribute_value)
+
+            if isinstance(attribute_value, dict) and not isinstance(
+                attribute_value, collections.Counter
+            ):
                 raise ValueError(
                     f"Event data attribute value: {attribute_name:s} of type dict "
                     f"is not supported."
@@ -295,7 +314,7 @@ class JSONAttributeContainerSerializer(
                 "bytes": cls._ConvertJSONToBytes,
                 "collections.Counter": cls._ConvertJSONToCollectionsCounter,
                 "DateTimeValues": (
-                    dfdatetime_serializer.Serializer.ConvertDictToDateTimeValues
+                    dfdatetime_serializer.Serializer.ConvertJSONToDateTimeValues
                 ),
                 "PathSpec": cls._ConvertJSONToPathSpec,
                 "tuple": cls._ConvertJSONToTuple,
@@ -493,14 +512,14 @@ class JSONAttributeContainerSerializer(
 
         elif isinstance(attribute_value, dfdatetime_interface.DateTimeValues):
             convert_function = (
-                dfdatetime_serializer.Serializer.ConvertDateTimeValuesToDict
+                dfdatetime_serializer.Serializer.ConvertDateTimeValuesToJSON
             )
 
         elif isinstance(attribute_value, dfvfs_path_spec.PathSpec):
             convert_function = cls._ConvertPathSpecToJSON
 
         elif isinstance(attribute_value, containers_interface.AttributeContainer):
-            convert_function = cls.ConvertAttributeContainerToJSON
+            convert_function = cls._ConvertAttributeContainerToJSON
 
         if convert_function:
             attribute_value = convert_function(attribute_value)
@@ -585,7 +604,7 @@ class JSONAttributeContainerSerializer(
             return attribute_container
 
         if isinstance(attribute_container, dfdatetime_interface.DateTimeValues):
-            return dfdatetime_serializer.Serializer.ConvertDateTimeValuesToDict(
+            return dfdatetime_serializer.Serializer.ConvertDateTimeValuesToJSON(
                 attribute_container
             )
 
