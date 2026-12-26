@@ -9,6 +9,66 @@ from acstore.containers import manager
 from plaso.lib import definitions
 
 
+class FileItemRange(interface.AttributeContainer):
+    """File item range attribute container.
+
+    A range of items of a file, such as the event records of a Windows XML EventLog
+    (EVTX) file, that is processed by a separate task. File item ranges are not stored
+    in the session store.
+
+    Attributes:
+      event_data_stream (EventDataStream): event data stream of the file, which is only
+          set for a file item range of a task.
+      end_item (int): index of the item after the last item.
+      first_item (int): index of the first item.
+      parser_name (str): name of the parser to parse the items.
+    """
+
+    CONTAINER_TYPE = "file_item_range"
+
+    SCHEMA = {
+        "_event_data_stream_identifier": "AttributeContainerIdentifier",
+        "end_item": "int",
+        "first_item": "int",
+        "parser_name": "str",
+    }
+
+    _SERIALIZABLE_PROTECTED_ATTRIBUTES = ["_event_data_stream_identifier"]
+
+    def __init__(self, first_item=None, end_item=None, parser_name=None):
+        """Initializes a file item range attribute container.
+
+        Args:
+          first_item (Optional[int]): index of the first item.
+          end_item (Optional[int]): index of the item after the last item.
+          parser_name (Optional[str]): name of the parser to parse the items.
+        """
+        super().__init__()
+        self._event_data_stream_identifier = None
+        self.end_item = end_item
+        self.event_data_stream = None
+        self.first_item = first_item
+        self.parser_name = parser_name
+
+    def GetEventDataStreamIdentifier(self):
+        """Retrieves the identifier of the associated event data stream.
+
+        Returns:
+          AttributeContainerIdentifier: event data stream identifier or None when
+              not set.
+        """
+        return self._event_data_stream_identifier
+
+    def SetEventDataStreamIdentifier(self, event_data_stream_identifier):
+        """Sets the identifier of the associated event data stream.
+
+        Args:
+          event_data_stream_identifier (AttributeContainerIdentifier): event data
+              stream identifier.
+        """
+        self._event_data_stream_identifier = event_data_stream_identifier
+
+
 class Task(interface.AttributeContainer):
     """Task attribute container.
 
@@ -24,6 +84,8 @@ class Task(interface.AttributeContainer):
       has_retry (bool): deprecated, no longer set. Retained so that task
           containers written by older versions can still be deserialized.
       identifier (str): unique identifier of the task.
+      item_range (FileItemRange): range of items of the file to process, where None
+          represents that the path specifications are processed as a whole.
       last_processing_time (int): the last time the task was marked as being
           processed as number of milliseconds since January 1, 1970, 00:00:00 UTC.
       merge_priority (int): priority used for the task storage file merge, where
@@ -69,6 +131,7 @@ class Task(interface.AttributeContainer):
         self.file_entry_type = None
         self.has_retry = False
         self.identifier = f"{uuid.uuid4().hex:s}"
+        self.item_range = None
         self.last_processing_time = None
         self.merge_priority = None
         self.number_of_retries = 0
@@ -101,6 +164,7 @@ class Task(interface.AttributeContainer):
         """
         retry_task = Task(session_identifier=self.session_identifier)
         retry_task.file_entry_type = self.file_entry_type
+        retry_task.item_range = self.item_range
         retry_task.merge_priority = self.merge_priority
         retry_task.path_specs = list(self.path_specs)
         retry_task.number_of_retries = self.number_of_retries + 1
@@ -138,4 +202,4 @@ class Task(interface.AttributeContainer):
         )
 
 
-manager.AttributeContainersManager.RegisterAttributeContainer(Task)
+manager.AttributeContainersManager.RegisterAttributeContainers([FileItemRange, Task])

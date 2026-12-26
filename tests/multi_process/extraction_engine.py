@@ -23,7 +23,9 @@ from plaso.containers import warnings
 from plaso.lib import definitions
 from plaso.engine import configurations
 from plaso.engine import timeliner
+from plaso.engine import worker
 from plaso.multi_process import extraction_engine
+from plaso.multi_process import extraction_process
 from plaso.multi_process import merge_helpers
 from plaso.multi_process import zeromq_queue
 from plaso.parsers import mediator as parsers_mediator
@@ -48,6 +50,20 @@ class TestExtractionMultiProcessEngineWithDataSizeLimit(
     """Multi-process extraction engine with a small task data size limit."""
 
     _MAXIMUM_TASK_DATA_SIZE = 1
+
+
+class TestExtractionMultiProcessEngineWithSmallItemRanges(
+    extraction_engine.ExtractionMultiProcessEngine
+):
+    """Multi-process extraction engine with a small number of items per task."""
+
+    _MINIMUM_NUMBER_OF_ITEMS_PER_TASK = 1000
+
+
+class TestParserMediatorWithSmallSplit(parsers_mediator.ParserMediator):
+    """Parser mediator that splits files with a small number of items."""
+
+    _MINIMUM_NUMBER_OF_ITEMS_TO_SPLIT = 5000
 
 
 class TestSQLiteStorageWriter(sqlite_writer.SQLiteStorageWriter):
@@ -879,6 +895,109 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
             finally:
                 storage_writer.Close()
+
+    def testInternalMergeTaskStorageWithItemRanges(self):
+        """Tests the _MergeTaskStorage function with a file that is split."""
+        # pylint: disable=protected-access
+        test_file_path = self._GetTestFilePath(["evtx", "System.evtx"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+        session = sessions.Session()
+
+        test_engine = TestExtractionMultiProcessEngineWithSmallItemRanges(
+            number_of_worker_processes=1
+        )
+        test_engine._event_data_timeliner = timeliner.EventDataTimeliner(
+            data_location=shared_test_lib.DATA_PATH
+        )
+        test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        parser_mediator = TestParserMediatorWithSmallSplit()
+        parser_mediator.SetSplitFiles(True)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.data_location = shared_test_lib.DATA_PATH
+            configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+            storage_path = os.path.join(temp_directory, "storage.plaso")
+            test_engine._processing_configuration = configuration
+            test_engine._storage_file_path = storage_path
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                None, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._event_data_timeliner = test_process._CreateEventDataTimeliner(
+                configuration, []
+            )
+            parser_mediator.SetEventDataTimeliner(test_process._event_data_timeliner)
+            test_process._parser_mediator = parser_mediator
+            test_process._extraction_worker = worker.EventExtractionWorker(
+                parser_filter_expression="filestat,winevtx"
+            )
+
+            storage_writer = sqlite_writer.SQLiteStorageWriter()
+            storage_writer.Open(path=storage_path)
+            try:
+                task = test_engine._task_manager.CreateTask(session.identifier)
+                task.path_specs = [path_spec]
+
+                item_ranges = []
+                while task:
+                    test_process._ProcessTask(task)
+
+                    while test_engine._task_manager.HasPendingTasks():
+                        test_engine._MergeTaskStorage(
+                            storage_writer, session.identifier
+                        )
+
+                    task = test_engine._CreateItemRangeTask(session.identifier)
+                    if task:
+                        self.assertEqual(
+                            task.path_specs[0].comparable, path_spec.comparable
+                        )
+                        item_ranges.append(
+                            (task.item_range.first_item, task.item_range.end_item)
+                        )
+
+                number_of_event_data_streams = (
+                    storage_writer.GetNumberOfAttributeContainers("event_data_stream")
+                )
+                has_item_ranges = storage_writer.HasAttributeContainers(
+                    "file_item_range"
+                )
+                event_data_stream_identifiers = set()
+                record_numbers = []
+                for event_data in storage_writer.GetAttributeContainers("event_data"):
+                    identifier = event_data.GetEventDataStreamIdentifier()
+                    event_data_stream_identifiers.add(identifier.CopyToString())
+                    if event_data.data_type == "windows:evtx:record":
+                        record_numbers.append(event_data.record_number)
+            finally:
+                storage_writer.Close()
+
+            test_engine._StopTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, session.identifier, abort=True
+            )
+
+        self.assertEqual(
+            item_ranges, [(0, 1253), (1253, 2506), (2506, 3759), (3759, 5009)]
+        )
+        self.assertFalse(has_item_ranges)
+        self.assertEqual(number_of_event_data_streams, 1)
+        self.assertEqual(event_data_stream_identifiers, {"event_data_stream.1"})
+        self.assertEqual(len(record_numbers), 5009)
+        self.assertEqual(len(set(record_numbers)), 5009)
+
+        # The split file is counted as one source.
+        self.assertEqual(test_process._number_of_consumed_sources, 1)
+
+        parsers_counter = test_engine._event_data_timeliner.parsers_counter
+        self.assertEqual(parsers_counter["winevtx"], 10018)
 
     def testInternalProcessEventSourcesWithFailedTask(self):
         """Tests the _ProcessEventSources function with a failed task."""

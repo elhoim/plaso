@@ -12,6 +12,7 @@ from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver as path_spec_resolver
 
+from plaso.containers import tasks
 from plaso.engine import extractors
 from plaso.lib import errors
 from plaso.parsers import mediator as parsers_mediator
@@ -426,6 +427,38 @@ class EventDataExtractorTest(test_lib.EngineTestCase):
             "event_data"
         )
         self.assertEqual(number_of_event_data, 0)
+
+    def testParseItemRange(self):
+        """Tests the ParseItemRange function."""
+        file_entry = self._GetTestOSFileEntry(["evtx", "System.evtx"])
+
+        test_extractor = extractors.EventDataExtractor(
+            parser_filter_expression="winevtx"
+        )
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+
+        item_range = tasks.FileItemRange(
+            first_item=1000, end_item=1003, parser_name="winevtx"
+        )
+        test_extractor.ParseItemRange(parser_mediator, file_entry, item_range)
+
+        record_numbers = [
+            event_data.record_number
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+        self.assertEqual(record_numbers, [1001, 1002, 1003])
+
+        # The range only applies to the file entry that was parsed.
+        self.assertEqual(parser_mediator.SelectItemRange(5009), (0, 5009))
+
+        # Test with a parser that is not enabled.
+        item_range.parser_name = "winevt"
+        with self.assertRaises(RuntimeError):
+            test_extractor.ParseItemRange(parser_mediator, file_entry, item_range)
 
     def testParseMetadataFile(self):
         """Tests the ParseMetadataFile function."""

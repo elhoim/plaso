@@ -9,6 +9,39 @@ from plaso.containers import tasks
 from tests import test_lib as shared_test_lib
 
 
+class FileItemRangeTest(shared_test_lib.BaseTestCase):
+    """Tests for the file item range attribute container."""
+
+    def testGetAttributeNames(self):
+        """Tests the GetAttributeNames function."""
+        attribute_container = tasks.FileItemRange()
+
+        expected_attribute_names = [
+            "_event_data_stream_identifier",
+            "end_item",
+            "event_data_stream",
+            "first_item",
+            "parser_name",
+        ]
+
+        attribute_names = sorted(attribute_container.GetAttributeNames())
+
+        self.assertEqual(attribute_names, expected_attribute_names)
+
+    def testGetEventDataStreamIdentifier(self):
+        """Tests the GetEventDataStreamIdentifier function."""
+        attribute_container = tasks.FileItemRange()
+
+        identifier = attribute_container.GetEventDataStreamIdentifier()
+        self.assertIsNone(identifier)
+
+    def testSetEventDataStreamIdentifier(self):
+        """Tests the SetEventDataStreamIdentifier function."""
+        attribute_container = tasks.FileItemRange()
+
+        attribute_container.SetEventDataStreamIdentifier(None)
+
+
 class TaskTest(shared_test_lib.BaseTestCase):
     """Tests for the task attribute container."""
 
@@ -27,6 +60,7 @@ class TaskTest(shared_test_lib.BaseTestCase):
             "file_entry_type",
             "has_retry",
             "identifier",
+            "item_range",
             "last_processing_time",
             "merge_priority",
             "number_of_retries",
@@ -45,9 +79,11 @@ class TaskTest(shared_test_lib.BaseTestCase):
         """Tests the CreateRetryTask function."""
         session_identifier = f"{uuid.uuid4().hex:s}"
         task = tasks.Task(session_identifier=session_identifier)
+        task.item_range = tasks.FileItemRange(first_item=5, end_item=10)
         task.path_specs = ["test_path_spec", "test_path_spec2"]
 
         retry_task = task.CreateRetryTask()
+        self.assertIs(retry_task.item_range, task.item_range)
         self.assertNotEqual(retry_task.identifier, task.identifier)
         self.assertEqual(retry_task.number_of_retries, task.number_of_retries + 1)
         self.assertEqual(retry_task.path_specs, task.path_specs)

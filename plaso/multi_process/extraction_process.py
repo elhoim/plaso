@@ -235,6 +235,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                 self._processing_configuration, self._system_configurations
             )
             self._parser_mediator.SetEventDataTimeliner(self._event_data_timeliner)
+            self._parser_mediator.SetSplitFiles(True)
 
         # We need to initialize the parser and hasher objects after the process
         # has forked otherwise on Windows the "fork" will fail with
@@ -325,7 +326,9 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         except errors.QueueAlreadyClosed:
             logger.error(f"Queue for {self.name:s} was already closed.")
 
-    def _ProcessPathSpec(self, extraction_worker, parser_mediator, path_spec):
+    def _ProcessPathSpec(
+        self, extraction_worker, parser_mediator, path_spec, item_range=None
+    ):
         """Processes a path specification.
 
         Args:
@@ -333,6 +336,8 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
           parser_mediator (ParserMediator): mediates interactions between parsers and
               other components, such as storage and dfVFS.
           path_spec (dfvfs.PathSpec): path specification.
+          item_range (Optional[FileItemRange]): range of items of the file to process,
+              where None represents the file is processed as a whole.
         """
         self._current_display_name = parser_mediator.GetDisplayNameForPathSpec(
             path_spec
@@ -355,7 +360,12 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                 file_system = file_entry.GetFileSystem()
                 self._CacheFileSystem(file_system)
 
-            extraction_worker.ProcessFileEntry(parser_mediator, file_entry)
+            if item_range:
+                extraction_worker.ProcessItemRange(
+                    parser_mediator, file_entry, item_range
+                )
+            else:
+                extraction_worker.ProcessFileEntry(parser_mediator, file_entry)
 
         except Exception as exception:  # pylint: disable=broad-except
             parser_mediator.ProduceWarning(
@@ -409,9 +419,13 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             # TODO: add support for more task types.
             for path_spec in task.path_specs:
                 self._ProcessPathSpec(
-                    self._extraction_worker, self._parser_mediator, path_spec
+                    self._extraction_worker,
+                    self._parser_mediator,
+                    path_spec,
+                    item_range=task.item_range,
                 )
-                self._number_of_consumed_sources += 1
+                if not task.item_range:
+                    self._number_of_consumed_sources += 1
 
                 if self._abort:
                     break

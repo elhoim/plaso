@@ -6,6 +6,7 @@ from plaso.containers import counts
 from plaso.containers import event_sources
 from plaso.containers import events
 from plaso.containers import reports
+from plaso.containers import tasks
 from plaso.containers import warnings
 
 
@@ -143,6 +144,7 @@ class TimelinedExtractionTaskMergeHelper(ExtractionTaskMergeHelper):
         event_sources.EventSource.CONTAINER_TYPE,
         events.EventDataStream.CONTAINER_TYPE,
         events.DateLessLogHelper.CONTAINER_TYPE,
+        tasks.FileItemRange.CONTAINER_TYPE,
         warnings.ExtractionWarning.CONTAINER_TYPE,
         warnings.RecoveryWarning.CONTAINER_TYPE,
         warnings.TimeliningWarning.CONTAINER_TYPE,

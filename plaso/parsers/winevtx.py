@@ -173,7 +173,11 @@ class WinEvtxParser(interface.FileObjectParser):
         # The call to evt_file.get_record() and access to members of evt_record
         # should be called within a try-except.
 
-        for record_index in range(evtx_file.number_of_records):
+        number_of_records = evtx_file.number_of_records
+        first_item, end_item = parser_mediator.SelectItemRange(
+            number_of_records + evtx_file.number_of_recovered_records
+        )
+        for record_index in range(first_item, min(end_item, number_of_records)):
             if parser_mediator.abort:
                 break
 
@@ -188,7 +192,9 @@ class WinEvtxParser(interface.FileObjectParser):
                 )
                 parser_mediator.ProduceWarning(warning_message)
 
-        for record_index in range(evtx_file.number_of_recovered_records):
+        # The recovered records are the items after the records.
+        first_item = max(first_item - number_of_records, 0)
+        for record_index in range(first_item, end_item - number_of_records):
             if parser_mediator.abort:
                 break
 
