@@ -37,7 +37,7 @@ class NetworkMinerUnitTest(test_lib.ParserTestCase):
             "destination_port": "TCP 48304",
             "file_details": "travelocity.com/",
             "file_md5": "abdb151dfd5775c05b47c0f4ea1cd3d7",
-            "file_size": "98 500 B",
+            "file_size": 98500,
             "file_path": "D:\\case-export\\AssembledFiles\\index.html",
             "filename": "index.html",
             "source_ip": "111.123.124.11",
@@ -46,6 +46,38 @@ class NetworkMinerUnitTest(test_lib.ParserTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseFileSize(self):
+        """Tests the _ParseFileSize function."""
+        # pylint: disable=protected-access
+        parser = networkminer.NetworkMinerParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        for file_size_string, expected_file_size in (
+            ("137 B", 137),
+            ("98 500 B", 98500),
+            ("1 234 567 B", 1234567),
+            ("98500", 98500),
+            ("", None),
+            (None, None),
+        ):
+            file_size = parser._ParseFileSize(parser_mediator, 1, file_size_string)
+            self.assertEqual(file_size, expected_file_size)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        # Test with an unsupported file size.
+        file_size = parser._ParseFileSize(parser_mediator, 1, "98.5 kB")
+        self.assertIsNone(file_size)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
 
 
 if __name__ == "__main__":
