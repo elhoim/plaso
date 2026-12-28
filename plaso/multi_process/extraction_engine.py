@@ -1077,6 +1077,10 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
                 event_source = None
 
+                # The event source heap can still contain event sources, hence the
+                # task scheduler loop must continue even if no tasks are pending.
+                has_pending_tasks = True
+
                 # An error that repeats on every iteration would otherwise make
                 # the task scheduler loop spin forever without making progress.
                 number_of_consecutive_errors += 1

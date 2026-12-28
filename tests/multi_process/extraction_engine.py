@@ -1218,6 +1218,62 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(test_engine._processing_status.error_path_specs, [])
 
+    def testInternalProcessEventSourcesWithRemainingEventSources(self):
+        """Tests that _ProcessEventSources continues after a failing event source."""
+        # pylint: disable=protected-access
+        session = sessions.Session()
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+
+        path_specs = [
+            path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=f"/file{index:d}"
+            )
+            for index in range(4)
+        ]
+        processed_path_specs = []
+
+        def _CreateTaskWithError(
+            unused_writer, unused_session, event_source, **unused_kwargs
+        ):
+            processed_path_specs.append(event_source.path_spec)
+            if event_source.path_spec != path_specs[-1]:
+                raise RuntimeError("Unable to open file entry.")
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        try:
+            for path_spec in path_specs:
+                storage_writer.AddAttributeContainer(
+                    event_sources.EventSource(
+                        file_entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_FILE,
+                        path_spec=path_spec,
+                    )
+                )
+
+            with (
+                _PatchAttribute(test_engine, "_CreateTask", _CreateTaskWithError),
+                _PatchAttribute(
+                    test_engine,
+                    "_MergeTaskStorage",
+                    lambda unused_writer, unused_session: False,
+                ),
+            ):
+                test_engine._ProcessEventSources(storage_writer, session.identifier)
+
+            extraction_warnings = list(
+                storage_writer.GetAttributeContainers("extraction_warning")
+            )
+        finally:
+            storage_writer.Close()
+
+        # Every event source is processed although no other tasks are pending.
+        self.assertEqual(processed_path_specs, path_specs)
+        self.assertEqual(
+            [warning.path_spec for warning in extraction_warnings], path_specs[:-1]
+        )
+        self.assertFalse(test_engine._abort)
+
     def testInternalUpdateProcessingStatus(self):
         """Tests the _UpdateProcessingStatus function."""
         # pylint: disable=protected-access
