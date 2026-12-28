@@ -102,6 +102,17 @@ class AMCachePluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3480)
         self.CheckEventData(event_data, expected_event_values)
 
+        # The file size is stored as an integer or a string that contains a
+        # hexadecimal number.
+        file_sizes = [
+            event_data.file_size
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+            if getattr(event_data, "file_size", None) is not None
+        ]
+        self.assertEqual(len(file_sizes), 258)
+        self.assertTrue(all(isinstance(file_size, int) for file_size in file_sizes))
+        self.assertIn(0x7FAC0, file_sizes)
+
     def testProcessWindows10(self):
         """Tests the Process function on a Windows 10 1807 AMCache.hve file."""
         test_file_entry = self._GetTestFileEntry(["winreg", "win10-Amcache.hve"])
@@ -147,6 +158,55 @@ class AMCachePluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 135)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseFileSizeValue(self):
+        """Tests the _ParseFileSizeValue function."""
+        # pylint: disable=protected-access
+        plugin = amcache.AMCachePlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        for data, data_type, expected_file_size in (
+            (b"\xc0\xfa\x07\x00", dfwinreg_definitions.REG_DWORD_LE, 522944),
+            (
+                b"\xc0\xfa\x07\x00\x00\x00\x00\x00",
+                dfwinreg_definitions.REG_QWORD,
+                522944,
+            ),
+            ("0x7fac0".encode("utf-16-le"), dfwinreg_definitions.REG_SZ, 522944),
+            (b"", dfwinreg_definitions.REG_SZ, None),
+        ):
+            registry_value = dfwinreg_fake.FakeWinRegistryValue(
+                "Size", data=data, data_type=data_type
+            )
+            file_size = plugin._ParseFileSizeValue(
+                parser_mediator, "\\Root", registry_value
+            )
+            self.assertEqual(file_size, expected_file_size)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        # Test with unsupported value data.
+        for data, data_type in (
+            ("large".encode("utf-16-le"), dfwinreg_definitions.REG_SZ),
+            (b"\xc0\xfa\x07\x00", dfwinreg_definitions.REG_BINARY),
+            (b"\xc0\xfa", dfwinreg_definitions.REG_DWORD_LE),
+        ):
+            registry_value = dfwinreg_fake.FakeWinRegistryValue(
+                "Size", data=data, data_type=data_type
+            )
+            file_size = plugin._ParseFileSizeValue(
+                parser_mediator, "\\Root", registry_value
+            )
+            self.assertIsNone(file_size)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 3)
 
     def testHelperAndErrorPaths(self):
         """Tests value extraction, date parsing, and file reference edge cases."""
