@@ -312,11 +312,7 @@ class _TestAnalysisProcessExitFilter:
         return [self]
 
     def GetTimestampDescriptions(self):
-        """Retrieves the timestamp descriptions of the events that can match.
-
-        Returns:
-          set[str]: None since the filter does not limit the descriptions.
-        """
+        """Indicates the filter does not limit the timestamp descriptions."""
         return None
 
     # pylint: disable=protected-access,unused-argument
