@@ -431,7 +431,7 @@ class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
                 ["memory", "serializers", "storage"]
             )
 
-            fake_queue = TestEventQueue(items=[event_triple, plaso_queue.QueueAbort()])
+            fake_queue = TestEventQueue(items=[[event_triple], plaso_queue.QueueAbort()])
 
             analysis_plugin = TestAnalysisPlugin()
             test_process = analysis_process.AnalysisProcess(

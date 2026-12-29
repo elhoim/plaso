@@ -12,9 +12,9 @@ import time
 import types
 import unittest
 
-from plaso.analysis import interface as analysis_interface
 from unittest import mock
 
+from plaso.analysis import interface as analysis_interface
 from plaso.analysis import sessionize
 from plaso.analysis import tagging
 from plaso.containers import counts
@@ -323,6 +323,9 @@ class _TestQueueTimeoutAnalysisEngine(analysis_engine.AnalysisMultiProcessEngine
 
     # pylint: disable=abstract-method
 
+    # Push every event, so that an analysis process can exit on the first event.
+    _EVENT_TRIPLES_BATCH_SIZE = 1
+
     _QUEUE_TIMEOUT = 20
 
     def __init__(self):
@@ -498,8 +501,8 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
 
         # Match events 1, 2, 21 and 38.
         filter_matches = [number in (1, 2, 21, 38) for number in range(1, 39)]
-        event_filter = mock.Mock(limit=None)
-        event_filter.Match.side_effect = filter_matches
+        test_filter = mock.Mock(limit=None)
+        test_filter.Match.side_effect = filter_matches
 
         test_engine = analysis_engine.AnalysisMultiProcessEngine()
         test_engine._event_labels_counter = collections.Counter()
@@ -508,7 +511,7 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
 
         def _PushEventTriples(event_triples):
             """Pushes event triples and keeps track of the number of read events."""
-            pushed_batches.append((event_filter.Match.call_count, event_triples))
+            pushed_batches.append((test_filter.Match.call_count, event_triples))
             push_event_triples(event_triples)
 
         with shared_test_lib.TempDirectory() as temp_directory:
@@ -537,7 +540,7 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
                     _PushEventTriples=_PushEventTriples,
                 ):
                     events_counter = test_engine._AnalyzeEvents(
-                        storage_writer, analysis_plugins, event_filter=event_filter
+                        storage_writer, analysis_plugins, event_filter=test_filter
                     )
 
                 tagged_events = [
