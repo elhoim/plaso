@@ -9,6 +9,8 @@ import sqlite3
 import unittest
 import zlib
 
+from unittest import mock
+
 from acstore.containers import interface as containers_interface
 
 from dfdatetime import filetime as dfdatetime_filetime
