@@ -512,6 +512,9 @@ class TextPlugin(plugins.BasePlugin):
         )
         self._pyparsing_first_line_grammar.parse_with_tabs()
 
+        self._grammar_regex = None
+        self._number_of_strings_until_regex = self._MINIMUM_NUMBER_OF_STRINGS_FOR_REGEX
+
     def _SkipLinesUntilMatch(self, parser_mediator, text_reader):
         """Skips lines until a line starts with a match of the grammar.
 
@@ -603,8 +606,6 @@ class TextPlugin(plugins.BasePlugin):
                 return True
 
         return True
-        self._grammar_regex = None
-        self._number_of_strings_until_regex = self._MINIMUM_NUMBER_OF_STRINGS_FOR_REGEX
 
     def _VerifyString(self, string):
         """Checks a string for known grammar.
