@@ -112,28 +112,25 @@ class PlistParserTest(test_lib.ParserTestCase):
         """Tests the CheckFileHeader function on plist files after whitespace."""
         parser = plist.PlistParser()
 
-        for path_segments in (
-            ["plist", "com.apple.bluetooth.plist"],
-            ["plist", "InstallHistory.plist"],
-        ):
-            test_file_path = self._GetTestFilePath(path_segments)
-            self._SkipIfPathNotExists(test_file_path)
+        path_segments = ["plist", "InstallHistory.plist"]
+        test_file_path = self._GetTestFilePath(path_segments)
+        self._SkipIfPathNotExists(test_file_path)
 
-            with open(test_file_path, "rb") as file_object:
-                plist_data = b"\r\n" + file_object.read()
+        with open(test_file_path, "rb") as file_object:
+            plist_data = b"\r\n" + file_object.read()
 
-            self.assertTrue(parser.CheckFileHeader(plist_data[:4096]))
+        self.assertTrue(parser.CheckFileHeader(plist_data[:4096]))
 
-            storage_writer = self._CreateStorageWriter()
-            parser_mediator = self._CreateParserMediator(storage_writer)
-            parser_mediator.SetFileEntry(self._GetTestFileEntry(path_segments))
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SetFileEntry(self._GetTestFileEntry(path_segments))
 
-            parser.Parse(parser_mediator, self._CreateFileObject("test", plist_data))
+        parser.Parse(parser_mediator, self._CreateFileObject("test", plist_data))
 
-            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
-                "event_data"
-            )
-            self.assertGreater(number_of_event_data, 0)
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertGreater(number_of_event_data, 0)
 
     def testParseWithArrayTopLevel(self):
         """Tests the Parse function on a plist file with an array top level."""

@@ -36,17 +36,13 @@ class JSONLParser(interface.FileObjectParser):
           bool: False if the file is not supported by the parser, True otherwise.
         """
         try:
-            line, is_complete = self._GetFirstLineOfFileHeader(
-                file_header, self._ENCODING
-            )
+            line, _ = self._GetFirstLineOfFileHeader(file_header, self._ENCODING)
         except UnicodeDecodeError:
             return False
 
+        # Note that empty lines can precede the first JSON line.
         line = line.strip()
-        if not line:
-            return not is_complete
-
-        return line[0] == "{"
+        return not line or line[0] == "{"
 
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a line-based JSON (JSON-L) log file-like object.

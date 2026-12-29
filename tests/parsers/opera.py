@@ -113,13 +113,13 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
             b"title\nhttp://example.com/\n1\n-1\n",
             b"title\nhttp://",
             b"title",
-            b"title\nhttp://[\n",
         ):
             self.assertTrue(parser.CheckFileHeader(file_header))
 
         for file_header in (
             b"\nhttp://example.com/\n",
             b"title\nbogus\n",
+            b"title\nhttp://[\n",
             b"\x81\n",
             b"\x81" * 512,
         ):

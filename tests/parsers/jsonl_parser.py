@@ -89,11 +89,11 @@ class JSONLParserTest(test_lib.ParserTestCase):
             b'{"key": 1}\n',
             b'\xef\xbb\xbf {"key"',
             b"  ",
+            b"\n{}\n",
         ):
             self.assertTrue(parser.CheckFileHeader(file_header))
 
         for file_header in (
-            b"\n{}\n",
             b"[]\n",
             b"\x81",
         ):

@@ -363,10 +363,7 @@ class OperaGlobalHistoryParser(interface.FileObjectParser):
         except UnicodeDecodeError:
             return False
 
-        try:
-            return self._IsValidUrl(url.strip())
-        except ValueError:
-            return True
+        return self._IsValidUrl(url.strip())
 
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses an Opera global history file-like object.
