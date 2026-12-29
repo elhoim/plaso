@@ -59,7 +59,7 @@ class YaraAnalyzerTest(shared_test_lib.BaseTestCase):
         )
         self.assertIsNotNone(rules)
 
-        with self.assertRaises(yara_analyzer.YaraError):
+        with self.assertRaises(yara_analyzer._YaraError):
             yara_analyzer.YaraAnalyzer.CompileRules(
                 'rule Test { condition: bogus == "test_pe.exe" }'
             )

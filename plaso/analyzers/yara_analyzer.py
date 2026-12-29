@@ -90,7 +90,7 @@ class YaraAnalyzer(interface.BaseAnalyzer):
         """
         try:
             return yara.compile(source=rules_string)
-        except YaraError:
+        except _YaraError:
             return yara.compile(source=rules_string, externals=cls._EXTERNAL_VARIABLES)
 
     def GetResults(self):
