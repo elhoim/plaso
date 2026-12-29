@@ -267,6 +267,7 @@ class MacOSBackgroundItemsPlistPluginTest(test_lib.PlistPluginTestCase):
         too_many_offsets = [0] * (plugin._MAXIMUM_STRINGS_ARRAY_ENTRIES + 1)
         with self.assertRaises(errors.ParseError):
             plugin._ParseStringsArray(b"", 0, too_many_offsets)
+
     def testProcessWithContainerBookmark(self):
         """Tests the Process function with a container level bookmark."""
         plist_name = "backgrounditems.btm"
