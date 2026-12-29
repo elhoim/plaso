@@ -2,7 +2,7 @@
 
 import io
 
-import yara
+import yara  # pylint: disable=import-error
 
 from plaso.analyzers import yara_analyzer
 from plaso.cli import tools
