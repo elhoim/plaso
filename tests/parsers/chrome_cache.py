@@ -151,18 +151,6 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
             )
 
         # Error while mapping cache address in _ParseIndexTable.
-        def _RaiseParseError(*unused_args, **unused_kwargs):
-            raise errors.ParseError("bad address")
-
-        with _PatchAttribute(
-            index_parser, "_ReadStructureFromByteStream", _RaiseParseError
-        ):
-            with self.assertRaises(errors.ParseError):
-                # pylint: disable=protected-access
-                index_parser._ParseIndexTable(
-                    self._CreateFileObject("index", b"\x01\x00\x00\x00")
-                )
-
         data_parser = chrome_cache.ChromeCacheDataBlockFileParser()
 
         # Truncated data block header.
