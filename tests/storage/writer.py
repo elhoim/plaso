@@ -126,17 +126,17 @@ class StorageWriterTest(test_lib.StorageTestCase):
                 event.GetIdentifier()
             )
             self.assertEqual(stored_event_tag.labels, ["Label1", "Label2", "Label3"])
+
             # Test that an event tag in the store is found if it is not cached.
+            storage_writer._event_tag_cache_complete = False
             storage_writer._event_tag_per_event_identifier.clear()
+            storage_writer._tagged_event_sequence_numbers = None
 
             event_tag = events.EventTag()
             event_tag.SetEventIdentifier(event.GetIdentifier())
             event_tag.AddLabel("Label3")
 
-            with mock.patch.object(
-                storage_writer, "_tagged_event_sequence_numbers", None
-            ):
-                storage_writer.AddOrUpdateEventTag(event_tag)
+            storage_writer.AddOrUpdateEventTag(event_tag)
 
             number_of_containers = storage_writer.GetNumberOfAttributeContainers(
                 event_tag.CONTAINER_TYPE

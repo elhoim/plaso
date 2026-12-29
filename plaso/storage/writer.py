@@ -198,8 +198,7 @@ class StorageWriter(reader.StorageReader):
             self._store = None
             self._event_tag_cache_complete = None
             self._event_tag_per_event_identifier.clear()
-
-        self._tagged_event_sequence_numbers = None
+            self._tagged_event_sequence_numbers = None
 
     @abc.abstractmethod
     def GetFirstWrittenEventData(self):
