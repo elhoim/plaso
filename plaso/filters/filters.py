@@ -647,6 +647,24 @@ class NotEqualsOperator(GenericBinaryOperator):
         """
         return event_value != filter_value
 
+    def CanMatch(self, data_type, serialized_data=None):
+        """Determines if events of specific event data can match the filter.
+
+        Args:
+          data_type (str): event data type.
+          serialized_data (Optional[bytes]): JSON serialized event data or None if
+              only the event data type should be checked.
+
+        Returns:
+          bool: False if no event of the event data matches the filter, True if
+              an event could match.
+        """
+        if self.left_operand == "data_type":
+            return super().CanMatch(data_type, serialized_data)
+
+        # Note that this operator matches event data without the attribute.
+        return True
+
     def Matches(self, event, event_data, event_data_stream, event_tag):
         """Determines if the event, data and tag match the filter.
 

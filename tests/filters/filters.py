@@ -443,6 +443,18 @@ class NotEqualsOperatorTest(shared_test_lib.BaseTestCase):
         result = filter_object._CompareValue(10, 10)
         self.assertFalse(result)
 
+    def testCanMatch(self):
+        """Tests the CanMatch function."""
+        filter_object = filters.NotEqualsOperator(arguments=["value", "b"])
+        self.assertTrue(filter_object.CanMatch("test:a", b'{"value": "c"}'))
+
+        # Event data without the attribute matches.
+        self.assertTrue(filter_object.CanMatch("test:a", b"{}"))
+
+        filter_object = filters.NotEqualsOperator(arguments=["data_type", "test:b"])
+        self.assertTrue(filter_object.CanMatch("test:a"))
+        self.assertFalse(filter_object.CanMatch("test:b"))
+
     def testMatchesWithMissingAttribute(self):
         """Tests Matches treats a missing attribute consistently with is not."""
         event, event_data, _ = containers_test_lib.CreateEventFromValues(

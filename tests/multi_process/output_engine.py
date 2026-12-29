@@ -1077,7 +1077,7 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
             ("tag not contains 'x'", True),
             ("data_type contains 'syslog'", True),
             ("filename contains 'syslog'", True),
-            ("missing_value != 1", False),
+            ("missing_value != 1", True),
         ):
             test_filter = event_filter.EventObjectFilter()
             test_filter.CompileFilter(filter_expression)
