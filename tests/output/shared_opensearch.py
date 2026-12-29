@@ -4,6 +4,11 @@
 import os
 import unittest
 
+try:
+    import opensearchpy
+except ImportError:
+    opensearchpy = None
+
 from acstore.containers import interface as containers_interface
 
 from dfdatetime import posix_time as dfdatetime_posix_time
@@ -262,7 +267,7 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
         Raises:
           SkipTest: if opensearch-py is missing.
         """
-        if shared_opensearch.opensearchpy is None:
+        if not shared_opensearch.HAVE_OPENSEARCHPY:
             raise unittest.SkipTest("missing opensearch-py")
 
         output_module = TestOpenSearchOutputModule()
@@ -278,12 +283,12 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
             connect_calls.append((args, kwargs))
             return object()
 
-        original_opensearch = shared_opensearch.opensearchpy.OpenSearch
-        shared_opensearch.opensearchpy.OpenSearch = _FakeOpenSearch
+        original_opensearch = opensearchpy.OpenSearch
+        opensearchpy.OpenSearch = _FakeOpenSearch
         try:
             shared_opensearch.SharedOpenSearchOutputModule._Connect(output_module)
         finally:
-            shared_opensearch.opensearchpy.OpenSearch = original_opensearch
+            opensearchpy.OpenSearch = original_opensearch
 
         self.assertEqual(
             connect_calls,
@@ -335,7 +340,7 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
 
         # ConnectionError during index existence check raises RuntimeError.
         output_module._client.indices.exists_error = (
-            shared_opensearch.opensearchpy.exceptions.ConnectionError(
+            opensearchpy.exceptions.ConnectionError(
                 "N/A", "connection failed", Exception("failed")
             )
         )
@@ -346,7 +351,7 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
 
         # ConnectionError during index creation raises RuntimeError.
         output_module._client.indices.create_error = (
-            shared_opensearch.opensearchpy.exceptions.ConnectionError(
+            opensearchpy.exceptions.ConnectionError(
                 "N/A", "connection failed", Exception("failed")
             )
         )
@@ -451,7 +456,7 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
         Raises:
           SkipTest: if opensearch-py is missing.
         """
-        if shared_opensearch.opensearchpy is None:
+        if not shared_opensearch.HAVE_OPENSEARCHPY:
             raise unittest.SkipTest("missing opensearch-py")
 
         output_module = TestOpenSearchOutputModule()
@@ -470,7 +475,7 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
         # Fatal connection and authentication errors raise RuntimeError instead
         # of silently dropping batches.
         output_module._client.bulk_error = (
-            shared_opensearch.opensearchpy.exceptions.ConnectionError(
+            opensearchpy.exceptions.ConnectionError(
                 "N/A", "connection lost", Exception("lost")
             )
         )

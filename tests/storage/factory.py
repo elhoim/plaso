@@ -6,15 +6,13 @@ import unittest
 
 try:
     import redis
+    from plaso.storage.redis import writer as redis_writer
 except ModuleNotFoundError:
     redis = None
+    redis_writer = None
 
 from plaso.containers import sessions
 from plaso.containers import tasks
-    from plaso.storage.redis import writer as redis_writer
-except ModuleNotFoundError:
-    redis_writer = None
-
 from plaso.lib import definitions
 from plaso.storage import factory
 from plaso.storage.sqlite import reader as sqlite_reader

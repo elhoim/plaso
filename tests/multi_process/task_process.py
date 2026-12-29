@@ -4,6 +4,11 @@
 import os
 import unittest
 
+try:
+    import redis
+except ModuleNotFoundError:
+    redis = None
+
 from plaso.containers import tasks
 from plaso.engine import configurations
 from plaso.lib import definitions
@@ -124,7 +129,7 @@ class MultiProcessTaskProcessTest(shared_test_lib.BaseTestCase):
 
     def testFinalizeTaskStorageWriterRedis(self):
         """Tests _FinalizeTaskStorageWriter for Redis task storage."""
-        if task_process.redis is None:
+        if redis is None:
             self.skipTest("redis module not installed")
 
         configuration = configurations.ProcessingConfiguration()
@@ -133,12 +138,12 @@ class MultiProcessTaskProcessTest(shared_test_lib.BaseTestCase):
         task.storage_format = definitions.STORAGE_FORMAT_REDIS
 
         fake_client = _DisconnectableFakeRedisClient()
-        original_from_url = task_process.redis.from_url
-        task_process.redis.from_url = lambda **unused_kwargs: fake_client
+        original_from_url = redis.from_url
+        redis.from_url = lambda **unused_kwargs: fake_client
         try:
             process._FinalizeTaskStorageWriter(definitions.STORAGE_FORMAT_REDIS, task)
         finally:
-            task_process.redis.from_url = original_from_url
+            redis.from_url = original_from_url
 
         self.assertEqual(fake_client.client_getname(), b"task_process")
         self.assertEqual(
@@ -151,14 +156,14 @@ class MultiProcessTaskProcessTest(shared_test_lib.BaseTestCase):
         fake_client = _DisconnectableFakeRedisClient()
 
         def _RaiseResponseError(unused_name):
-            raise task_process.redis.exceptions.ResponseError("CLIENT SETNAME disabled")
+            raise redis.exceptions.ResponseError("CLIENT SETNAME disabled")
 
         fake_client.client_setname = _RaiseResponseError
-        task_process.redis.from_url = lambda **unused_kwargs: fake_client
+        redis.from_url = lambda **unused_kwargs: fake_client
         try:
             process._FinalizeTaskStorageWriter(definitions.STORAGE_FORMAT_REDIS, task)
         finally:
-            task_process.redis.from_url = original_from_url
+            redis.from_url = original_from_url
 
         self.assertEqual(
             fake_client.hget("session-redis-processed", task.identifier), b"true"
