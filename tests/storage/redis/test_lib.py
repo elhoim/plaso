@@ -58,6 +58,10 @@ class FakeRedisClient:
         self._client_name = self._ToBytes(name)
         return True
 
+    def close(self):
+        """Closes the fake Redis client."""
+        return
+
     def delete(self, *names):
         """Deletes one or more keys.
 
@@ -139,6 +143,19 @@ class FakeRedisClient:
         if not hash_dict:
             return 0
         return len(hash_dict)
+
+    def hmget(self, name, keys):
+        """Retrieves values for multiple fields in a hash.
+
+        Args:
+          name (str): hash name.
+          keys (list[str]): field names.
+
+        Returns:
+          list[bytes]: field values in the same order as keys.
+        """
+        hash_dict = self._hashes.get(self._ToBytes(name)) or {}
+        return [hash_dict.get(self._ToBytes(key)) for key in keys]
 
     def hscan_iter(self, name, match=None):
         """Iterates over field-value pairs in a hash.
@@ -245,6 +262,25 @@ class FakeRedisClient:
         """
         return True
 
+    def zadd(self, name, mapping):
+        """Sets member scores in a sorted set.
+
+        Args:
+          name (str): sorted set name.
+          mapping (dict[str, float]): member-to-score mapping.
+
+        Returns:
+          int: number of new members added.
+        """
+        sorted_set = self._sorted_sets.setdefault(self._ToBytes(name), {})
+        added = 0
+        for value, score in mapping.items():
+            member = self._ToBytes(value)
+            if member not in sorted_set:
+                added += 1
+            sorted_set[member] = float(score)
+        return added
+
     def zincrby(self, name, amount, value):
         """Increments the score of a member in a sorted set.
 
@@ -260,6 +296,31 @@ class FakeRedisClient:
         member = self._ToBytes(value)
         sorted_set[member] = sorted_set.get(member, 0.0) + float(amount)
         return sorted_set[member]
+
+    def zrange(self, name, start, end):
+        """Retrieves a range of members in a sorted set in ascending score order.
+
+        Args:
+          name (str): sorted set name.
+          start (int): start index (inclusive).
+          end (int): end index (inclusive, or -1 for end of set).
+
+        Returns:
+          list[bytes]: member names in ascending score order.
+        """
+        sorted_set = self._sorted_sets.get(self._ToBytes(name))
+        if not sorted_set:
+            return []
+
+        ordered_members = [
+            member
+            for member, _ in sorted(
+                sorted_set.items(), key=lambda item: (item[1], item[0])
+            )
+        ]
+        if end < 0:
+            end = len(ordered_members) + end
+        return ordered_members[start : end + 1]
 
     def zscan_iter(self, name):
         """Iterates over member-score pairs in a sorted set in ascending score order.
