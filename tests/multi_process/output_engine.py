@@ -1142,7 +1142,11 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
                             temp_file
                         )
                     )
-                    storage_reader.SUPPORTS_EVENT_SELECTION = supports_event_selection
+                    setattr(
+                        storage_reader,
+                        "SUPPORTS_EVENT_SELECTION",
+                        supports_event_selection,
+                    )
 
                     output_module = TestOutputModule()
                     test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
