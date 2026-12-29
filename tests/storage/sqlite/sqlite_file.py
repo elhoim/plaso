@@ -7,7 +7,6 @@ import json
 import os
 import sqlite3
 import unittest
-from unittest import mock
 import zlib
 
 from acstore.containers import interface as containers_interface
@@ -24,6 +23,19 @@ from plaso.storage.sqlite import sqlite_file
 from tests import test_lib as shared_test_lib
 from tests.containers import test_lib as containers_test_lib
 from tests.storage import test_lib
+
+
+class _FailingSQLiteCursor:
+    """Fake SQLite cursor whose execute method raises OperationalError."""
+
+    # pylint: disable=invalid-name
+    def execute(self, *unused_args, **unused_kwargs):
+        """Raises sqlite3.OperationalError.
+
+        Raises:
+          sqlite3.OperationalError: always raised.
+        """
+        raise sqlite3.OperationalError("query error")
 
 
 class _TestSQLiteStorageFileV20220716(sqlite_file.SQLiteStorageFile):
@@ -85,6 +97,7 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 "format_version": f"{test_store._FORMAT_VERSION:d}",
                 "serialization_format": definitions.SERIALIZER_FORMAT_JSON,
             }
+            sqlite_file.SQLiteStorageFile._CheckStorageMetadata(dict(metadata_values))
             test_store._CheckStorageMetadata(metadata_values)
 
             metadata_values["format_version"] = "bogus"
@@ -202,6 +215,38 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                     test_store._CreateAttributeContainerFromRow(
                         event_data.CONTAINER_TYPE, ["_data"], [compressed_data], 0
                     )
+
+                # Schema-backed container with and without explicit column_types.
+                event_data_stream = events.EventDataStream()
+                event_data_stream.md5_hash = "8f0bf95a7959baad9666b21a7feed79d"
+                test_store.AddAttributeContainer(event_data_stream)
+                test_store._CommitWriteCache(event_data_stream.CONTAINER_TYPE)
+
+                column_names, column_types = test_store._GetCachedSchemaColumns(
+                    event_data_stream.CONTAINER_TYPE
+                )
+                columns_string = ", ".join(column_names)
+                test_store._cursor.execute(
+                    f"SELECT {columns_string:s} "
+                    f"FROM {event_data_stream.CONTAINER_TYPE:s} WHERE rowid = 1"
+                )
+                row = test_store._cursor.fetchone()
+
+                container = test_store._CreateAttributeContainerFromRow(
+                    event_data_stream.CONTAINER_TYPE, column_names, row, 0
+                )
+                self.assertIsNotNone(container)
+                self.assertEqual(container.md5_hash, "8f0bf95a7959baad9666b21a7feed79d")
+
+                container = test_store._CreateAttributeContainerFromRow(
+                    event_data_stream.CONTAINER_TYPE,
+                    column_names,
+                    row,
+                    0,
+                    column_types=column_types,
+                )
+                self.assertIsNotNone(container)
+                self.assertEqual(container.md5_hash, "8f0bf95a7959baad9666b21a7feed79d")
 
             finally:
                 test_store.compression_format = definitions.COMPRESSION_FORMAT_ZLIB
@@ -432,6 +477,29 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             )
             self.assertIsNotNone(attribute_container)
 
+    def testGetCachedSchemaColumns(self):
+        """Tests the _GetCachedSchemaColumns function."""
+        test_store = sqlite_file.SQLiteStorageFile()
+
+        column_names, column_types = test_store._GetCachedSchemaColumns(
+            events.EventData.CONTAINER_TYPE
+        )
+        self.assertEqual(column_names, ["_data"])
+        self.assertEqual(column_types, [("_data", "bytes")])
+
+        column_names, column_types = test_store._GetCachedSchemaColumns("bogus")
+        self.assertEqual(column_names, ["_data"])
+        self.assertEqual(column_types, [("_data", "bytes")])
+
+        schema = test_store._GetAttributeContainerSchema(
+            events.EventDataStream.CONTAINER_TYPE
+        )
+        column_names, column_types = test_store._GetCachedSchemaColumns(
+            events.EventDataStream.CONTAINER_TYPE
+        )
+        self.assertEqual(column_names, sorted(schema.keys()))
+        self.assertEqual(column_types, sorted(schema.items()))
+
     def testHasTable(self):
         """Tests the _HasTable function."""
         with shared_test_lib.TempDirectory() as temp_directory:
@@ -574,9 +642,13 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             test_store._SerializeAttributeContainer(event_data)
 
         event_data = events.EventData(data_type="test:event")
-        with mock.patch.object(json, "dumps", return_value=""):
+        original_dumps = json.dumps
+        json.dumps = lambda *unused_args, **unused_kwargs: ""
+        try:
             with self.assertRaises(OSError):
                 test_store._SerializeAttributeContainer(event_data)
+        finally:
+            json.dumps = original_dumps
 
     def testUpdateStorageMetadataFormatVersion(self):
         """Tests the _UpdateStorageMetadataFormatVersion function."""
@@ -767,8 +839,8 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             with gzip.open(sample_path, "rt", encoding="utf-8") as file_object:
                 rows = list(csv.reader(file_object, delimiter="\t"))
 
-        write_rows = [row for row in rows if row[1] == "write_new" and int(row[5]) > 0]
-        self.assertEqual(len(write_rows), 1)
+        write_rows = [row for row in rows if row[1] == "write_new"]
+        self.assertEqual(len(write_rows), 2)
 
         data_size = int(write_rows[0][5])
         compressed_data_size = int(write_rows[0][6])
@@ -880,20 +952,49 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 containers = list(test_store.GetAttributeContainers("bogus"))
                 self.assertEqual(len(containers), 0)
 
-                event_data = events.EventData(data_type="test:event")
+                event_data = events.EventData(data_type="test:event_data")
                 test_store.AddAttributeContainer(event_data)
 
                 containers = list(
+                    test_store.GetAttributeContainers(event_data.CONTAINER_TYPE)
+                )
+                self.assertEqual(len(containers), 1)
+
+                containers = list(
                     test_store.GetAttributeContainers(
-                        events.EventData.CONTAINER_TYPE,
-                        filter_expression="_identifier == 1",
+                        event_data.CONTAINER_TYPE, filter_expression="_identifier == 1"
                     )
                 )
                 self.assertEqual(len(containers), 1)
 
-                with self.assertRaises(TypeError):
+                containers = list(
                     test_store.GetAttributeContainers(
-                        events.EventData.CONTAINER_TYPE, filter_expression="1"
+                        event_data.CONTAINER_TYPE, filter_expression="_identifier != 1"
+                    )
+                )
+                self.assertEqual(len(containers), 0)
+
+                containers = list(
+                    test_store.GetAttributeContainers(
+                        event_data.CONTAINER_TYPE,
+                        filter_expression="_identifier == 1 and _identifier != 2",
+                    )
+                )
+                self.assertEqual(len(containers), 1)
+
+                containers = list(
+                    test_store.GetAttributeContainers(
+                        event_data.CONTAINER_TYPE,
+                        filter_expression="_identifier == 1 and _identifier == 2",
+                    )
+                )
+                self.assertEqual(len(containers), 0)
+
+                with self.assertRaises(TypeError):
+                    list(
+                        test_store.GetAttributeContainers(
+                            event_data.CONTAINER_TYPE, filter_expression="1"
+                        )
                     )
 
             finally:
@@ -998,11 +1099,7 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
 
                 test_store._attribute_container_cache.clear()
                 original_cursor = test_store._cursor
-                mock_cursor = mock.MagicMock()
-                mock_cursor.execute.side_effect = sqlite3.OperationalError(
-                    "query error"
-                )
-                test_store._cursor = mock_cursor
+                test_store._cursor = _FailingSQLiteCursor()
                 try:
                     with self.assertRaises(OSError):
                         test_store.GetAttributeContainerByIndex(
@@ -1206,11 +1303,7 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
 
                 # SQLite query failure raises OSError.
                 original_cursor = test_store._cursor
-                mock_cursor = mock.MagicMock()
-                mock_cursor.execute.side_effect = sqlite3.OperationalError(
-                    "query error"
-                )
-                test_store._cursor = mock_cursor
+                test_store._cursor = _FailingSQLiteCursor()
                 try:
                     with self.assertRaises(OSError):
                         test_store.PrefetchAttributeContainers(
@@ -1252,8 +1345,92 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
                 )
                 self.assertEqual(number_of_containers, 1)
 
+                # Exercise _WriteExistingAttributeContainer for non-schema
+                # EventData (both zlib and uncompressed, profiler, errors).
+                event_data = events.EventData(data_type="test:event")
+                test_store.AddAttributeContainer(event_data)
+                event_data.data_type = "test:event:updated"
+
+                profiling_configuration = configurations.ProfilingConfiguration()
+                profiling_configuration.directory = temp_directory
+                storage_profiler = profilers.StorageProfiler(
+                    "test", profiling_configuration
+                )
+                storage_profiler.Start()
+                test_store.SetStorageProfiler(storage_profiler)
+                try:
+                    test_store.UpdateAttributeContainer(event_data)
+                    updated = test_store.GetAttributeContainerByIndex(
+                        event_data.CONTAINER_TYPE, 0
+                    )
+                    self.assertEqual(updated.data_type, "test:event:updated")
+
+                    # Uncompressed EventData update path.
+                    original_compression = test_store.compression_format
+                    test_store.compression_format = definitions.COMPRESSION_FORMAT_NONE
+                    try:
+                        event_data.data_type = "test:event:plain"
+                        test_store.UpdateAttributeContainer(event_data)
+                    finally:
+                        test_store.compression_format = original_compression
+
+                    # Missing sequence number / wrong container name raises OSError.
+                    bad_event_data = events.EventData(data_type="test:bad")
+                    with self.assertRaises(OSError):
+                        test_store._WriteExistingAttributeContainer(bad_event_data)
+
+                    # Non-existent row (rowcount == 0) raises OSError.
+                    missing_event_data = events.EventData(data_type="test:missing")
+                    missing_id = event_data.GetIdentifier()
+                    missing_id.sequence_number = 999
+                    missing_event_data.SetIdentifier(missing_id)
+                    with self.assertRaises(OSError):
+                        test_store._WriteExistingAttributeContainer(missing_event_data)
+
+                    # Corrupt zlib data on read raises OSError.
+                    with self.assertRaises(OSError):
+                        test_store._CreateAttributeContainerFromRow(
+                            events.EventData.CONTAINER_TYPE,
+                            ["_data"],
+                            (b"not-valid-zlib",),
+                            0,
+                        )
+
+                    # Cursor error during UPDATE raises OSError.
+                    original_cursor = test_store._cursor
+                    test_store._cursor = _FailingSQLiteCursor()
+                    try:
+                        with self.assertRaises(OSError):
+                            test_store._WriteExistingAttributeContainer(event_data)
+                    finally:
+                        test_store._cursor = original_cursor
+                finally:
+                    test_store.SetStorageProfiler(None)
+                    storage_profiler.Stop()
+
             finally:
                 test_store.Close()
+
+    def testOpenWithUnsupportedStorage(self):
+        """Tests the Open function with a storage file without metadata."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "unsupported.sqlite")
+            database_connection = sqlite3.connect(test_path)
+            database_connection.execute("CREATE TABLE test (value TEXT)")
+            database_connection.commit()
+            database_connection.close()
+
+            test_store = sqlite_file.SQLiteStorageFile()
+
+            with self.assertRaises(OSError):
+                test_store.Open(path=test_path, read_only=True)
+
+            self.assertFalse(test_store._is_open)
+            self.assertIsNone(test_store._connection)
+
+            # The storage file should not be in use after the failed open.
+            os.remove(test_path)
+            self.assertFalse(os.path.exists(test_path))
 
     def testVersionCompatibility(self):
         """Tests the version compatibility methods."""
