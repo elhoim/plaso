@@ -1,5 +1,6 @@
 """Parser for PL/SQL Developer Recall files."""
 
+import math
 import os
 import struct
 
@@ -128,7 +129,8 @@ class PlsRecallParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
               the TDateTime value.
         """
         if (
-            tdatetime_value < self._MINIMUM_TIMESTAMP
+            not math.isfinite(tdatetime_value)
+            or tdatetime_value < self._MINIMUM_TIMESTAMP
             or tdatetime_value > self._MAXIMUM_TIMESTAMP
         ):
             raise errors.ParseError("Invalid TDateTime value out bounds")
@@ -172,7 +174,7 @@ class PlsRecallParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
         # range instead?
         current_year = parser_mediator.GetCurrentYear()
 
-        if year > current_year + 6:
+        if year is None or year > current_year + 6:
             return False
 
         # Take the first word from the query field and attempt to match that against
@@ -237,7 +239,7 @@ class PlsRecallParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper
 
             try:
                 date_time = self._ParseTDateTimeValue(pls_record.last_written_time)
-            except errors.ParseError:
+            except errors.ParseError as exception:
                 parser_mediator.ProduceWarning(
                     f"unable to parse TDateTime value of record at offset: "
                     f"0x{file_offset:08x} with error: {exception!s}"
