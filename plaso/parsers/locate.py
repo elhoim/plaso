@@ -188,6 +188,9 @@ class LocateDatabaseParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
 
         file_size = file_object.get_size()
         while file_offset + 16 < file_size:
+            if parser_mediator.abort:
+                break
+
             try:
                 directory_header, data_size = self._ParseDirectoryHeader(
                     file_object, file_offset
@@ -226,6 +229,9 @@ class LocateDatabaseParser(interface.FileObjectParser, dtfabric_helper.DtFabricH
                 timestamp=timestamp
             )
             parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
+
+            if corrupted:
+                break
 
 
 manager.ParsersManager.RegisterParser(LocateDatabaseParser)
