@@ -443,6 +443,24 @@ class NotEqualsOperatorTest(shared_test_lib.BaseTestCase):
         result = filter_object._CompareValue(10, 10)
         self.assertFalse(result)
 
+    def testMatchesWithMissingAttribute(self):
+        """Tests Matches treats a missing attribute consistently with is not."""
+        event, event_data, _ = containers_test_lib.CreateEventFromValues(
+            {
+                "data_type": "test:event",
+                "timestamp": 5134324321,
+                "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+            }
+        )
+
+        not_equals_filter = filters.NotEqualsOperator(
+            arguments=["missing_attribute", "value"]
+        )
+        self.assertTrue(not_equals_filter.Matches(event, event_data, None, None))
+
+        not_equals_filter.FlipBool()
+        self.assertFalse(not_equals_filter.Matches(event, event_data, None, None))
+
 
 class LessThanOperatorTest(shared_test_lib.BaseTestCase):
     """Tests the less than operator."""
@@ -461,6 +479,8 @@ class LessThanOperatorTest(shared_test_lib.BaseTestCase):
 
         result = filter_object._CompareValue(20, 10)
         self.assertFalse(result)
+
+        self.assertFalse(filter_object._CompareValue("a", 10))
 
 
 class LessEqualOperatorTest(shared_test_lib.BaseTestCase):
@@ -481,6 +501,8 @@ class LessEqualOperatorTest(shared_test_lib.BaseTestCase):
         result = filter_object._CompareValue(20, 10)
         self.assertFalse(result)
 
+        self.assertFalse(filter_object._CompareValue("a", 10))
+
 
 class GreaterThanOperatorTest(shared_test_lib.BaseTestCase):
     """Tests the greater than operator."""
@@ -500,6 +522,8 @@ class GreaterThanOperatorTest(shared_test_lib.BaseTestCase):
         result = filter_object._CompareValue(20, 10)
         self.assertTrue(result)
 
+        self.assertFalse(filter_object._CompareValue("a", 10))
+
 
 class GreaterEqualOperatorTest(shared_test_lib.BaseTestCase):
     """Tests the greater equal operator."""
@@ -518,6 +542,8 @@ class GreaterEqualOperatorTest(shared_test_lib.BaseTestCase):
 
         result = filter_object._CompareValue(20, 10)
         self.assertTrue(result)
+
+        self.assertFalse(filter_object._CompareValue("a", 10))
 
 
 class ContainsOperatorTest(shared_test_lib.BaseTestCase):
@@ -565,12 +591,26 @@ class ContainsOperatorTest(shared_test_lib.BaseTestCase):
         result = filter_object._CompareValue(["first", "second"], "second")
         self.assertTrue(result)
 
+        result = filter_object._CompareValue(
+            ["Type: REG_SZ, Value: C:\\Temp\\app.exe"], "temp"
+        )
+        self.assertTrue(result)
+
+        result = filter_object._CompareValue(
+            ["Type: REG_SZ, Value: C:\\Windows\\app.exe"], "temp"
+        )
+        self.assertFalse(result)
+
         # Test values that cannot be compared.
         result = filter_object._CompareValue(10, "1")
         self.assertFalse(result)
 
         result = filter_object._CompareValue("Some Text", 1)
         self.assertFalse(result)
+
+        # InSet fallback for non-iterable filter_value.
+        in_set = filters.InSet(arguments=["first", "second"])
+        self.assertFalse(in_set._CompareValue("a", 123))
 
         # Test a path artifact.
         path_artifact = artifacts.PathArtifact(
@@ -617,6 +657,30 @@ class InSetOperatorTest(shared_test_lib.BaseTestCase):
 
         # Test an event value that is not iterable.
         result = filter_object._CompareValue(10, ["first", "second"])
+        self.assertFalse(result)
+
+        # Test a list event value with a string filter value.
+        result = filter_object._CompareValue(["a", "b"], "abc")
+        self.assertTrue(result)
+
+        result = filter_object._CompareValue(["a", "d"], "abc")
+        self.assertFalse(result)
+
+        # Test non-string event values with a string filter value.
+        result = filter_object._CompareValue([1, 2], "abc")
+        self.assertFalse(result)
+
+        result = filter_object._CompareValue(1, "abc")
+        self.assertFalse(result)
+
+        # Test an empty list event value.
+        result = filter_object._CompareValue([], "abc")
+        self.assertFalse(result)
+
+        result = filter_object._CompareValue([], 123)
+        self.assertFalse(result)
+
+        result = filter_object._CompareValue([], ["first", "second"])
         self.assertFalse(result)
 
 
@@ -671,6 +735,10 @@ class RegexpInsensitiveOperatorTest(shared_test_lib.BaseTestCase):
 
         with self.assertRaises(ValueError):
             filters.RegexpInsensitive(arguments=["first", "["])
+
+        # Non-string regexp operand must raise ValueError instead of TypeError.
+        with self.assertRaises(ValueError):
+            filters.Regexp(arguments=["first", 1.5])
 
     def testCompareValue(self):
         """Tests the _CompareValue function."""
