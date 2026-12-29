@@ -44,9 +44,9 @@ class MsieWebCacheContainerEventData(events.EventData):
     Attributes:
       access_count (int): access count.
       access_time (dfdatetime.DateTimeValues): last access date and time.
-      cached_filename (str): name of the cached file.
-      cached_file_size (int): size of the cached file.
       cache_identifier (int): cache identifier.
+      cached_file_size (int): size of the cached file.
+      cached_filename (str): name of the cached file.
       container_identifier (int): container identifier.
       creation_time (dfdatetime.DateTimeValues): creation date and time.
       entry_identifier (int): entry identifier.
@@ -95,8 +95,8 @@ class MsieWebCacheCookieData(events.EventData):
       container_identifier (int): container identifier.
       cookie_hash (str): a similarity hash of the cookie contents
       cookie_name (str): name of the cookie
-      cookie_value_raw (str): raw value of cookie in hex
       cookie_value (str): value of the cookie encoded in ascii
+      cookie_value_raw (str): raw value of cookie in hex
       entry_identifier (int): entry identifier.
       expiration_time (dfdatetime.DateTimeValues): expiration date and time.
       flags (int): an representation of cookie flags
@@ -240,7 +240,7 @@ class MsieWebCacheESEDBPlugin(
           dfdatetime.DateTimeValues: date and time or None if not set.
         """
         filetime = record_values.get(value_name)
-        if not filetime:
+        if not isinstance(filetime, int) or isinstance(filetime, bool) or not filetime:
             return None
 
         # TODO: add support for filetime == 1 and other edge cases.
@@ -290,8 +290,10 @@ class MsieWebCacheESEDBPlugin(
                 or container_name.startswith("MSHist")
             ):
                 url = record_values.get("Url", "")
-                # Ignore a URL that start with a binary value.
-                if ord(url[0]) < 0x20 or ord(url[0]) == 0x7F:
+                # Ignore a URL that starts with a binary value or is non-string.
+                if not isinstance(url, str) or (
+                    url and (ord(url[0]) < 0x20 or ord(url[0]) == 0x7F)
+                ):
                     url = None
 
                 request_headers = record_values.get("RequestHeaders")
@@ -347,7 +349,7 @@ class MsieWebCacheESEDBPlugin(
         Returns:
           str: the decoded binary string or None if not available.
         """
-        if raw_cookie is not None:
+        if isinstance(raw_cookie, bytes):
             try:
                 string_value = raw_cookie.decode("utf-8")
                 return string_value.rstrip("\x00")
@@ -367,7 +369,7 @@ class MsieWebCacheESEDBPlugin(
           str: the hexadecimal formatted binary string or None if not available.
         """
         cookie_hash = record_values.get(value_name)
-        if cookie_hash is not None:
+        if isinstance(cookie_hash, bytes):
             return cookie_hash.hex()
         return None
 
@@ -470,7 +472,13 @@ class MsieWebCacheESEDBPlugin(
             container_identifier = record_values.get("ContainerId")
             container_name = record_values.get("Name")
 
-            if not container_identifier or not container_name:
+            if (
+                not isinstance(container_identifier, int)
+                or isinstance(container_identifier, bool)
+                or not container_identifier
+                or not isinstance(container_name, str)
+                or not container_name
+            ):
                 continue
 
             if container_name in self._IGNORED_CONTAINER_NAMES:
