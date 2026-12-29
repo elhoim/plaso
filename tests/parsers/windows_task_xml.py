@@ -191,10 +191,12 @@ class WindowsTaskXMLParserTest(test_lib.ParserTestCase):
     def testParseOversizedNumber(self):
         """Tests the Parse function with oversized numbers in dates."""
         number = b"1" * 5000
-        for date_time_string in (
-            number + b"-01-01T00:00:00",
-            b"2026-01-01T00:00:00." + number,
-            b"2026-01-01T00:00:00+" + number,
+        # Note that dfDateTime ignores the digits of a fraction of second it does not
+        # support.
+        for date_time_string, expected_number_of_warnings in (
+            (number + b"-01-01T00:00:00", 1),
+            (b"2026-01-01T00:00:00." + number, 0),
+            (b"2026-01-01T00:00:00+" + number, 1),
         ):
             storage_writer = self._ParseData(
                 self._TASK_START_TAG
@@ -213,7 +215,7 @@ class WindowsTaskXMLParserTest(test_lib.ParserTestCase):
             number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
                 "extraction_warning"
             )
-            self.assertEqual(number_of_warnings, 1)
+            self.assertEqual(number_of_warnings, expected_number_of_warnings)
 
     def testParseWrongFormat(self):
         """Tests the Parse function with other XML files."""
