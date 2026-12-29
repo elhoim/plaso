@@ -1,6 +1,7 @@
 """Dynamic selected delimiter separated values output module."""
 
 import datetime
+
 import pytz
 
 from plaso.output import formatting_helper

@@ -2,6 +2,7 @@
 
 import glob
 import os
+
 import pytz
 
 from plaso.engine import path_helper
@@ -30,8 +31,6 @@ class OutputMediator:
 
     # Maximum number of display names of path specifications to cache.
     _MAXIMUM_CACHED_DISPLAY_NAMES = 1024
-
-    _WINEVT_RC_DATABASE = "winevt-rc.db"
 
     def __init__(
         self,
@@ -69,6 +68,8 @@ class OutputMediator:
         self._time_zone = None
         self._use_fallback_hostname = use_fallback_hostname
         self._username_by_identifier = {}
+        self._winevt_resources_helper = None
+        self._winevt_resources_helper_lcid = None
 
         self.data_location = data_location
         self.use_fallback_path_spec = use_fallback_path_spec
@@ -135,7 +136,7 @@ class OutputMediator:
           UserAccountArtifact: user account or None if not available.
         """
         # TODO: get username related to the source.
-        filter_expression = f'identifier == "{user_identifier:s}"'
+        filter_expression = f"identifier == {user_identifier!r}"
 
         user_accounts = list(
             self._storage_reader.GetAttributeContainers(
@@ -146,6 +147,13 @@ class OutputMediator:
             return None
 
         return user_accounts[0]
+
+    def Close(self):
+        """Closes any open resources held by the output mediator."""
+        if self._winevt_resources_helper:
+            self._winevt_resources_helper.Close()
+            self._winevt_resources_helper = None
+            self._winevt_resources_helper_lcid = None
 
     def GetDisplayNameForPathSpec(self, path_spec):
         """Retrieves the display name for a path specification.
@@ -406,9 +414,19 @@ class OutputMediator:
         if not lcid:
             lcid = self._DEFAULT_LCID
 
-        return winevt_rc.WinevtResourcesHelper(
-            self._storage_reader, self.data_location, lcid
-        )
+        if (
+            self._winevt_resources_helper is None
+            or self._winevt_resources_helper_lcid != lcid
+        ):
+            if self._winevt_resources_helper:
+                self._winevt_resources_helper.Close()
+
+            self._winevt_resources_helper = winevt_rc.WinevtResourcesHelper(
+                self._storage_reader, self.data_location, lcid
+            )
+            self._winevt_resources_helper_lcid = lcid
+
+        return self._winevt_resources_helper
 
     def ReadMessageFormattersFromDirectory(self, path):
         """Reads message formatters from a directory.
