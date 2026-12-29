@@ -1089,7 +1089,9 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
                         test_file_path
                     )
                 )
-                storage_reader.SUPPORTS_EVENT_SELECTION = supports_event_selection
+                setattr(
+                    storage_reader, "SUPPORTS_EVENT_SELECTION", supports_event_selection
+                )
 
                 output_module = dynamic.DynamicOutputModule()
                 output_module._file_object = io.StringIO()
