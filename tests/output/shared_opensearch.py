@@ -474,10 +474,8 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
 
         # Fatal connection and authentication errors raise RuntimeError instead
         # of silently dropping batches.
-        output_module._client.bulk_error = (
-            opensearchpy.exceptions.ConnectionError(
-                "N/A", "connection lost", Exception("lost")
-            )
+        output_module._client.bulk_error = opensearchpy.exceptions.ConnectionError(
+            "N/A", "connection lost", Exception("lost")
         )
         output_module._event_documents = [{"index": {"_index": "test"}}, {}]
         output_module._number_of_buffered_events = 1

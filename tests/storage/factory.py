@@ -6,9 +6,11 @@ import unittest
 
 try:
     import redis
+    from plaso.storage.redis import reader as redis_reader
     from plaso.storage.redis import writer as redis_writer
 except ModuleNotFoundError:
     redis = None
+    redis_reader = None
     redis_writer = None
 
 from plaso.containers import sessions
@@ -59,13 +61,11 @@ class StorageFactoryTest(test_lib.StorageTestCase):
         )
         self.assertIsInstance(storage_writer, sqlite_writer.SQLiteStorageWriter)
 
-        if factory.redis_writer is not None:
+        if redis_writer is not None:
             storage_writer = factory.StorageFactory.CreateStorageWriter(
                 definitions.STORAGE_FORMAT_REDIS
             )
-            self.assertIsInstance(
-                storage_writer, factory.redis_writer.RedisStorageWriter
-            )
+            self.assertIsInstance(storage_writer, redis_writer.RedisStorageWriter)
 
         storage_writer = factory.StorageFactory.CreateStorageWriter("bogus")
         self.assertIsNone(storage_writer)
@@ -102,7 +102,7 @@ class StorageFactoryTest(test_lib.StorageTestCase):
             self.assertIsInstance(storage_reader, sqlite_reader.SQLiteStorageReader)
             storage_reader.Close()
 
-        if factory.redis_reader is not None and redis is not None:
+        if redis_reader is not None and redis is not None:
             fake_redis_client = redis_test_lib.FakeRedisClient()
             original_from_url = redis.from_url
             redis.from_url = lambda *unused_args, **unused_kwargs: fake_redis_client
@@ -110,9 +110,7 @@ class StorageFactoryTest(test_lib.StorageTestCase):
                 storage_reader = factory.StorageFactory.CreateTaskStorageReader(
                     definitions.STORAGE_FORMAT_REDIS, task, None
                 )
-                self.assertIsInstance(
-                    storage_reader, factory.redis_reader.RedisStorageReader
-                )
+                self.assertIsInstance(storage_reader, redis_reader.RedisStorageReader)
                 storage_reader.Close()
             finally:
                 redis.from_url = original_from_url
@@ -129,42 +127,14 @@ class StorageFactoryTest(test_lib.StorageTestCase):
         )
         self.assertIsInstance(storage_writer, sqlite_writer.SQLiteStorageWriter)
 
-        if factory.redis_writer is not None:
+        if redis_writer is not None:
             storage_writer = factory.StorageFactory.CreateTaskStorageWriter(
                 definitions.STORAGE_FORMAT_REDIS
             )
-            self.assertIsInstance(
-                storage_writer, factory.redis_writer.RedisStorageWriter
-            )
+            self.assertIsInstance(storage_writer, redis_writer.RedisStorageWriter)
 
         storage_writer = factory.StorageFactory.CreateTaskStorageWriter("bogus")
         self.assertIsNone(storage_writer)
-
-    def testCreateStorageWriter(self):
-        """Test the CreateStorageWriter function."""
-        storage_writer = factory.StorageFactory.CreateStorageWriter(
-            definitions.STORAGE_FORMAT_SQLITE
-        )
-        self.assertIsInstance(storage_writer, sqlite_writer.SQLiteStorageWriter)
-
-        storage_writer = factory.StorageFactory.CreateStorageWriter("bogus")
-        self.assertIsNone(storage_writer)
-
-    @unittest.skipIf(redis_writer is None, "missing redis support")
-    def testCreateStorageWriterWithRedis(self):
-        """Test the CreateStorageWriter function with the Redis storage format."""
-        storage_writer = factory.StorageFactory.CreateStorageWriter(
-            definitions.STORAGE_FORMAT_REDIS
-        )
-        self.assertIsInstance(storage_writer, redis_writer.RedisStorageWriter)
-
-    @unittest.skipIf(redis_writer is None, "missing redis support")
-    def testCreateTaskStorageWriterWithRedis(self):
-        """Test the CreateTaskStorageWriter function with the Redis storage format."""
-        storage_writer = factory.StorageFactory.CreateTaskStorageWriter(
-            definitions.STORAGE_FORMAT_REDIS
-        )
-        self.assertIsInstance(storage_writer, redis_writer.RedisStorageWriter)
 
 
 if __name__ == "__main__":
