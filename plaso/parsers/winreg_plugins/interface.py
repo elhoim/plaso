@@ -23,7 +23,7 @@ class BaseWindowsRegistryKeyFilter:
 
     @property
     def value_names(self):
-        """Set[str]: names of values a key must have to match the filter."""
+        """set[str]: lower case names of values a key must have to match."""
         return frozenset()
 
     # pylint: disable=redundant-returns-doc
@@ -196,7 +196,7 @@ class WindowsRegistryKeyWithValuesFilter(BaseWindowsRegistryKeyFilter):
 
     @property
     def value_names(self):
-        """Set[str]: names of values a key must have to match the filter."""
+        """set[str]: lower case names of values a key must have to match."""
         return self._value_names
 
     def Match(self, registry_key):

@@ -13,12 +13,11 @@ from artifacts import registry as artifacts_registry
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver as path_spec_resolver
+from dfwinreg import definitions as dfwinreg_definitions
 from dfwinreg import errors as dfwinreg_errors
+from dfwinreg import fake as dfwinreg_fake
 from dfwinreg import regf as dfwinreg_regf
 from dfwinreg import registry as dfwinreg_registry
-
-from dfwinreg import definitions as dfwinreg_definitions
-from dfwinreg import fake as dfwinreg_fake
 
 from plaso.containers import events
 from plaso.engine import artifact_filters
@@ -117,13 +116,13 @@ class WinRegistryParserTest(test_lib.ParserTestCase):
         parser.EnablePlugins(["windows_services"])
         plugin = parser._plugins_per_name["windows_services"]
 
-        value_names = frozenset(["ErrorControl", "Start", "Type"])
+        value_names = frozenset(["errorcontrol", "start", "type"])
         registry_key = self._CreateTestKey("\\System\\Test", value_names)
         self.assertTrue(
             parser._CanProcessKeyWithPlugin(registry_key, plugin, value_names)
         )
 
-        value_names = frozenset(["Start"])
+        value_names = frozenset(["start"])
         registry_key = self._CreateTestKey("\\System\\Test", value_names)
         self.assertFalse(
             parser._CanProcessKeyWithPlugin(registry_key, plugin, value_names)
@@ -170,7 +169,7 @@ class WinRegistryParserTest(test_lib.ParserTestCase):
         plugin_name = self._GetMatchingPluginName(parser, registry_key)
         self.assertEqual(plugin_name, "windows_services")
 
-        registry_key = self._CreateTestKey("\\Software\\Test", ["a", "MRUList"])
+        registry_key = self._CreateTestKey("\\Software\\Test", ["A", "mrulist"])
         plugin_name = self._GetMatchingPluginName(parser, registry_key)
         self.assertEqual(plugin_name, "mrulist_string")
 
@@ -419,7 +418,9 @@ class WinRegistryParserTest(test_lib.ParserTestCase):
         )
         plugin_stub = types.SimpleNamespace(FILTERS=[path_filter_obj])
         self.assertFalse(
-            parser._CanProcessKeyWithPlugin(types.SimpleNamespace(), plugin_stub)
+            parser._CanProcessKeyWithPlugin(
+                types.SimpleNamespace(), plugin_stub, frozenset()
+            )
         )
         self.assertEqual(match_calls, [])
 

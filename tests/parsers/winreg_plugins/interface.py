@@ -198,7 +198,7 @@ class WindowsRegistryKeyWithValuesFilterTest(test_lib.RegistryPluginTestCase):
         """Tests the value_names property."""
         test_filter = interface.WindowsRegistryKeyWithValuesFilter(["a", "MRUList"])
 
-        self.assertEqual(test_filter.value_names, frozenset(["a", "MRUList"]))
+        self.assertEqual(test_filter.value_names, frozenset(["a", "mrulist"]))
 
     def testMatch(self):
         """Tests the Match function."""

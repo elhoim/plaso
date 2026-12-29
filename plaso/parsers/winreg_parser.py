@@ -46,7 +46,7 @@ class WinRegistryParser(interface.FileObjectParser):
         Args:
           registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
           plugin (WindowsRegistryPlugin): Windows Registry plugin.
-          value_names (frozenset[str]): names of the values in the key.
+          value_names (frozenset[str]): lower case names of the values in the key.
 
         Returns:
           bool: True if the Registry key can be processed with the plugin.
@@ -179,7 +179,9 @@ class WinRegistryParser(interface.FileObjectParser):
         if not matching_plugin and self._plugins_without_key_paths:
             # Enumerate the values once instead of once per filter.
             value_names = frozenset(
-                [registry_value.name for registry_value in registry_key.GetValues()]
+                registry_value.name.lower()
+                for registry_value in registry_key.GetValues()
+                if registry_value.name is not None
             )
             for plugin in self._plugins_without_key_paths:
                 profiling_name = "/".join([self.NAME, plugin.NAME])
