@@ -611,7 +611,7 @@ class WinevtResourcesHelper:
                     self._GetMessageStringsOfMessageTable(
                         storage_reader,
                         "windows_eventlog_message_string",
-                        message_table_identifier.CopyToString(),
+                        message_table_identifier,
                         message_identifier,
                     )
                 )
