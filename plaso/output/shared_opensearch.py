@@ -2,6 +2,7 @@
 
 import importlib.util
 import logging
+import math
 import os
 
 from acstore.containers import interface as containers_interface
@@ -9,7 +10,7 @@ from acstore.containers import interface as containers_interface
 from dfdatetime import interface as dfdatetime_interface
 from dfdatetime import posix_time as dfdatetime_posix_time
 
-from dfvfs.serializer.json_serializer import JsonPathSpecSerializer
+from dfvfs.serializer import json_serializer
 
 from plaso.lib import errors
 from plaso.output import formatting_helper
@@ -35,6 +36,7 @@ class SharedOpenSearchFieldFormattingHelper(formatting_helper.FieldFormattingHel
         "display_name": "_FormatDisplayName",
         "inode": "_FormatInode",
         "message": "_FormatMessage",
+        "parser": "_FormatParser",
         "source_long": "_FormatSource",
         "source_short": "_FormatSourceShort",
         "tag": "_FormatTag",
@@ -63,7 +65,10 @@ class SharedOpenSearchFieldFormattingHelper(formatting_helper.FieldFormattingHel
         date_time = dfdatetime_posix_time.PosixTimeInMicroseconds(
             timestamp=event.timestamp
         )
-        return date_time.CopyToDateTimeStringISO8601()
+        return (
+            date_time.CopyToDateTimeStringISO8601()
+            or "0000-00-00T00:00:00.000000+00:00"
+        )
 
     def _FormatTag(self, output_mediator, event_tag):
         """Formats an event tag field.
@@ -169,14 +174,18 @@ class SharedOpenSearchFieldFormattingHelper(formatting_helper.FieldFormattingHel
         Returns:
           object: value of the field or None if not set.
         """
-        callback_name = self._FIELD_FORMAT_CALLBACKS.get(field_name)
-        if callback_name == "_FormatTag":
+        if field_name in self._event_tag_field_names:
             return self._FormatTag(output_mediator, event_tag)
 
-        callback_function = None
-        if callback_name:
-            callback_function = getattr(self, callback_name, None)
+        field_values = None
+        if field_name in self._event_data_field_names:
+            field_values = self._formatted_field_values_cache.GetFieldValues(
+                output_mediator, event_data
+            )
+            if field_values is not None and field_name in field_values:
+                return field_values[field_name]
 
+        callback_function = self._callback_functions.get(field_name)
         if callback_function:
             output_value = callback_function(
                 output_mediator, event, event_data, event_data_stream
@@ -185,6 +194,9 @@ class SharedOpenSearchFieldFormattingHelper(formatting_helper.FieldFormattingHel
             output_value = getattr(event_data_stream, field_name, None)
         else:
             output_value = getattr(event_data, field_name, None)
+
+        if field_values is not None:
+            field_values[field_name] = output_value
 
         return output_value
 
@@ -277,24 +289,30 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
         import opensearchpy
 
         try:
-            # Try opensearch-py >= 2.5.0 calling convention.
-            index_exists = self._client.indices.exists(index=index_name)
-        except TypeError:
-            # pylint: disable=missing-kwoa,too-many-function-args
-            index_exists = self._client.indices.exists(index_name)
+            try:
+                # Try opensearch-py >= 2.5.0 calling convention.
+                index_exists = self._client.indices.exists(index=index_name)
+            except TypeError:
+                # pylint: disable=missing-kwoa,too-many-function-args
+                index_exists = self._client.indices.exists(index_name)
 
-        try:
             if not index_exists:
                 self._client.indices.create(
                     body={"mappings": mappings}, index=index_name
                 )
-        except opensearchpy.exceptions.ConnectionError as exception:
+        except opensearchpy.exceptions.OpenSearchException as exception:
             raise RuntimeError(
                 f"Unable to create OpenSearch index with error: {exception!s}"
             )
 
     def _FlushEvents(self):
         """Inserts the buffered event documents into OpenSearch."""
+        if not self._client or not self._event_documents:
+            self._event_documents = []
+            self._number_of_buffered_events = 0
+            return
+
+        inserted = False
         import opensearchpy
 
         try:
@@ -305,6 +323,7 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
                 "request_timeout": self._DEFAULT_REQUEST_TIMEOUT,
             }
             response = self._client.bulk(**bulk_arguments)
+            inserted = True
 
             # The bulk response indicates documents that could not be inserted,
             # for example due to a mapping conflict, per item.
@@ -319,23 +338,35 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
                 if item_errors:
                     first_error = item_errors[0]
                     if isinstance(first_error, dict):
-                        first_error = (
-                            f"{first_error.get('type', None)!s}: "
-                            f"{first_error.get('reason', None)!s}"
-                        )
+                        error_type = first_error.get("type", None)
+                        error_reason = first_error.get("reason", None)
+                        first_error = f"{error_type!s}: {error_reason!s}"
+                    number_of_errors = len(item_errors)
                     logger.warning(
-                        f"Unable to insert {len(item_errors):d} of "
+                        f"Unable to insert {number_of_errors:d} of "
                         f"{self._number_of_buffered_events:d} events into OpenSearch "
                         f"with first error: {first_error!s}"
                     )
+
+        except (
+            opensearchpy.exceptions.AuthenticationException,
+            opensearchpy.exceptions.AuthorizationException,
+            opensearchpy.exceptions.ConnectionError,
+        ) as exception:
+            self._event_documents = []
+            self._number_of_buffered_events = 0
+            raise RuntimeError(
+                f"Unable to bulk insert into OpenSearch with error: {exception!s}"
+            )
 
         except (ValueError, opensearchpy.exceptions.OpenSearchException) as exception:
             # Ignore problematic events
             logger.warning(f"Unable to bulk insert with error: {exception!s}")
 
-        logger.debug(
-            f"Inserted {self._number_of_buffered_events:d} events into OpenSearch"
-        )
+        if inserted:
+            logger.debug(
+                f"Inserted {self._number_of_buffered_events:d} events into OpenSearch"
+            )
         self._event_documents = []
         self._number_of_buffered_events = 0
 
@@ -350,13 +381,38 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
         Returns:
           object: sanitized value of the field.
         """
-        # Some parsers have written bytes values to storage.
-        if isinstance(field, bytes):
+        # Some parsers have written bytes values (including inside lists,
+        # tuples, or dicts) to storage.
+        if isinstance(field, (bytes, bytearray)):
             logger.warning(
                 f"Found bytes value for attribute '{attribute_name:s}' for data type: "
                 f"{data_type!s}. Unsupported UTF-8 code points are escaped."
             )
-            field = field.decode("utf-8", "backslashreplace")
+            return bytes(field).decode("utf-8", "backslashreplace")
+
+        if isinstance(field, float) and not math.isfinite(field):
+            return str(field)
+
+        if isinstance(field, list):
+            return [
+                self._SanitizeField(data_type, attribute_name, item) for item in field
+            ]
+
+        if isinstance(field, tuple):
+            return tuple(
+                self._SanitizeField(data_type, attribute_name, item) for item in field
+            )
+
+        if isinstance(field, set):
+            return [
+                self._SanitizeField(data_type, attribute_name, item) for item in field
+            ]
+
+        if isinstance(field, dict):
+            return {
+                str(key): self._SanitizeField(data_type, attribute_name, value)
+                for key, value in field.items()
+            }
 
         return field
 
@@ -365,9 +421,14 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
 
         Inserts any remaining buffered event documents.
         """
-        self._FlushEvents()
-
-        self._client = None
+        try:
+            self._FlushEvents()
+        finally:
+            if self._client:
+                close_method = getattr(self._client, "close", None)
+                if callable(close_method):
+                    close_method()
+                self._client = None
 
     def GetFieldValues(
         self, output_mediator, event, event_data, event_data_stream, event_tag
@@ -430,8 +491,10 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
         for attribute_name, attribute_value in event_values.items():
             if attribute_name == "path_spec":
                 try:
-                    field_value = JsonPathSpecSerializer.WriteSerialized(
-                        attribute_value
+                    field_value = (
+                        json_serializer.JsonPathSpecSerializer.WriteSerialized(
+                            attribute_value
+                        )
                     )
                 except TypeError:
                     continue
@@ -452,8 +515,9 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
             if field_value is None:
                 field_value = "-"
 
+            data_type = getattr(event_data, "data_type", None)
             field_values[attribute_name] = self._SanitizeField(
-                event_data.data_type, attribute_name, field_value
+                data_type, attribute_name, field_value
             )
 
         return field_values
@@ -569,4 +633,4 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
           url_prefix (str): URL prefix.
         """
         self._url_prefix = url_prefix
-        logger.debug("OpenSearch URL prefix: {0!s}")
+        logger.debug(f"OpenSearch URL prefix: {url_prefix!s}")
