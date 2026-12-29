@@ -432,6 +432,12 @@ class GenericBinaryOperator(BinaryOperator):
         self._event_data_stream = None
         self._event_data_stream_attribute_names = frozenset()
 
+        if self.left_operand in self._UNSUPPORTED_ATTRIBUTE_NAMES:
+            logger.warning(
+                f"Expansion of {self.left_operand:s} in event filter no longer "
+                f"supported"
+            )
+
     @abc.abstractmethod
     def _CompareValue(self, event_value, filter_value):
         """Compares two values with the operator.
@@ -500,12 +506,6 @@ class GenericBinaryOperator(BinaryOperator):
         Returns:
           object: attribute value or None if not available.
         """
-        if attribute_name in self._UNSUPPORTED_ATTRIBUTE_NAMES:
-            logger.warning(
-                f"Expansion of {attribute_name:s} in event filter no longer "
-                f"supported"
-            )
-
         if attribute_name in self._EVENT_ATTRIBUTE_NAMES:
             attribute_value = getattr(event, attribute_name, None)
             if attribute_value is not None:
@@ -695,6 +695,44 @@ class NotEqualsOperator(GenericBinaryOperator):
         """
         return event_value != filter_value
 
+    def CanMatch(self, data_type, serialized_data=None):
+        """Determines if events of specific event data can match the filter.
+
+        Args:
+          data_type (str): event data type.
+          serialized_data (Optional[bytes]): JSON serialized event data or None if
+              only the event data type should be checked.
+
+        Returns:
+          bool: False if no event of the event data matches the filter, True if
+              an event could match.
+        """
+        if self.left_operand == "data_type":
+            return super().CanMatch(data_type, serialized_data)
+
+        # Note that this operator matches event data without the attribute.
+        return True
+
+    def Matches(self, event, event_data, event_data_stream, event_tag):
+        """Determines if the event, data and tag match the filter.
+
+        Args:
+          event (EventObject): event to compare against the filter.
+          event_data (EventData): event data to compare against the filter.
+          event_data_stream (EventDataStream): event data stream.
+          event_tag (EventTag): event tag to compare against the filter.
+
+        Returns:
+          bool: True if the event, data and tag match the filter, False otherwise.
+        """
+        value = self._GetValue(
+            self.left_operand, event, event_data, event_data_stream, event_tag
+        )
+
+        if value is None or self._CompareValue(value, self.right_operand):
+            return self._bool_value
+        return not self._bool_value
+
 
 class LessThanOperator(GenericBinaryOperator):
     """Less than (<) operator."""
@@ -711,7 +749,10 @@ class LessThanOperator(GenericBinaryOperator):
         Returns:
           bool: True if the event value is less than the second, False otherwise.
         """
-        return event_value < filter_value
+        try:
+            return event_value < filter_value
+        except TypeError:
+            return False
 
 
 class LessEqualOperator(GenericBinaryOperator):
@@ -730,7 +771,10 @@ class LessEqualOperator(GenericBinaryOperator):
           bool: True if the event value is than or equals the second, False
               otherwise.
         """
-        return event_value <= filter_value
+        try:
+            return event_value <= filter_value
+        except TypeError:
+            return False
 
 
 class GreaterThanOperator(GenericBinaryOperator):
@@ -748,7 +792,10 @@ class GreaterThanOperator(GenericBinaryOperator):
         Returns:
           bool: True if the event value is greater than the second, False otherwise.
         """
-        return event_value > filter_value
+        try:
+            return event_value > filter_value
+        except TypeError:
+            return False
 
 
 class GreaterEqualOperator(GenericBinaryOperator):
@@ -767,7 +814,10 @@ class GreaterEqualOperator(GenericBinaryOperator):
           bool: True if the event value is greater than or equals the second, False
               otherwise.
         """
-        return event_value >= filter_value
+        try:
+            return event_value >= filter_value
+        except TypeError:
+            return False
 
 
 class Contains(GenericBinaryOperator):
@@ -819,6 +869,13 @@ class Contains(GenericBinaryOperator):
             if isinstance(event_value, str):
                 return filter_value.lower() in event_value.lower()
 
+            if isinstance(event_value, (list, tuple)) and isinstance(filter_value, str):
+                filter_value_lower = filter_value.lower()
+                return any(
+                    isinstance(value, str) and filter_value_lower in value.lower()
+                    for value in event_value
+                )
+
             return filter_value in event_value
         except (AttributeError, TypeError):
             return False
@@ -857,8 +914,11 @@ class InSet(GenericBinaryOperator):
         Returns:
           bool: True if the event value is part of the second, False otherwise.
         """
-        if event_value in filter_value:
-            return True
+        try:
+            if event_value in filter_value:
+                return True
+        except TypeError:
+            pass
 
         # event_value might be an iterable
         # first we need to skip strings or we'll do silly things
@@ -866,10 +926,12 @@ class InSet(GenericBinaryOperator):
             return False
 
         try:
+            has_values = False
             for value in event_value:
+                has_values = True
                 if value not in filter_value:
                     return False
-            return True
+            return has_values
         except TypeError:
             return False
 
@@ -902,7 +964,7 @@ class Regexp(GenericBinaryOperator):
         try:
             expression = self._CopyValueToString(self.right_operand)
             compiled_re = re.compile(expression, re.DOTALL)
-        except re.error:
+        except (re.error, TypeError):
             raise ValueError(
                 f'Regular expression "{self.right_operand!s}" is malformed.'
             )
