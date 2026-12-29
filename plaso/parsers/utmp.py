@@ -24,8 +24,8 @@ class UtmpEventData(events.EventData):
       offset (int): offset of the utmp record relative to the start of the file, from
            which the event data was extracted.
       pid (int): process identifier (PID).
-      terminal_identifier (int): inittab identifier.
       terminal (str): type of terminal.
+      terminal_identifier (int): inittab identifier.
       username (str): user name.
       written_time (dfdatetime.DateTimeValues): entry written date and time.
     """
@@ -60,9 +60,9 @@ class UtmpParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
     _SUPPORTED_TYPES = frozenset(range(0, 10))
 
     # A libc6 utmp record is a fixed-size structure. It is 384 bytes on 32-bit platforms
-    # and on 64-bit platforms with 32-bit time compatibility (e.g. x86-64), and 400
-    # bytes on 64-bit platforms without it (e.g. aarch64), where the session and timeval
-    # fields are 64-bit.
+    # and on 64-bit platforms with 32-bit time compatibility (for example x86-64), and
+    # 400 bytes on 64-bit platforms without it (for example aarch64), where the session
+    # and timeval fields are 64-bit.
     _ENTRY_SIZE_32BIT = 384
     _ENTRY_SIZE_64BIT = 400
 
@@ -245,7 +245,7 @@ class UtmpParser(interface.FileObjectParser, dtfabric_helper.DtFabricHelper):
         """Determines the record layout of a utmp file.
 
         The record layout is one of the 32-bit little-endian (384-byte),
-        64-bit little-endian (400-byte) or 64-bit big-endian (400-byte, e.g.
+        64-bit little-endian (400-byte) or 64-bit big-endian (400-byte, such as
         s390x) layouts. They are told apart by reading the first records with
         each: a record read with the wrong layout misaligns, or reads its
         integers in the wrong byte order, and violates the record invariants. A
