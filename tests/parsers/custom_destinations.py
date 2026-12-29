@@ -2,19 +2,18 @@
 """Tests for the .customDestinations-ms file parser."""
 
 import contextlib
+import os
 import struct
 import types
-import os
 import unittest
 
 from dfvfs.helpers import fake_file_system_builder
+from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.lib import errors as dfvfs_errors
+from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver
 
 from plaso.lib import errors
-from dfvfs.lib import definitions as dfvfs_definitions
-from dfvfs.path import factory as path_spec_factory
-
 from plaso.parsers import custom_destinations
 
 from tests import test_lib as shared_test_lib
@@ -510,14 +509,15 @@ class CustomDestinationsParserTest(test_lib.ParserTestCase):
         # file header (76) and the size of the link target identifier list (2).
         lnk_file_data = b"".join([lnk_file_data[:78], b"\xff\xff", lnk_file_data[80:]])
 
-        # The corrupt entry should not affect the other recoverable entries.
+        # The corrupt entry should not affect the other recoverable entries. Note that
+        # the values of the corrupt entry other than the shell items are recovered.
         storage_writer = self._ParseData(file_data + lnk_file_data + file_data[12:])
 
         recovered = [
             event_data._recovered
             for event_data in storage_writer.GetAttributeContainers("event_data")
         ]
-        self.assertEqual(recovered, [False] * 9 + [True] * 9)
+        self.assertEqual(recovered, [False] * 9 + [True] * 11)
 
         number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
             "extraction_warning"
