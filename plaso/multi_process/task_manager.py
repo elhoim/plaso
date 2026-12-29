@@ -8,9 +8,9 @@ import time
 from dfvfs.lib import definitions as dfvfs_definitions
 
 from plaso.containers import tasks
-from plaso.lib import definitions
 from plaso.engine import processing_status
 from plaso.engine import profilers
+from plaso.lib import definitions
 from plaso.multi_process import logger
 
 
@@ -80,7 +80,7 @@ class _PendingMergeTaskHeap:
           ValueError: if the size of the storage file is not set in the task.
         """
         storage_file_size = getattr(task, "storage_file_size", None)
-        if not storage_file_size:
+        if storage_file_size is None:
             raise ValueError("Task storage file size not set.")
 
         # Prioritize directories over files and other types of file entries to try
@@ -509,18 +509,17 @@ class TaskManager:
           Task: the next task to merge or None if there is no task pending merge or
               with a higher priority.
         """
-        next_task = self._tasks_pending_merge.PeekTask()
-        if not next_task:
-            return None
-
-        if current_task and next_task.merge_priority > current_task.merge_priority:
-            return None
-
         with self._lock:
-            next_task = self._tasks_pending_merge.PopTask()
+            next_task = self._tasks_pending_merge.PeekTask()
+            if not next_task:
+                return None
 
-        self._tasks_merging[next_task.identifier] = next_task
-        return next_task
+            if current_task and next_task.merge_priority >= current_task.merge_priority:
+                return None
+
+            next_task = self._tasks_pending_merge.PopTask()
+            self._tasks_merging[next_task.identifier] = next_task
+            return next_task
 
     def HasPendingTasks(self):
         """Determines if there are tasks running or in need of retrying.
