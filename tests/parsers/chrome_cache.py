@@ -150,7 +150,6 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
                 parser_mediator, self._CreateFileObject("index", bad_index_version)
             )
 
-        # Error while mapping cache address in _ParseIndexTable.
         data_parser = chrome_cache.ChromeCacheDataBlockFileParser()
 
         # Truncated data block header.
