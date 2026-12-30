@@ -133,7 +133,9 @@ class WinLnkParser(interface.FileObjectParser):
         )
         return format_specification
 
-    def _ParseDistributedTrackingIdentifier(self, parser_mediator, uuid_string, origin):
+    def _ParseDistributedTrackingIdentifier(
+        self, parser_mediator, uuid_string, origin, recovered=False
+    ):
         """Extracts data from a Distributed Tracking identifier.
 
         Args:
@@ -141,6 +143,7 @@ class WinLnkParser(interface.FileObjectParser):
               other components, such as storage and dfVFS.
           uuid_string (str): UUID string of the Distributed Tracking identifier.
           origin (str): origin of the event (event source).
+          recovered (Optional[bool]): True if the identifier was recovered.
         """
         uuid_object = uuid.UUID(uuid_string)
 
@@ -150,7 +153,7 @@ class WinLnkParser(interface.FileObjectParser):
                     uuid_object, origin
                 )
             )
-            parser_mediator.ProduceEventData(event_data)
+            parser_mediator.ProduceEventData(event_data, recovered=recovered)
 
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a Windows Shortcut (LNK) file-like object.
@@ -163,7 +166,9 @@ class WinLnkParser(interface.FileObjectParser):
         display_name = parser_mediator.GetDisplayName()
         self.ParseFileLNKFile(parser_mediator, file_object, display_name)
 
-    def ParseFileLNKFile(self, parser_mediator, file_object, display_name):
+    def ParseFileLNKFile(
+        self, parser_mediator, file_object, display_name, recovered=False
+    ):
         """Parses a Windows Shortcut (LNK) file-like object.
 
         Args:
@@ -171,6 +176,7 @@ class WinLnkParser(interface.FileObjectParser):
               other components, such as storage and dfVFS.
           file_object (dfvfs.FileIO): file-like object.
           display_name (str): display name.
+          recovered (Optional[bool]): True if the LNK file was recovered.
         """
         code_page = parser_mediator.GetCodePage()
 
@@ -181,7 +187,7 @@ class WinLnkParser(interface.FileObjectParser):
             lnk_file.open_file_object(file_object)
         except OSError as exception:
             parser_mediator.ProduceWarning(
-                f"unable to open file with error: {exception!s}"
+                f"unable to open file with error: {exception!s}", recovered=recovered
             )
             return
 
@@ -198,11 +204,13 @@ class WinLnkParser(interface.FileObjectParser):
                         parser_mediator,
                         link_target_data,
                         codepage=code_page,
+                        recovered=recovered,
                     )
                     link_target = shell_items_parser.CopyToPath()
                 except OSError as exception:
                     parser_mediator.ProduceWarning(
-                        f"unable to parse shell items with error: {exception!s}."
+                        f"unable to parse shell items with error: {exception!s}.",
+                        recovered=recovered,
                     )
 
             access_time = lnk_file.get_file_access_time_as_integer()
@@ -252,17 +260,21 @@ class WinLnkParser(interface.FileObjectParser):
             event_data.working_directory = self._GetSanitizedPathString(
                 lnk_file.working_directory
             )
-            parser_mediator.ProduceEventData(event_data)
+            parser_mediator.ProduceEventData(event_data, recovered=recovered)
 
             if lnk_file.droid_file_identifier:  # pylint: disable=using-constant-test
                 try:
                     self._ParseDistributedTrackingIdentifier(
-                        parser_mediator, lnk_file.droid_file_identifier, display_name
+                        parser_mediator,
+                        lnk_file.droid_file_identifier,
+                        display_name,
+                        recovered=recovered,
                     )
                 except (TypeError, ValueError) as exception:
                     parser_mediator.ProduceWarning(
                         f"unable to read droid file identifier with error: "
-                        f"{exception!s}."
+                        f"{exception!s}.",
+                        recovered=recovered,
                     )
 
             if (
@@ -275,11 +287,13 @@ class WinLnkParser(interface.FileObjectParser):
                         parser_mediator,
                         lnk_file.birth_droid_file_identifier,
                         display_name,
+                        recovered=recovered,
                     )
                 except (TypeError, ValueError) as exception:
                     parser_mediator.ProduceWarning(
                         f"unable to read birth droid file identifier with error: "
-                        f"{exception!s}."
+                        f"{exception!s}.",
+                        recovered=recovered,
                     )
 
         finally:
