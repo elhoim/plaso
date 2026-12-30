@@ -273,6 +273,7 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 * [Windows Explorer Programs Cache Registry data](https://winreg-kb.readthedocs.io/en/latest/sources/explorer-keys/Program-cache.html)
 * Windows Explorer typed paths and URLs Registry data
 * Windows Explorer typed URLs time Registry data
+* Windows Group Policy history Registry data
 * Windows last shutdown Registry data
 * Windows log-on Registry data
 * Windows network drives Registry data
