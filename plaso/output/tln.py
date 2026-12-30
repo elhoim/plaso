@@ -135,6 +135,8 @@ class _TLNFieldValues(collections.OrderedDict):
 class _SharedTLNOutputModule(shared_dsv.DSVOutputModule):
     """Shared functionality for TLN output modules."""
 
+    SUPPORTS_OUTPUT_BUFFER = True
+
     def _GetPrimarySortKey(self, field_values):
         """Retrieves the primary sort key for flushing the sorted strings heap.
 

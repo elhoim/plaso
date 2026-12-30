@@ -32,6 +32,12 @@ include the output options, such as ``--output-format`` and ``-w``.
 
 ## Options
 
+The number of worker processes set with ``--workers`` applies to both the
+extraction and the [formatting](Using-psort.md) of events. This is also the case
+for ``--single_process``, which formats the events in the main process. Note that
+``--worker_memory_limit`` and ``--worker_timeout`` only apply to the extraction
+worker processes and not to the processes that format events.
+
 Psteal purposefully supports only a limited subset of options from both
 [log2timeline](Using-log2timeline.md) and [psort](Using-psort.md) tools.
 

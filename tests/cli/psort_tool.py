@@ -107,6 +107,17 @@ class _FailingReader:
 class _InterruptingOutputEngine:
     """Output engine whose ExportEvents method raises KeyboardInterrupt."""
 
+    last_number_of_worker_processes = None
+
+    def __init__(self, number_of_worker_processes=0):
+        """Initializes an output engine.
+
+        Args:
+          number_of_worker_processes (Optional[int]): number of worker processes.
+        """
+        super().__init__()
+        type(self).last_number_of_worker_processes = number_of_worker_processes
+
     def SetStatusUpdateInterval(self, unused_interval):
         """Accepts status update interval."""
         return
@@ -209,6 +220,7 @@ class PsortToolTest(test_lib.CLIToolTestCase):
             _EXPECTED_PROCESSING_OPTIONS = f"""\
 usage: psort_test.py [--temporary_directory DIRECTORY]
                      [--worker_memory_limit SIZE] [--worker_timeout MINUTES]
+                     [--workers WORKERS]
 
 Test argument parser.
 
@@ -228,11 +240,19 @@ Test argument parser.
                         default timeout is 15.0 minutes. If a worker process
                         exceeds this timeout it is killed by the main
                         (foreman) process.
+  --workers WORKERS     Number of worker processes that format events. The
+                        default is the number of available system CPUs minus
+                        one, for the main (foreman) process, with a maximum of
+                        7. Use 1 to format events in the main process. Note
+                        that --worker_memory_limit and --worker_timeout only
+                        apply to analysis plugin processes and not to the
+                        processes that format events.
 """
         else:
             _EXPECTED_PROCESSING_OPTIONS = f"""\
 usage: psort_test.py [--temporary_directory DIRECTORY]
                      [--worker_memory_limit SIZE] [--worker_timeout MINUTES]
+                     [--workers WORKERS]
 
 Test argument parser.
 
@@ -252,6 +272,13 @@ Test argument parser.
                         default timeout is 15.0 minutes. If a worker process
                         exceeds this timeout it is killed by the main
                         (foreman) process.
+  --workers WORKERS     Number of worker processes that format events. The
+                        default is the number of available system CPUs minus
+                        one, for the main (foreman) process, with a maximum of
+                        7. Use 1 to format events in the main process. Note
+                        that --worker_memory_limit and --worker_timeout only
+                        apply to analysis plugin processes and not to the
+                        processes that format events.
 """
     else:
         if _PYTHON3_13_OR_LATER:
@@ -259,6 +286,7 @@ Test argument parser.
 usage: psort_test.py [--process_memory_limit SIZE]
                      [--temporary_directory DIRECTORY]
                      [--worker_memory_limit SIZE] [--worker_timeout MINUTES]
+                     [--workers WORKERS]
 
 Test argument parser.
 
@@ -286,12 +314,20 @@ Test argument parser.
                         default timeout is 15.0 minutes. If a worker process
                         exceeds this timeout it is killed by the main
                         (foreman) process.
+  --workers WORKERS     Number of worker processes that format events. The
+                        default is the number of available system CPUs minus
+                        one, for the main (foreman) process, with a maximum of
+                        7. Use 1 to format events in the main process. Note
+                        that --worker_memory_limit and --worker_timeout only
+                        apply to analysis plugin processes and not to the
+                        processes that format events.
 """
         else:
             _EXPECTED_PROCESSING_OPTIONS = f"""\
 usage: psort_test.py [--process_memory_limit SIZE]
                      [--temporary_directory DIRECTORY]
                      [--worker_memory_limit SIZE] [--worker_timeout MINUTES]
+                     [--workers WORKERS]
 
 Test argument parser.
 
@@ -319,6 +355,13 @@ Test argument parser.
                         default timeout is 15.0 minutes. If a worker process
                         exceeds this timeout it is killed by the main
                         (foreman) process.
+  --workers WORKERS     Number of worker processes that format events. The
+                        default is the number of available system CPUs minus
+                        one, for the main (foreman) process, with a maximum of
+                        7. Use 1 to format events in the main process. Note
+                        that --worker_memory_limit and --worker_timeout only
+                        apply to analysis plugin processes and not to the
+                        processes that format events.
 """
 
     def testCreateOutputModule(self):
@@ -372,14 +415,23 @@ Test argument parser.
         test_tool._ParseProcessingOptions(options)
         self.assertIsNone(test_tool._worker_memory_limit)
         self.assertIsNone(test_tool._worker_timeout)
+        self.assertEqual(test_tool._number_of_worker_processes, 0)
 
         options.worker_memory_limit = 1024
         options.worker_timeout = 2.5
+        options.workers = 3
 
         test_tool._ParseProcessingOptions(options)
         self.assertEqual(test_tool._worker_memory_limit, 1024)
         self.assertEqual(test_tool._worker_timeout, 2.5)
+        self.assertEqual(test_tool._number_of_worker_processes, 3)
 
+        options.workers = -1
+
+        with self.assertRaisesRegex(errors.BadConfigOption, "number of workers"):
+            test_tool._ParseProcessingOptions(options)
+
+        options.workers = 0
         options.worker_memory_limit = -1
 
         with self.assertRaises(errors.BadConfigOption):
@@ -729,6 +781,7 @@ Test argument parser.
         # ProcessStorage closes both reader and output module and preserves
         # KeyboardInterrupt even if both Close calls raise.
         test_tool = psort_tool.PsortTool()
+        test_tool._number_of_worker_processes = 3
         test_tool._output_format = "dynamic"
         test_tool._status_view_mode = "none"
         output_module = _FailingOutputModule()
@@ -752,6 +805,7 @@ Test argument parser.
             with self.assertRaises(KeyboardInterrupt):
                 test_tool.ProcessStorage()
 
+        self.assertEqual(_InterruptingOutputEngine.last_number_of_worker_processes, 3)
         self.assertEqual(failing_reader.close_count, 1)
         self.assertEqual(output_module.close_count, 1)
         self.assertIsNone(test_tool._output_module)

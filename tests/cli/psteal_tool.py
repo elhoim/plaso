@@ -57,6 +57,17 @@ class _FailingReader:
 class _InterruptingOutputEngine:
     """Output engine whose ExportEvents method raises KeyboardInterrupt."""
 
+    last_number_of_worker_processes = None
+
+    def __init__(self, number_of_worker_processes=0):
+        """Initializes an output engine.
+
+        Args:
+          number_of_worker_processes (Optional[int]): number of worker processes.
+        """
+        super().__init__()
+        type(self).last_number_of_worker_processes = number_of_worker_processes
+
     def ExportEvents(self, *unused_args, **unused_kwargs):
         """Raises KeyboardInterrupt."""
         raise KeyboardInterrupt()
@@ -738,6 +749,7 @@ class PstealToolTest(test_lib.CLIToolTestCase):
 
         test_tool = psteal_tool.PstealTool()
         test_tool._storage_file_path = "storage.plaso"
+        test_tool._number_of_extraction_workers = 3
         test_tool._output_format = "dynamic"
         test_tool._status_view_mode = "none"
         output_module = _FailingOutputModule()
@@ -769,6 +781,7 @@ class PstealToolTest(test_lib.CLIToolTestCase):
                 original_engine
             )
 
+        self.assertEqual(_InterruptingOutputEngine.last_number_of_worker_processes, 3)
         self.assertEqual(failing_reader.close_count, 1)
         self.assertEqual(output_module.close_count, 1)
         self.assertIsNone(test_tool._output_module)
@@ -778,6 +791,30 @@ class PstealToolTest(test_lib.CLIToolTestCase):
         self.assertTrue(
             any("Unable to close output module" in msg for msg in log_context.output)
         )
+
+    def testProcessStorageWithSingleProcessMode(self):
+        """Tests the ProcessStorage function in single process mode."""
+        test_tool = psteal_tool.PstealTool()
+        test_tool._storage_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        test_tool._output_format = "dynamic"
+        test_tool._single_process_mode = True
+        test_tool._status_view_mode = "none"
+
+        original_engine = (
+            psteal_tool.multi_output_engine.OutputAndFormattingMultiProcessEngine
+        )
+        psteal_tool.multi_output_engine.OutputAndFormattingMultiProcessEngine = (
+            _InterruptingOutputEngine
+        )
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                test_tool.ProcessStorage()
+        finally:
+            psteal_tool.multi_output_engine.OutputAndFormattingMultiProcessEngine = (
+                original_engine
+            )
+
+        self.assertEqual(_InterruptingOutputEngine.last_number_of_worker_processes, 1)
 
 
 if __name__ == "__main__":

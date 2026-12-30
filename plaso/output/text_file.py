@@ -135,7 +135,17 @@ class TextFileOutputModule(interface.OutputModule):
         Args:
           text (str): text to output.
         """
-        self._file_object.write(f"{text:s}\n")
+        self.WriteText(f"{text:s}\n")
+
+    def WriteOutputBuffer(self, output_mediator, output_buffer):
+        """Writes buffered output.
+
+        Args:
+          output_mediator (OutputMediator): mediates interactions between output
+              modules and other components, such as storage and dfVFS.
+          output_buffer (list[str]): buffered output of GetOutputBuffer.
+        """
+        self.WriteText("".join(output_buffer))
 
     def WriteText(self, text):
         """Writes text to the output file.
@@ -143,7 +153,10 @@ class TextFileOutputModule(interface.OutputModule):
         Args:
           text (str): text to output.
         """
-        self._file_object.write(text)
+        if self._output_buffer is None:
+            self._file_object.write(text)
+        else:
+            self._output_buffer.append(text)
 
 
 class SortedTextFileOutputModule(TextFileOutputModule):
@@ -207,6 +220,32 @@ class SortedTextFileOutputModule(TextFileOutputModule):
           str: output string.
         """
 
+    def _WriteSortedString(self, primary_sort_key, sort_key, output_text):
+        """Writes an output string in sorted order.
+
+        Args:
+          primary_sort_key (object): primary sort key, where output strings are only
+              sorted if they have the same primary sort key, or None if the output
+              string should not be sorted.
+          sort_key (tuple[str, ...]): sort key values.
+          output_text (str): output string.
+        """
+        if primary_sort_key is None:
+            self._FlushSortedStringsHeap()
+            if output_text:
+                self.WriteText(output_text)
+            return
+
+        if (
+            self._last_primary_sort_key is not None
+            and primary_sort_key != self._last_primary_sort_key
+        ) or self._sorted_strings_heap.IsFull():
+            self._FlushSortedStringsHeap()
+
+        if output_text:
+            self._last_primary_sort_key = primary_sort_key
+            self._sorted_strings_heap.PushString(sort_key, output_text)
+
     def Close(self):
         """Flushes buffered strings and closes the output file."""
         if self._file_object:
@@ -242,24 +281,13 @@ class SortedTextFileOutputModule(TextFileOutputModule):
           field_values (dict[str, str]): output field values per name.
         """
         primary_sort_key = self._GetPrimarySortKey(field_values)
-        if primary_sort_key is None:
-            self._FlushSortedStringsHeap()
-            output_text = self._GetString(output_mediator, field_values)
-            if output_text:
-                self.WriteText(output_text)
-            return
-
-        if (
-            self._last_primary_sort_key is not None
-            and primary_sort_key != self._last_primary_sort_key
-        ) or self._sorted_strings_heap.IsFull():
-            self._FlushSortedStringsHeap()
-
+        sort_key = self._GetSortKey(field_values)
         output_text = self._GetString(output_mediator, field_values)
-        if output_text:
-            self._last_primary_sort_key = primary_sort_key
-            sort_key = self._GetSortKey(field_values)
-            self._sorted_strings_heap.PushString(sort_key, output_text)
+
+        if self._output_buffer is None:
+            self._WriteSortedString(primary_sort_key, sort_key, output_text)
+        else:
+            self._output_buffer.append((primary_sort_key, sort_key, output_text))
 
     def WriteFooter(self):
         """Writes the footer to the output.
@@ -268,3 +296,19 @@ class SortedTextFileOutputModule(TextFileOutputModule):
         as writing a file footer.
         """
         self._FlushSortedStringsHeap()
+
+    def WriteOutputBuffer(self, output_mediator, output_buffer):
+        """Writes buffered output.
+
+        Events with a different timestamp can have the same primary sort key, hence
+        the output strings are sorted when they are written.
+
+        Args:
+          output_mediator (OutputMediator): mediates interactions between output
+              modules and other components, such as storage and dfVFS.
+          output_buffer (list[tuple[object, tuple[str, ...], str]]): buffered output
+              of GetOutputBuffer, which contains primary sort keys, sort key values
+              and output strings.
+        """
+        for primary_sort_key, sort_key, output_text in output_buffer:
+            self._WriteSortedString(primary_sort_key, sort_key, output_text)

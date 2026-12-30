@@ -242,6 +242,37 @@ class XLSXOutputModuleTest(test_lib.OutputModuleTestCase):
             self.assertEqual(len(expected_event_body), len(rows[1]))
             self.assertEqual(expected_event_body, rows[1])
 
+    def testWriteOutputBuffer(self):
+        """Tests the WriteOutputBuffer function."""
+        output_mediator = self._CreateOutputMediator()
+        field_values_list = [
+            {"datetime": datetime.datetime(2012, 6, 27, 18, 17, 1), "message": "first"},
+            {"datetime": "0000-00-00T00:00:00", "message": "second"},
+        ]
+        output_module = xlsx.XLSXOutputModule()
+        output_module.SetFields(["datetime", "message"])
+        output_module.StartOutputBuffer()
+        for field_values in field_values_list:
+            output_module.WriteFieldValues(output_mediator, field_values)
+
+        output_buffer = output_module.GetOutputBuffer()
+        self.assertEqual(output_buffer, field_values_list)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            xlsx_file = os.path.join(temp_directory, "xlsx.xlsx")
+
+            output_module = xlsx.XLSXOutputModule()
+            output_module.SetFields(["datetime", "message"])
+            output_module.Open(path=xlsx_file)
+            output_module.WriteHeader(output_mediator)
+            output_module.WriteOutputBuffer(output_mediator, output_buffer)
+            output_module.WriteFooter()
+            output_module.Close()
+
+            rows = self._GetSheetRows(xlsx_file)
+
+        self.assertEqual([row[1] for row in rows], ["message", "first", "second"])
+
     def testWriteHeader(self):
         """Tests the WriteHeader function."""
         expected_header = [

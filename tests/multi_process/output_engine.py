@@ -2,21 +2,30 @@
 """Tests for the output and formatting multi-processing engine."""
 
 import contextlib
+import functools
+import gzip
 import io
+import logging
 import os
 import unittest
 
 from plaso.cli import time_slices
+from plaso.containers import artifacts
 from plaso.containers import events
 from plaso.engine import configurations
 from plaso.filters import event_filter
 from plaso.lib import definitions
 from plaso.lib import errors
+from plaso.lib import loggers
+from plaso.multi_process import ordered_workers
 from plaso.multi_process import output_engine
 from plaso.output import dynamic
 from plaso.output import interface as output_interface
+from plaso.output import json_line
+from plaso.output import l2t_csv
 from plaso.output import mediator as output_mediator
 from plaso.storage import factory as storage_factory
+from plaso.storage.sqlite import reader as sqlite_reader
 
 from tests import test_lib as shared_test_lib
 from tests.containers import test_lib as containers_test_lib
@@ -211,6 +220,94 @@ class TestOutputEngine(output_engine.OutputAndFormattingMultiProcessEngine):
     # pylint: disable=abstract-method
 
     _EVENT_DATA_PREFETCH_SIZE = 4
+
+
+class TestWorkersOutputEngine(output_engine.OutputAndFormattingMultiProcessEngine):
+    """Output engine for testing that uses worker processes for a few events.
+
+    Attributes:
+      number_of_exports_in_main_process (int): number of times the events were
+          formatted in the main process.
+    """
+
+    # pylint: disable=abstract-method
+
+    _EVENT_DATA_PREFETCH_SIZE = 4
+    _MINIMUM_EVENTS_FOR_WORKER_PROCESSES = 1
+    _WORKER_OUTPUT_BUFFER_SIZE = 16
+    _WORKER_TASK_SIZE = 8
+
+    def __init__(self, number_of_worker_processes=0):
+        """Initializes an output engine.
+
+        Args:
+          number_of_worker_processes (Optional[int]): number of worker processes.
+        """
+        super().__init__(number_of_worker_processes=number_of_worker_processes)
+        self.number_of_exports_in_main_process = 0
+
+    def _ExportEvents(self, *args, **kwargs):
+        """Exports events using an output module."""
+        self.number_of_exports_in_main_process += 1
+        super()._ExportEvents(*args, **kwargs)
+
+    def _ReadMessageFormatters(self, *unused_args):
+        """Reads the message formatters, the test events use the default formatter."""
+        return
+
+
+class _SingleProcessStorageReader(sqlite_reader.SQLiteStorageReader):
+    """Storage reader that can only be used by the process that created it."""
+
+    def __init__(self, path):
+        """Initializes a storage reader.
+
+        Args:
+          path (str): path to the input file.
+        """
+        super().__init__(path)
+        self._process_identifier = os.getpid()
+
+    def Copy(self):
+        """Creates a storage reader of the same storage file.
+
+        Returns:
+          _SingleProcessStorageReader: storage reader.
+        """
+        return _SingleProcessStorageReader(self._path)
+
+    def GetAttributeContainers(self, container_type, filter_expression=None):
+        """Retrieves a specific type of attribute containers.
+
+        Args:
+          container_type (str): attribute container type.
+          filter_expression (Optional[str]): expression to filter the resulting
+              attribute containers by.
+
+        Returns:
+          generator(AttributeContainers): attribute container generator.
+
+        Raises:
+          RuntimeError: if called by another process.
+        """
+        if os.getpid() != self._process_identifier:
+            raise RuntimeError("Storage reader used by another process")
+
+        return super().GetAttributeContainers(
+            container_type, filter_expression=filter_expression
+        )
+
+
+class _FailingFieldValuesOutputModule(dynamic.DynamicOutputModule):
+    """Output module that cannot format events."""
+
+    def GetFieldValues(self, *unused_args):
+        """Retrieves the output field values.
+
+        Raises:
+          ValueError: always.
+        """
+        raise ValueError("Unable to format event")
 
 
 class PsortEventHeapTest(test_lib.MultiProcessingTestCase):
@@ -441,6 +538,86 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
             storage_file.AddAttributeContainer(event)
 
         storage_file.Close()
+
+    def _ExportTestEvents(
+        self,
+        path,
+        output_module,
+        number_of_worker_processes,
+        log_filename=None,
+        **kwargs,
+    ):
+        """Exports the events of a storage file for testing.
+
+        Args:
+          path (str): path of the storage file.
+          output_module (TextFileOutputModule): output module.
+          number_of_worker_processes (int): number of worker processes.
+          log_filename (Optional[str]): name of the log file, where None represents
+              a log file in the directory of the storage file.
+          kwargs (dict[str, object]): keyword arguments to pass to ExportEvents.
+
+        Returns:
+          tuple[str, dict[str, int], bool]: output, last events status and True if
+              the events were formatted by worker processes.
+        """
+        output_module._file_object = io.StringIO()
+
+        configuration = configurations.ProcessingConfiguration()
+        configuration.data_location = shared_test_lib.DATA_PATH
+        configuration.log_filename = log_filename or os.path.join(
+            os.path.dirname(path), "test.log"
+        )
+
+        test_engine = TestWorkersOutputEngine(
+            number_of_worker_processes=number_of_worker_processes
+        )
+        test_engine.SetStatusUpdateInterval(0.01)
+
+        statuses = []
+        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(path)
+        try:
+            test_engine.ExportEvents(
+                storage_reader,
+                output_module,
+                configuration,
+                status_update_callback=lambda status: statuses.append(
+                    dict(
+                        vars(status.events_status),
+                        number_of_consumed_events=(
+                            status.foreman_status.number_of_consumed_events
+                        ),
+                    )
+                ),
+                **kwargs,
+            )
+        finally:
+            storage_reader.Close()
+
+        return (
+            output_module._file_object.getvalue(),
+            statuses[-1],
+            not test_engine.number_of_exports_in_main_process,
+        )
+
+    @contextlib.contextmanager
+    def _PreserveLogging(self):
+        """Restores the log handlers and level, which are changed by worker pools."""
+        original_handlers = list(logging.root.handlers)
+        original_level = logging.root.level
+        for handler in original_handlers:
+            logging.root.removeHandler(handler)
+        logging.root.addHandler(logging.NullHandler())
+
+        try:
+            yield
+        finally:
+            for handler in list(logging.root.handlers):
+                logging.root.removeHandler(handler)
+                handler.close()
+            for handler in original_handlers:
+                logging.root.addHandler(handler)
+            logging.root.setLevel(original_level)
 
     # TODO: add test for _ExportEvent.
 
@@ -1021,6 +1198,341 @@ class OutputAndFormattingMultiProcessEngineTest(test_lib.MultiProcessingTestCase
         self.assertTrue(
             any("Unable to close output mediator" in msg for msg in log_context.output)
         )
+
+    def testInitialize(self):
+        """Tests the __init__ function."""
+        test_engine = output_engine.OutputAndFormattingMultiProcessEngine(
+            number_of_worker_processes=12
+        )
+        self.assertEqual(test_engine._number_of_worker_processes, 12)
+
+        # The default depends on the number of CPUs.
+        for number_of_cpus, expected_number_of_worker_processes in (
+            (4, 3),
+            (8, 7),
+            (64, 7),
+        ):
+            with _PatchAttribute(
+                output_engine.multiprocessing,
+                "cpu_count",
+                functools.partial(int, number_of_cpus),
+            ):
+                test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
+
+            self.assertEqual(
+                test_engine._number_of_worker_processes,
+                expected_number_of_worker_processes,
+            )
+
+        def _RaiseNotImplementedError():
+            """Raises NotImplementedError.
+
+            Raises:
+              NotImplementedError: always.
+            """
+            raise NotImplementedError("Unable to determine number of CPUs")
+
+        with _PatchAttribute(
+            output_engine.multiprocessing, "cpu_count", _RaiseNotImplementedError
+        ):
+            test_engine = output_engine.OutputAndFormattingMultiProcessEngine()
+
+        self.assertEqual(test_engine._number_of_worker_processes, 1)
+
+    @unittest.skipUnless(
+        ordered_workers.OrderedWorkerPool.IsSupported(), "worker pool not supported"
+    )
+    def testExportEventsWithWorkerProcesses(self):
+        """Tests the ExportEvents function with worker processes."""
+        # Use groups of events with the same timestamp that are larger than a task,
+        # where different timestamps can have the same date and time in seconds.
+        event_values_list = []
+        for index in range(60):
+            for event_values in self._TEST_EVENTS[:6]:
+                event_values = dict(event_values)
+                event_values["timestamp"] = 5134324321 + index // 7
+                event_values["text"] = f"text {index % 5:d}"
+                event_values_list.append(event_values)
+
+        # Add duplicate events for which a task contains multiple timestamps.
+        for index in range(60):
+            event_values = dict(self._TEST_EVENTS[0])
+            event_values["timestamp"] = 6134324321 + index // 2
+            event_values["text"] = "text 3"
+            event_values_list.append(event_values)
+
+        text_filter = event_filter.EventObjectFilter()
+        text_filter.CompileFilter("text contains 'text 3'")
+
+        label_filter = event_filter.EventObjectFilter()
+        label_filter.CompileFilter("tag contains 'label1'")
+
+        date_filter = event_filter.EventObjectFilter()
+        date_filter.CompileFilter("date > '1970-01-01T01:25:34.324324'")
+        self.assertIsNotNone(date_filter.GetTimestampRange())
+
+        with shared_test_lib.TempDirectory() as temp_directory, self._PreserveLogging():
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            self._CreateTestStorageFile(temp_file, event_values_list=event_values_list)
+
+            storage_file = storage_factory.StorageFactory.CreateStorageFile(
+                definitions.DEFAULT_STORAGE_FORMAT
+            )
+            storage_file.Open(path=temp_file, read_only=False)
+            for event in list(storage_file.GetSortedEvents())[::50]:
+                event_tag = events.EventTag()
+                event_tag.AddLabel("label1")
+                event_tag.SetEventIdentifier(event.GetIdentifier())
+                storage_file.AddAttributeContainer(event_tag)
+            storage_file.Close()
+
+            for output_module_class in (
+                dynamic.DynamicOutputModule,
+                json_line.JSONLineOutputModule,
+                l2t_csv.L2TCSVOutputModule,
+            ):
+                for kwargs in (
+                    {},
+                    {"deduplicate_events": False},
+                    {"event_filter": text_filter},
+                    {"event_filter": label_filter},
+                    {"event_filter": date_filter},
+                ):
+                    expected_output, expected_status, used_workers = (
+                        self._ExportTestEvents(
+                            temp_file, output_module_class(), 1, **kwargs
+                        )
+                    )
+                    self.assertFalse(used_workers)
+                    self.assertGreater(expected_output.count("\n"), 2)
+
+                    output, status, used_workers = self._ExportTestEvents(
+                        temp_file, output_module_class(), 3, **kwargs
+                    )
+                    self.assertTrue(used_workers)
+                    self.assertEqual(output, expected_output)
+                    self.assertEqual(status, expected_status)
+
+    @unittest.skipUnless(
+        ordered_workers.OrderedWorkerPool.IsSupported(), "worker pool not supported"
+    )
+    def testExportEventsWithWorkerProcessesAndCompressedLog(self):
+        """Tests that messages of worker processes are in a compressed log file."""
+        with shared_test_lib.TempDirectory() as temp_directory, self._PreserveLogging():
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            self._CreateTestStorageFile(temp_file)
+            log_file = os.path.join(temp_directory, "test.log.gz")
+
+            loggers.ConfigureLogging(filename=log_file, quiet_mode=True)
+            logging.warning("before export")
+
+            _, _, used_workers = self._ExportTestEvents(
+                temp_file, l2t_csv.L2TCSVOutputModule(), 3, log_filename=log_file
+            )
+            self.assertTrue(used_workers)
+
+            logging.info("information after export")
+            logging.warning("after export")
+
+            # Close the log file.
+            loggers.ConfigureLogging()
+
+            with gzip.open(log_file, "rt", encoding="utf-8") as file_object:
+                log_text = file_object.read()
+
+        self.assertIn("before export", log_text)
+        self.assertRegex(log_text, r"\(Worker_0[0-2] *\) .* Using default message")
+        self.assertIn("> after export", log_text)
+        self.assertNotIn("information after export", log_text)
+
+    @unittest.skipUnless(
+        ordered_workers.OrderedWorkerPool.IsSupported(), "worker pool not supported"
+    )
+    def testExportEventsWithWorkerProcessesError(self):
+        """Tests the ExportEvents function with worker processes that fail."""
+
+        def _RaiseOSError(unused_self):
+            """Raises OSError.
+
+            Raises:
+              OSError: always.
+            """
+            raise OSError("Unable to fork")
+
+        with shared_test_lib.TempDirectory() as temp_directory, self._PreserveLogging():
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            self._CreateTestStorageFile(temp_file)
+
+            # Test with an event that cannot be formatted.
+            with self.assertRaisesRegex(RuntimeError, "Unable to format event"):
+                self._ExportTestEvents(temp_file, _FailingFieldValuesOutputModule(), 2)
+
+            # Test with worker processes that cannot be started.
+            expected_output, _, _ = self._ExportTestEvents(
+                temp_file, dynamic.DynamicOutputModule(), 1
+            )
+            log_file = os.path.join(temp_directory, "test.log")
+
+            with _PatchAttribute(
+                ordered_workers.OrderedWorkerPool, "Start", _RaiseOSError
+            ):
+                output, _, used_workers = self._ExportTestEvents(
+                    temp_file, dynamic.DynamicOutputModule(), 2, log_filename=log_file
+                )
+
+            loggers.ConfigureLogging()
+
+            with open(log_file, "rt", encoding="utf-8") as file_object:
+                log_text = file_object.read()
+
+        self.assertFalse(used_workers)
+        self.assertEqual(output, expected_output)
+        self.assertIn("Unable to start worker processes", log_text)
+
+    @unittest.skipUnless(
+        ordered_workers.OrderedWorkerPool.IsSupported(), "worker pool not supported"
+    )
+    def testExportEventsWithWorkerProcessesAndUserAccount(self):
+        """Tests that worker processes read user accounts with their own reader."""
+        event_values_list = [
+            dict(event_values, user_sid="1000") for event_values in self._TEST_EVENTS
+        ]
+
+        with shared_test_lib.TempDirectory() as temp_directory, self._PreserveLogging():
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            self._CreateTestStorageFile(temp_file, event_values_list=event_values_list)
+
+            storage_file = storage_factory.StorageFactory.CreateStorageFile(
+                definitions.DEFAULT_STORAGE_FORMAT
+            )
+            storage_file.Open(path=temp_file, read_only=False)
+            storage_file.AddAttributeContainer(
+                artifacts.UserAccountArtifact(identifier="1000", username="testuser")
+            )
+            storage_file.Close()
+
+            with _PatchAttribute(
+                storage_factory.StorageFactory,
+                "CreateStorageReaderForFile",
+                _SingleProcessStorageReader,
+            ):
+                output, _, used_workers = self._ExportTestEvents(
+                    temp_file, l2t_csv.L2TCSVOutputModule(), 2
+                )
+
+        self.assertTrue(used_workers)
+
+        # The first line contains the field names.
+        lines = output.splitlines()[1:]
+        self.assertGreater(len(lines), 0)
+        for line in lines:
+            self.assertEqual(line.split(",")[7], "testuser")
+
+    @unittest.skipUnless(
+        ordered_workers.OrderedWorkerPool.IsSupported(), "worker pool not supported"
+    )
+    def testExportEventsStopsWorkerProcesses(self):
+        """Tests that the ExportEvents function stops the worker processes."""
+        original_stop = ordered_workers.OrderedWorkerPool.Stop
+        stopped_processes = []
+
+        def _Stop(worker_pool):
+            """Stops the worker processes and records them.
+
+            Args:
+              worker_pool (OrderedWorkerPool): worker pool.
+            """
+            stopped_processes.append(list(worker_pool._processes.values()))
+            original_stop(worker_pool)
+
+        with shared_test_lib.TempDirectory() as temp_directory, self._PreserveLogging():
+            temp_file = os.path.join(temp_directory, "storage.plaso")
+            self._CreateTestStorageFile(temp_file)
+
+            with _PatchAttribute(ordered_workers.OrderedWorkerPool, "Stop", _Stop):
+                # Test with a successful export.
+                self._ExportTestEvents(temp_file, dynamic.DynamicOutputModule(), 2)
+
+                self.assertEqual(len(stopped_processes), 1)
+
+                # Test with an event that cannot be formatted.
+                with self.assertRaisesRegex(RuntimeError, "Unable to format event"):
+                    self._ExportTestEvents(
+                        temp_file, _FailingFieldValuesOutputModule(), 2
+                    )
+
+                self.assertEqual(len(stopped_processes), 2)
+
+            for processes in stopped_processes:
+                self.assertEqual(len(processes), 2)
+                self.assertFalse(any(process.is_alive() for process in processes))
+
+    @unittest.skipUnless(
+        ordered_workers.OrderedWorkerPool.IsSupported(), "worker pool not supported"
+    )
+    def testInternalSupportsWorkerPool(self):
+        """Tests the _SupportsWorkerPool function."""
+        limit_filter = event_filter.EventObjectFilter()
+        limit_filter.limit = 5
+
+        time_slice = time_slices.TimeSlice(5134324321)
+
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+            test_file_path
+        )
+        output_module = dynamic.DynamicOutputModule()
+
+        test_engine = TestWorkersOutputEngine(number_of_worker_processes=2)
+        test_engine._processing_configuration = configurations.ProcessingConfiguration()
+
+        try:
+            self.assertTrue(
+                test_engine._SupportsWorkerPool(
+                    storage_reader, output_module, None, None
+                )
+            )
+            self.assertFalse(
+                test_engine._SupportsWorkerPool(
+                    storage_reader, TestOutputModule(), None, None
+                )
+            )
+            self.assertFalse(
+                test_engine._SupportsWorkerPool(
+                    storage_reader, output_module, limit_filter, None
+                )
+            )
+            self.assertFalse(
+                test_engine._SupportsWorkerPool(
+                    storage_reader, output_module, None, time_slice
+                )
+            )
+
+            # Test with the number of events exactly at and one below the minimum.
+            number_of_events = storage_reader.GetNumberOfAttributeContainers("event")
+            for minimum_number_of_events, expected_result in (
+                (number_of_events, True),
+                (number_of_events + 1, False),
+            ):
+                with _PatchAttribute(
+                    test_engine,
+                    "_MINIMUM_EVENTS_FOR_WORKER_PROCESSES",
+                    minimum_number_of_events,
+                ):
+                    result = test_engine._SupportsWorkerPool(
+                        storage_reader, output_module, None, None
+                    )
+                    self.assertEqual(result, expected_result)
+
+            test_engine._processing_configuration.profiling.profilers = {"memory"}
+            self.assertFalse(
+                test_engine._SupportsWorkerPool(
+                    storage_reader, output_module, None, None
+                )
+            )
+
+        finally:
+            storage_reader.Close()
 
 
 if __name__ == "__main__":

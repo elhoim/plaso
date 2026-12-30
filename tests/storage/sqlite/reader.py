@@ -20,6 +20,58 @@ class SQLiteStorageReaderTest(test_lib.StorageTestCase):
         test_reader = reader.SQLiteStorageReader(test_path)
         self.assertIsNotNone(test_reader)
 
+    def testCopy(self):
+        """Tests the Copy function."""
+        test_path = self._GetTestFilePath(["pinfo_test.plaso"])
+        test_reader = reader.SQLiteStorageReader(test_path)
+
+        try:
+            expected_number_of_events = test_reader.GetNumberOfAttributeContainers(
+                "event"
+            )
+            test_reader_copy = test_reader.Copy()
+        finally:
+            test_reader.Close()
+
+        # The copy must remain usable after the original is closed.
+        try:
+            number_of_events = test_reader_copy.GetNumberOfAttributeContainers("event")
+        finally:
+            test_reader_copy.Close()
+
+        self.assertGreater(number_of_events, 0)
+        self.assertEqual(number_of_events, expected_number_of_events)
+
+    def testGetEventsByIndexes(self):
+        """Tests the GetSortedEventIndexes and GetEventsByIndexes functions."""
+        test_path = self._GetTestFilePath(["pinfo_test.plaso"])
+        test_reader = reader.SQLiteStorageReader(test_path)
+
+        try:
+            expected_events = list(test_reader.GetSortedEvents())
+            self.assertGreater(len(expected_events), 1)
+
+            event_indexes = list(test_reader.GetSortedEventIndexes())
+            self.assertEqual(
+                [timestamp for _, timestamp in event_indexes],
+                [event.timestamp for event in expected_events],
+            )
+
+            test_events = test_reader.GetEventsByIndexes(
+                [event_index for event_index, _ in event_indexes]
+            )
+            self.assertEqual(
+                [event.GetIdentifier().CopyToString() for event in test_events],
+                [event.GetIdentifier().CopyToString() for event in expected_events],
+            )
+            self.assertEqual(
+                [event.timestamp_desc for event in test_events],
+                [event.timestamp_desc for event in expected_events],
+            )
+
+        finally:
+            test_reader.Close()
+
     def testPrefetchAttributeContainers(self):
         """Tests the PrefetchAttributeContainers function."""
         test_path = self._GetTestFilePath(["pinfo_test.plaso"])

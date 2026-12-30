@@ -394,7 +394,12 @@ class PstealTool(
                     f"Format of storage file: {self._storage_file_path:s} not supported"
                 )
             # TODO: add single process output and formatting engine support.
-            output_engine = multi_output_engine.OutputAndFormattingMultiProcessEngine()
+            number_of_worker_processes = (
+                1 if self._single_process_mode else self._number_of_extraction_workers
+            )
+            output_engine = multi_output_engine.OutputAndFormattingMultiProcessEngine(
+                number_of_worker_processes=number_of_worker_processes
+            )
 
             storage_reader_closed = False
             output_closed = False

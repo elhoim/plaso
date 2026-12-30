@@ -1087,6 +1087,53 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             finally:
                 test_store.Close()
 
+    def testGetSortedEventIndexes(self):
+        """Tests the GetEventsByIndexes and GetSortedEventIndexes functions."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            test_store = sqlite_file.SQLiteStorageFile()
+
+            with self.assertRaises(OSError):
+                test_store.GetEventsByIndexes([0])
+
+            test_store.Open(path=test_path, read_only=False)
+
+            try:
+                # Test without events.
+                self.assertEqual(list(test_store.GetSortedEventIndexes()), [])
+
+                for timestamp in (3, 1, 2, 1):
+                    event = events.EventObject()
+                    event.timestamp = timestamp
+                    test_store.AddAttributeContainer(event)
+
+            finally:
+                test_store.Close()
+
+            test_store = sqlite_file.SQLiteStorageFile()
+            test_store.Open(path=test_path)
+
+            try:
+                self.assertEqual(
+                    list(test_store.GetSortedEventIndexes()),
+                    [(1, 1), (3, 1), (2, 2), (0, 3)],
+                )
+
+                time_range = storage_time_range.TimeRange(2, 3)
+                self.assertEqual(
+                    list(test_store.GetSortedEventIndexes(time_range=time_range)),
+                    [(2, 2), (0, 3)],
+                )
+
+                test_events = test_store.GetEventsByIndexes([2, 0, 3])
+                self.assertEqual([event.timestamp for event in test_events], [2, 3, 1])
+
+                with self.assertRaisesRegex(OSError, "Missing event with index: 4"):
+                    test_store.GetEventsByIndexes([0, 4])
+
+            finally:
+                test_store.Close()
+
     def testGetSortedEvents(self):
         """Tests the GetSortedEvents function."""
         with shared_test_lib.TempDirectory() as temp_directory:

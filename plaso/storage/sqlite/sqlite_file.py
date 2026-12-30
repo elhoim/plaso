@@ -238,6 +238,29 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
 
         return ["_data"], [("_data", "bytes")]
 
+    def _GetTimeRangeFilterExpression(self, time_range):
+        """Retrieves an SQL expression to filter events by time range.
+
+        Args:
+          time_range (TimeRange): time range used to filter events that fall in a
+              specific period or None if not set.
+
+        Returns:
+          str: SQL expression or None if the events should not be filtered.
+        """
+        if not time_range:
+            return None
+
+        filter_expression = []
+
+        if time_range.start_timestamp is not None:
+            filter_expression.append(f"timestamp >= {time_range.start_timestamp:d}")
+
+        if time_range.end_timestamp is not None:
+            filter_expression.append(f"timestamp <= {time_range.end_timestamp:d}")
+
+        return " AND ".join(filter_expression)
+
     def _ReadAndCheckStorageMetadata(self, check_readable_only=False):
         """Reads storage metadata and checks that the values are valid.
 
@@ -563,6 +586,80 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
             filter_parameters=filter_parameters,
         )
 
+    def GetEventsByIndexes(self, indexes):
+        """Retrieves specific events.
+
+        Args:
+          indexes (list[int]): event indexes.
+
+        Returns:
+          list[EventObject]: events in the order of the indexes.
+
+        Raises:
+          OSError: when there is an error querying the storage file or if an event is
+              missing.
+        """
+        self._RaiseIfNotReadable()
+
+        row_numbers_string = ", ".join(f"{index + 1:d}" for index in indexes)
+
+        events_per_index = {
+            event.GetIdentifier().sequence_number - 1: event
+            for event in self._GetAttributeContainersWithFilter(
+                self._CONTAINER_TYPE_EVENT,
+                filter_expression=f"_identifier IN ({row_numbers_string:s})",
+            )
+        }
+        try:
+            return [events_per_index[index] for index in indexes]
+        except KeyError as exception:
+            raise OSError(f"Missing event with index: {exception!s}")
+
+    def GetSortedEventIndexes(self, time_range=None):
+        """Retrieves the event indexes in increasing chronological order.
+
+        Events with the same timestamp are in the same order as those of
+        GetSortedEvents.
+
+        Args:
+          time_range (Optional[TimeRange]): time range used to filter events that fall
+              in a specific period.
+
+        Yields:
+          tuple[int, int]: index and timestamp of the event.
+
+        Raises:
+          OSError: when there is an error querying the storage file.
+        """
+        self._RaiseIfNotReadable()
+
+        if not self._HasTable(self._CONTAINER_TYPE_EVENT):
+            return
+
+        quoted_table_name = self._QuoteIdentifier(self._CONTAINER_TYPE_EVENT)
+        query = f"SELECT _identifier - 1, timestamp FROM {quoted_table_name:s}"
+
+        filter_expression = self._GetTimeRangeFilterExpression(time_range)
+        if filter_expression:
+            query = " WHERE ".join([query, filter_expression])
+
+        # Use a local cursor to prevent another query interrupting the generator.
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(f"{query:s} ORDER BY timestamp")
+            # Note that yield from would close the cursor before the exception handling
+            # below when the generator is closed.
+            for row in cursor:  # pylint: disable=use-yield-from
+                yield row
+        except (sqlite3.InterfaceError, sqlite3.OperationalError) as exception:
+            raise OSError(f"Unable to query storage file with error: {exception!s}")
+        finally:
+            try:
+                cursor.close()
+            except sqlite3.ProgrammingError:
+                # The storage file was closed before the generator was exhausted.
+                pass
+
     def GetSortedEvents(self, time_range=None):
         """Retrieves the events in increasing chronological order.
 
@@ -578,22 +675,10 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
         schema = self._GetAttributeContainerSchema(self._CONTAINER_TYPE_EVENT)
         column_names = sorted(schema.keys())
 
-        filter_expression = None
-        if time_range:
-            filter_expression = []
-
-            if time_range.start_timestamp is not None:
-                filter_expression.append(f"timestamp >= {time_range.start_timestamp:d}")
-
-            if time_range.end_timestamp is not None:
-                filter_expression.append(f"timestamp <= {time_range.end_timestamp:d}")
-
-            filter_expression = " AND ".join(filter_expression)
-
         return self._GetAttributeContainersWithFilter(
             self._CONTAINER_TYPE_EVENT,
             column_names=column_names,
-            filter_expression=filter_expression,
+            filter_expression=self._GetTimeRangeFilterExpression(time_range),
             order_by="timestamp",
         )
 
