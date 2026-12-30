@@ -1200,6 +1200,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         try:
             self._task_queue.PushItem(task, block=False)
+            self._task_manager.UpdateTaskAsQueued(task)
             is_scheduled = True
 
         except errors.QueueFull:
