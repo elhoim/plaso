@@ -1,5 +1,7 @@
 """Windows drivers and services Registry key parser plugin."""
 
+import re
+
 from plaso.containers import events
 from plaso.parsers import winreg_parser
 from plaso.parsers.winreg_plugins import interface
@@ -41,17 +43,44 @@ class WindowsRegistryServiceEventData(events.EventData):
         self.values = None
 
 
+class ServicesRegistryKeyFilter(interface.WindowsRegistryKeyWithValuesFilter):
+    """Windows drivers and services Registry key filter."""
+
+    _KEY_PATH_PREFIX_RE = re.compile(
+        r"HKEY_LOCAL_MACHINE\\System\\(CurrentControlSet|ControlSet[0-9]{3})\\"
+        r"Services\\",
+        re.IGNORECASE,
+    )
+
+    _VALUE_NAMES = ["Start", "Type"]
+
+    def __init__(self):
+        """Initializes a Windows drivers and services Registry key filter."""
+        super().__init__(self._VALUE_NAMES)
+
+    def Match(self, registry_key):
+        """Determines if a Windows Registry key matches the filter.
+
+        Args:
+          registry_key (dfwinreg.WinRegistryKey): Windows Registry key.
+
+        Returns:
+          bool: True if the keys match.
+        """
+        # Check the key path first since reading the values is more expensive.
+        if not self._KEY_PATH_PREFIX_RE.match(registry_key.path):
+            return False
+
+        return super().Match(registry_key)
+
+
 class ServicesPlugin(interface.WindowsRegistryPlugin):
     """Plug-in to format the Services and Drivers keys having Type and Start."""
 
     NAME = "windows_services"
     DATA_FORMAT = "Windows drivers and services Registry data"
 
-    # TODO: use a key path prefix match here. Might be more efficient.
-    # HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services
-    FILTERS = frozenset(
-        [interface.WindowsRegistryKeyWithValuesFilter(["Start", "Type"])]
-    )
+    FILTERS = frozenset([ServicesRegistryKeyFilter()])
 
     def _GetServiceDll(self, registry_key):
         """Retrieves the service DLL value.
