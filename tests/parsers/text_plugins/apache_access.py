@@ -60,6 +60,28 @@ class ApacheAccessLogTextPluginTest(test_lib.TextPluginTestCase):
 
         self.assertFalse(plugin.CheckRequiredFormat(parser_mediator, text_reader))
 
+        # Check X-Forwarded-For and response time format.
+        file_object = io.BytesIO(
+            b"1.2.3.4,192.168.1.1 10.0.0.1 - - [25/Oct/2021:09:01:28 +0000] "
+            b'"GET / HTTP/1.1" 302 280 306\n'
+        )
+        text_reader = text_parser.EncodedTextReader(file_object)
+        text_reader.ReadLines()
+
+        self.assertTrue(plugin.CheckRequiredFormat(parser_mediator, text_reader))
+
+        # Only one of X-Forwarded-For and response time is not a supported format.
+        for data in (
+            b'1.2.3.4 10.0.0.1 - - [25/Oct/2021:09:01:28 +0000] "GET / HTTP/1.1" '
+            b"302 280\n",
+            b'10.0.0.1 - - [25/Oct/2021:09:01:28 +0000] "GET / HTTP/1.1" '
+            b"302 280 306\n",
+        ):
+            text_reader = text_parser.EncodedTextReader(io.BytesIO(data))
+            text_reader.ReadLines()
+
+            self.assertFalse(plugin.CheckRequiredFormat(parser_mediator, text_reader))
+
         # Check non-matching format.
         file_object = io.BytesIO(
             b"Jan 22 07:52:33 myhostname.myhost.com client[30840]: INFO No new "
@@ -208,6 +230,64 @@ class ApacheAccessLogTextPluginTest(test_lib.TextPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithForwardedFor(self):
+        """Tests the Process function with X-Forwarded-For and response time."""
+        plugin = apache_access.ApacheAccessLogTextPlugin()
+        storage_writer = self._ParseLogLines(
+            plugin,
+            b'1.2.3.4 10.0.0.1 - - [25/Oct/2021:09:01:28 +0000] "GET / HTTP/1.1" '
+            b"302 280 306\n"
+            b"1.2.3.4,192.168.1.1 10.0.0.1 - - [25/Oct/2021:09:01:28 +0000] "
+            b'"GET / HTTP/1.1" 302 280 306\n'
+            b"2001:db8::1, 192.168.1.1 10.0.0.1 - - [25/Oct/2021:09:01:29 +0000] "
+            b'"GET / HTTP/1.1" 200 - 0\n'
+            b'- 10.0.0.1 - - [25/Oct/2021:09:01:30 +0000] "GET / HTTP/1.1" '
+            b"200 280 1024\n",
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 4)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "data_type": "apache:access_log:entry",
+            "forwarded_for": "1.2.3.4",
+            "http_request": "GET / HTTP/1.1",
+            "http_request_referer": None,
+            "http_request_user_agent": None,
+            "http_response_bytes": 280,
+            "http_response_code": 302,
+            "ip_address": "10.0.0.1",
+            "recorded_time": "2021-10-25T09:01:28+00:00",
+            "remote_name": None,
+            "response_time": 306,
+            "username": None,
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+        for index, response_time, forwarded_for in (
+            (1, 306, "1.2.3.4, 192.168.1.1"),
+            (2, 0, "2001:db8::1, 192.168.1.1"),
+            (3, 1024, None),
+        ):
+            expected_event_values = {
+                "data_type": "apache:access_log:entry",
+                "forwarded_for": forwarded_for,
+                "ip_address": "10.0.0.1",
+                "response_time": response_time,
+            }
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.CheckEventData(event_data, expected_event_values)
 
     def testProcessWithLeadingWhitespace(self):
         """Tests the Process function with leading whitespace in header values."""

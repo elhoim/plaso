@@ -10,6 +10,8 @@ message:
 - 'user_agent: {http_request_user_agent}'
 - 'server_name: {server_name}'
 - 'port: {port_number}'
+- 'forwarded_for: {forwarded_for}'
+- 'response_time: {response_time}'
 short_message:
 - '{http_request}'
 - 'from: {ip_address}'
