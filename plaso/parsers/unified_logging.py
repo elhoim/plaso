@@ -2543,6 +2543,8 @@ class TraceV3File(BaseUnifiedLoggingFile):
     _FLAG_HAS_LARGE_OFFSET = 0x0020
     _FLAG_HAS_PRIVATE_STRINGS_RANGE = 0x0100
 
+    _MAXIMUM_LZ4_UNCOMPRESSED_DATA_SIZE = 64 * 1024 * 1024
+
     _SUPPORTED_STRINGS_FILE_TYPES = (0x0002, 0x0004, 0x0008, 0x000A, 0x000C)
     _UUIDTEXT_STRINGS_FILE_TYPES = (0x0002, 0x0008, 0x000A)
 
@@ -2864,6 +2866,76 @@ class TraceV3File(BaseUnifiedLoggingFile):
         return decoder_object.FormatValue(
             value_data, format_string_operator=format_string_operator
         )
+
+    def _DecompressLZ4Data(self, compressed_data, file_offset):
+        """Decompresses LZ4 compressed data.
+
+        Args:
+          compressed_data (bytes): LZ4 compressed data, which consists of one or more
+              blocks followed by an end of LZ4 compressed stream marker.
+          file_offset (int): offset of the LZ4 compressed data relative to the start
+              of the file.
+
+        Returns:
+          bytes: uncompressed data.
+
+        Raises:
+          ParseError: if the data cannot be decompressed.
+        """
+        data_type_map = self._GetDataTypeMap("tracev3_lz4_block_header")
+
+        uncompressed_data = bytearray()
+
+        data_offset = 0
+        while compressed_data[data_offset : data_offset + 4] != b"bv4$":
+            block_marker = compressed_data[data_offset : data_offset + 4]
+            if block_marker not in (b"bv41", b"bv4-"):
+                raise errors.ParseError(
+                    f"Unsupported LZ4 block marker at offset: "
+                    f"0x{file_offset + data_offset:08x}"
+                )
+
+            lz4_block_header = self._ReadStructureFromByteStream(
+                compressed_data[data_offset : data_offset + 12],
+                file_offset + data_offset,
+                data_type_map,
+            )
+
+            uncompressed_data_size = (
+                len(uncompressed_data) + lz4_block_header.uncompressed_data_size
+            )
+            if uncompressed_data_size > self._MAXIMUM_LZ4_UNCOMPRESSED_DATA_SIZE:
+                raise errors.ParseError(
+                    f"LZ4 uncompressed chunk size: {uncompressed_data_size:d} exceeds "
+                    f"maximum."
+                )
+
+            if lz4_block_header.signature == b"bv41":
+                data_offset += 12
+                data_end_offset = data_offset + lz4_block_header.compressed_data_size
+
+                # Note that a compressed block can refer to uncompressed data of the
+                # preceding blocks, up to the maximum LZ4 match distance of 64 KiB.
+                try:
+                    uncompressed_block = lz4.block.decompress(
+                        compressed_data[data_offset:data_end_offset],
+                        uncompressed_size=lz4_block_header.uncompressed_data_size,
+                        dict=bytes(uncompressed_data[-65536:]),
+                    )
+                except (ValueError, lz4.block.LZ4BlockError) as exception:
+                    raise errors.ParseError(
+                        f"Unable to decompress LZ4 chunk with error: {exception!s}"
+                    )
+
+            else:
+                data_offset += 8
+                data_end_offset = data_offset + lz4_block_header.uncompressed_data_size
+                uncompressed_block = compressed_data[data_offset:data_end_offset]
+
+            uncompressed_data.extend(uncompressed_block)
+            data_offset = data_end_offset
+
+        return bytes(uncompressed_data)
 
     def _GetCatalogSubSystemStringMap(self, catalog):
         """Retrieves a map of the catalog sub system strings and offsets.
@@ -3371,43 +3443,7 @@ class TraceV3File(BaseUnifiedLoggingFile):
         """
         chunk_data = file_object.read(chunk_header.chunk_data_size)
 
-        data_type_map = self._GetDataTypeMap("tracev3_lz4_block_header")
-
-        lz4_block_header, _ = self._ReadStructureFromFileObject(
-            file_object, file_offset, data_type_map
-        )
-
-        if lz4_block_header.signature == b"bv41":
-            if lz4_block_header.uncompressed_data_size > 64 * 1024 * 1024:
-                raise errors.ParseError(
-                    f"LZ4 uncompressed chunk size: "
-                    f"{lz4_block_header.uncompressed_data_size:d} exceeds maximum."
-                )
-
-            end_of_data_offset = 12 + lz4_block_header.compressed_data_size
-            try:
-                uncompressed_data = lz4.block.decompress(
-                    chunk_data[12:end_of_data_offset],
-                    uncompressed_size=lz4_block_header.uncompressed_data_size,
-                )
-            except (ValueError, lz4.block.LZ4BlockError) as exception:
-                raise errors.ParseError(
-                    f"Unable to decompress LZ4 chunk with error: {exception!s}"
-                )
-
-        elif lz4_block_header.signature == b"bv4-":
-            end_of_data_offset = 8 + lz4_block_header.uncompressed_data_size
-            uncompressed_data = chunk_data[8:end_of_data_offset]
-
-        else:
-            raise errors.ParseError("Unsupported start of LZ4 block marker")
-
-        end_of_lz4_block_marker = chunk_data[
-            end_of_data_offset : end_of_data_offset + 4
-        ]
-
-        if end_of_lz4_block_marker != b"bv4$":
-            raise errors.ParseError("Unsupported end of LZ4 block marker")
+        uncompressed_data = self._DecompressLZ4Data(chunk_data, file_offset)
 
         data_type_map = self._GetDataTypeMap("tracev3_chunk_header")
 
