@@ -21,6 +21,7 @@ from plaso.parsers.text_plugins import iis
 from plaso.parsers.text_plugins import ios_lockdownd
 from plaso.parsers.text_plugins import ios_logd
 from plaso.parsers.text_plugins import ios_sysdiag_log
+from plaso.parsers.text_plugins import jenkins
 from plaso.parsers.text_plugins import jira_access
 from plaso.parsers.text_plugins import macos_appfirewall
 from plaso.parsers.text_plugins import macos_launchd
