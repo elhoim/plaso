@@ -23,7 +23,7 @@ class _FakeNsrlsvrSocket:
     def __init__(self):
         """Initializes a fake socket."""
         super().__init__()
-        self._data = None
+        self._data = b""
 
     # Note: that the following functions do not follow the style guide
     # because they are part of the socket interface.
@@ -32,13 +32,13 @@ class _FakeNsrlsvrSocket:
     # pylint: disable=unused-argument
     def recv(self, buffer_size):
         """Simulates the socket.recv method."""
-        expected_data = self._data == self._EXPECTED_DATA
-        self._data = None
+        queries = self._data.splitlines(keepends=True)
+        self._data = b""
 
-        if expected_data:
-            return b"OK 1\n"
-
-        return b"OK 0\n"
+        return b"".join(
+            b"OK 1\n" if query == self._EXPECTED_DATA else b"OK 0\n"
+            for query in queries
+        )
 
     def sendall(self, data):
         """Simulates the socket.sendall method."""
@@ -132,8 +132,8 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
         expected_labels = ["nsrl_present"]
         self.assertEqual(labels, expected_labels)
 
-    def testQueryHashEdgeCasesAndTestConnection(self):
-        """Tests _QueryHash protocol errors, injection guard, and TestConnection."""
+    def testQueryHashesEdgeCasesAndTestConnection(self):
+        """Tests _QueryHashes protocol errors, injection guard, and TestConnection."""
         plugin = TestNsrlsvrAnalysisPlugin()
         plugin.SetHost("localhost")
         plugin.SetPort(9120)
@@ -145,7 +145,8 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
         # Reject whitespace/newline protocol injection in digest.
         fake_socket = _FakeNsrlsvrSocket()
         with self.assertLogs("analysis", level="ERROR"):
-            self.assertIsNone(plugin._QueryHash(fake_socket, "abc\nQUERY def"))
+            results = list(plugin._QueryHashes(fake_socket, ["abc\nQUERY def"]))
+        self.assertEqual(results, [])
 
         # Unexpected server response raises socket.error so _Analyze stops
         # reusing the socket.
@@ -159,7 +160,7 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
 
         with self.assertLogs("analysis", level="ERROR"):
             with self.assertRaises(socket.error):
-                plugin._QueryHash(_ErrorSocket(), "d41d8cd98f00b204e9800998ecf8427e")
+                list(plugin._QueryHashes(_ErrorSocket(), [self._EVENT_1_HASH]))
 
         # Fragmented TCP response is reassembled until newline.
         class _FragmentedSocket(_FakeNsrlsvrSocket):
@@ -177,9 +178,8 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
                     return self._chunks.pop(0)
                 return b""
 
-        self.assertTrue(
-            plugin._QueryHash(_FragmentedSocket(), "d41d8cd98f00b204e9800998ecf8427e")
-        )
+        results = list(plugin._QueryHashes(_FragmentedSocket(), [self._EVENT_1_HASH]))
+        self.assertEqual(results, [(self._EVENT_1_HASH, True)])
 
         # Oversized response without newline raises socket.error instead of
         # looping forever.
@@ -193,9 +193,66 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
 
         with self.assertLogs("analysis", level="ERROR"):
             with self.assertRaises(socket.error):
-                plugin._QueryHash(
-                    _UnboundedSocket(), "d41d8cd98f00b204e9800998ecf8427e"
-                )
+                list(plugin._QueryHashes(_UnboundedSocket(), [self._EVENT_1_HASH]))
+
+    def testAnalyzeSendsQueriesBeforeReadingResponses(self):
+        """Tests _Analyze sends all queries at once and keeps partial results."""
+
+        class _BatchSocket(_FakeNsrlsvrSocket):
+            """Socket that answers a batch and is closed before the last response."""
+
+            def __init__(self):
+                """Initializes a fake socket."""
+                super().__init__()
+                self.queries = []
+                self._chunks = [b"OK 1\r\nOK", b" 0\r\n"]
+
+            # pylint: disable=invalid-name
+            def sendall(self, data):
+                """Records sent queries."""
+                self.queries.append(data)
+
+            # pylint: disable=invalid-name
+            def recv(self, buffer_size):
+                """Returns the next part of the responses."""
+                if self._chunks:
+                    return self._chunks.pop(0)
+                return b""
+
+        fake_socket = _BatchSocket()
+
+        class _BatchNsrlsvrPlugin(nsrlsvr.NsrlsvrAnalysisPlugin):
+            """Nsrlsvr plugin returning a controlled fake socket."""
+
+            def _GetSocket(self):
+                """Returns the controlled fake socket."""
+                return fake_socket
+
+        plugin = _BatchNsrlsvrPlugin()
+        plugin.SetHost("localhost")
+        plugin.SetPort(9120)
+
+        # The invalid digests must not shift the responses to another hash.
+        hashes = ["a b", self._EVENT_1_HASH, "\u00e9", self._EVENT_2_HASH, "b" * 32]
+        with self.assertLogs("analysis", level="ERROR") as log_context:
+            analyses = plugin._Analyze(hashes)
+
+        expected_queries = (
+            b"QUERY d41d8cd98f00b204e9800998ecf8427e\n"
+            b"QUERY aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+            b"QUERY bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
+        )
+        self.assertEqual(fake_socket.queries, [expected_queries])
+
+        self.assertEqual(len(log_context.output), 3)
+        self.assertIn("Empty response from nsrlsvr", log_context.output[2])
+
+        results = [
+            (analysis.subject_hash, analysis.hash_information) for analysis in analyses
+        ]
+        self.assertEqual(
+            results, [(self._EVENT_1_HASH, True), (self._EVENT_2_HASH, False)]
+        )
 
     def testAnalyzeStopsReusingSocketAfterTimeout(self):
         """Tests _Analyze does not reuse a socket after a timeout error."""
@@ -207,17 +264,13 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
                 """Initializes a fake socket."""
                 super().__init__()
                 self.closed = False
-                self.queries = []
-
-            # pylint: disable=invalid-name
-            def sendall(self, data):
-                """Records sent queries."""
-                self.queries.append(data)
+                self.number_of_reads = 0
 
             # pylint: disable=invalid-name
             def recv(self, buffer_size):
-                """Times out on first call and returns stale OK 1 on second."""
-                if len(self.queries) == 1:
+                """Times out on first call and returns stale OK 1 on later calls."""
+                self.number_of_reads += 1
+                if self.number_of_reads == 1:
                     raise socket.timeout("timed out")
                 return b"OK 1\n"
 
@@ -243,7 +296,7 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
             analyses = plugin._Analyze([self._EVENT_1_HASH, self._EVENT_2_HASH])
 
         self.assertEqual(analyses, [])
-        self.assertEqual(len(fake_socket.queries), 1)
+        self.assertEqual(fake_socket.number_of_reads, 1)
         self.assertTrue(fake_socket.closed)
 
 
