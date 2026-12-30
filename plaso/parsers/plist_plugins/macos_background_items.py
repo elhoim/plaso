@@ -16,10 +16,15 @@ class MacOSBackgroundItemEventData(events.EventData):
     """Mac OS background item event data.
 
     Attributes:
+      identifier (str): identifier of the background item container.
+      is_hidden (bool): True if the login item is hidden.
+      item_type (int): type of the background item.
+      login_item_type (int): type of the login item.
       name (str): name.
       target_creation_time (dfdatetime.DateTimeValues): date and time the target was
           created.
       target_path (str): path of the target.
+      user_election (int): user election of the background item container.
       volume_creation_time (dfdatetime.DateTimeValues): date and time the (target)
           volume was created.
       volume_flags (int): volume flags.
@@ -32,9 +37,14 @@ class MacOSBackgroundItemEventData(events.EventData):
     def __init__(self):
         """Initializes event data."""
         super().__init__(data_type=self.DATA_TYPE)
+        self.identifier = None
+        self.is_hidden = None
+        self.item_type = None
+        self.login_item_type = None
         self.name = None
         self.target_creation_time = None
         self.target_path = None
+        self.user_election = None
         self.volume_creation_time = None
         self.volume_flags = None
         self.volume_mount_point = None
@@ -302,13 +312,36 @@ class MacOSBackgroundItemsPlistPlugin(
             for container in all_containers:
                 if not isinstance(container, dict):
                     continue
+
+                identifier = container.get("identifier")
+                user_election = container.get("userElection")
+
+                internal_items = container.get("internalItems")
+                bookmark = (
+                    internal_items.get("bookmark")
+                    if isinstance(internal_items, dict)
+                    else None
+                )
+                internal_bookmark_data = (
+                    bookmark.get("data") if isinstance(bookmark, dict) else None
+                )
+
                 bookmark = container.get("bookmark")
                 bookmark_data = (
                     bookmark.get("data") if isinstance(bookmark, dict) else None
                 )
-                if isinstance(bookmark_data, bytes) and bookmark_data:
+
+                # Generate an additional event data container if the container level
+                # bookmark data differs from that of the internal items.
+                if (
+                    isinstance(bookmark_data, bytes)
+                    and bookmark_data
+                    and bookmark_data != internal_bookmark_data
+                ):
                     corrupted = False
                     event_data = MacOSBackgroundItemEventData()
+                    event_data.identifier = identifier
+                    event_data.user_election = user_election
 
                     try:
                         self._ParseBookmarkData(bookmark_data, event_data)
@@ -318,25 +351,19 @@ class MacOSBackgroundItemsPlistPlugin(
                         )
                         corrupted = True
 
-                    # For now generate an additional event data container if container
-                    # level bookmark data is present.
                     parser_mediator.ProduceEventData(event_data, corrupted=corrupted)
 
                 corrupted = False
                 event_data = MacOSBackgroundItemEventData()
+                event_data.identifier = identifier
+                event_data.is_hidden = internal_items.get("hidden")
+                event_data.item_type = internal_items.get("type")
+                event_data.login_item_type = internal_items.get("loginItemType")
+                event_data.user_election = user_election
 
-                internal_items = container.get("internalItems")
-                bookmark = (
-                    internal_items.get("bookmark")
-                    if isinstance(internal_items, dict)
-                    else None
-                )
-                bookmark_data = (
-                    bookmark.get("data") if isinstance(bookmark, dict) else None
-                )
-                if isinstance(bookmark_data, bytes) and bookmark_data:
+                if isinstance(internal_bookmark_data, bytes) and internal_bookmark_data:
                     try:
-                        self._ParseBookmarkData(bookmark_data, event_data)
+                        self._ParseBookmarkData(internal_bookmark_data, event_data)
                     except errors.ParseError as exception:
                         parser_mediator.ProduceWarning(
                             f"unable to parse internal items bookmark data with error: "

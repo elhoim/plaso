@@ -215,6 +215,11 @@ message:
 - 'Volume name: {volume_name}'
 - 'Volume mount point: {volume_mount_point}'
 - 'Volume flags: {volume_flag_values}'
+- 'Identifier: {identifier}'
+- 'Item type: {item_type}'
+- 'Login item type: {login_item_type}'
+- 'Hidden: {is_hidden}'
+- 'User election: {user_election}'
 short_message:
 - 'Login item {name}'
 - 'points to {target_path}'
