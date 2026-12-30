@@ -146,6 +146,9 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
 
     _AMCACHE_P_INSTALLATION_TIME = "a"
 
+    # File size string formatted as: "0x7fac0"
+    _FILE_SIZE_RE = re.compile(r"0x[0-9a-fA-F]{1,16}")
+
     # Date and time string formatted as: "MM/DD/YYYY hh:mm:ss"
     # for example "04/07/2014 15:18:49"
     # TODO: determine if this is true for other locales.
@@ -224,9 +227,14 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
         for value_name, attribute_name in self._APPLICATION_SUB_KEY_VALUES.items():
             value = application_sub_key.GetValueByName(value_name)
             if value:
-                value_data = self._GetValueDataAsObject(
-                    parser_mediator, application_sub_key.path, value_name, value
-                )
+                if attribute_name == "file_size":
+                    value_data = self._ParseFileSizeValue(
+                        parser_mediator, application_sub_key.path, value
+                    )
+                else:
+                    value_data = self._GetValueDataAsObject(
+                        parser_mediator, application_sub_key.path, value_name, value
+                    )
                 setattr(event_data, attribute_name, value_data)
 
         install_date_value = application_sub_key.GetValueByName("InstallDate")
@@ -340,6 +348,39 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
             for file_reference_key in volume_key.GetSubkeys():
                 self._ParseFileReferenceKey(parser_mediator, file_reference_key)
 
+    def _ParseFileSizeValue(self, parser_mediator, key_path, registry_value):
+        """Parses a file size value.
+
+        Note that the file size is stored either as an integer or as a string that
+        contains a hexadecimal number.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          key_path (str): key path.
+          registry_value (dfwinreg.WinRegistryValue): Windows Registry value.
+
+        Returns:
+          int: file size in bytes or None if not available.
+        """
+        if not registry_value.data:
+            return None
+
+        file_size = self._GetValueDataAsObject(
+            parser_mediator, key_path, registry_value.name, registry_value
+        )
+        if file_size is None or isinstance(file_size, int):
+            return file_size
+
+        if isinstance(file_size, str) and self._FILE_SIZE_RE.fullmatch(file_size):
+            return int(file_size, 16)
+
+        parser_mediator.ProduceWarning(
+            f"unsupported {registry_value.name:s} value data: {file_size!s} in key: "
+            f"{key_path:s}"
+        )
+        return None
+
     def _ParseFileReferenceKey(self, parser_mediator, file_reference_key):
         """Parses a file reference key (sub key of Root\\File\\%VOLUME%) for events.
 
@@ -375,9 +416,14 @@ class AMCachePlugin(interface.WindowsRegistryPlugin):
             if not value:
                 continue
 
-            value_data = self._GetValueDataAsObject(
-                parser_mediator, file_reference_key.path, value_name, value
-            )
+            if attribute_name == "file_size":
+                value_data = self._ParseFileSizeValue(
+                    parser_mediator, file_reference_key.path, value
+                )
+            else:
+                value_data = self._GetValueDataAsObject(
+                    parser_mediator, file_reference_key.path, value_name, value
+                )
             if (
                 attribute_name == "sha1"
                 and isinstance(value_data, str)

@@ -1,5 +1,7 @@
 """Parser for NetworkMiner .fileinfos files."""
 
+import re
+
 from dfdatetime import time_elements as dfdatetime_time_elements
 
 from plaso.containers import events
@@ -16,7 +18,7 @@ class NetworkMinerEventData(events.EventData):
       file_details (str): Details about the file.
       file_md5 (str): MD5 hash of the file.
       file_path (str): File path to where it was downloaded.
-      file_size (str): Size of the file.
+      file_size (int): Size of the file in bytes.
       filename (str): Name of the file.
       source_ip (str): Originating IP address.
       source_port (str): Originating port number.
@@ -69,13 +71,41 @@ class NetworkMinerParser(dsv_parser.DSVParser):
             "file_md5",
             "filename",
             "file_path",
-            "file_size",
             "source_ip",
             "source_port",
         ]
     )
 
+    # File size string formatted as: "98 500 B", where a space is used as thousands
+    # separator.
+    _FILE_SIZE_RE = re.compile(r"([0-9]{1,19}(?: [0-9]{3}){0,6})(?: B)?")
+
     _MINIMUM_NUMBER_OF_COLUMNS = 13
+
+    def _ParseFileSize(self, parser_mediator, row_offset, file_size_string):
+        """Parses a file size string.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers and
+              other components, such as storage and dfVFS.
+          row_offset (int): line number of the row.
+          file_size_string (str): file size string.
+
+        Returns:
+          int: file size in bytes or None if not available.
+        """
+        if not file_size_string:
+            return None
+
+        re_match = self._FILE_SIZE_RE.fullmatch(file_size_string)
+        if not re_match:
+            parser_mediator.ProduceWarning(
+                f"unsupported file size value: '{file_size_string!s}' in row: "
+                f"{row_offset:d}"
+            )
+            return None
+
+        return int(re_match.group(1).replace(" ", ""), 10)
 
     def ParseRow(self, parser_mediator, row_offset, row):
         """Parses a line of the log file and produces events.
@@ -104,6 +134,9 @@ class NetworkMinerParser(dsv_parser.DSVParser):
             corrupted = True
 
         event_data = NetworkMinerEventData()
+        event_data.file_size = self._ParseFileSize(
+            parser_mediator, row_offset, row["file_size"]
+        )
         event_data.written_time = date_time
 
         for attribute_name in self._ATTRIBUTE_NAMES:

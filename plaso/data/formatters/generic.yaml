@@ -611,7 +611,7 @@ message:
 - 'Destination Port: {destination_port}'
 - '{filename}'
 - '{file_path}'
-- '{file_size}'
+- 'File size: {file_size}'
 - '{file_md5}'
 - '{file_details}'
 short_message:
