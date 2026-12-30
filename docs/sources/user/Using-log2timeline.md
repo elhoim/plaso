@@ -21,7 +21,7 @@ perhaps less used ones.
 * **-z TIME_ZONE**, **--timezone TIME_ZONE**: time zone of date and time values in the source data that are stored without a time zone indicator, such as "UTC" or "Europe/Amsterdam". By default the time zone is determined from the source data where possible, otherwise UTC is used. Use `-z list` to list the supported time zones.
 * **--archives TYPES**: comma separated list of archive and storage media image types, such as `tar,zip`, for which to process embedded file entries. Use `--archives list` to list the supported types. Note that this can make processing significantly slower.
 * **--hashers HASHER_LIST**: comma separated list of hashers to use, such as `md5,sha256`. Use `--hashers list` to list the supported hashers.
-* **--yara_rules PATH**: path to a file containing Yara rules definitions to match against the content of files.
+* **--yara_rules PATH**: path to a file containing Yara rules definitions to match against the content of files. Rules can use the external variable `filename`, which contains the name of the file without its path.
 * **--workers WORKERS**: number of worker processes. The default is the number of available system CPUs minus one, for the main (foreman) process.
 * **--temporary_directory DIRECTORY**: directory to store temporary files created during processing.
 * **--status_view TYPE**: processing status view mode: "file", "linear", "none" or "window".

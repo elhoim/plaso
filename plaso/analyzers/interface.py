@@ -17,6 +17,11 @@ class BaseAnalyzer:
     INCREMENTAL_ANALYZER = False
     SIZE_LIMIT = 32 * 1024 * 1024
 
+    def __init__(self):
+        """Initializes an analyzer."""
+        super().__init__()
+        self._filename = None
+
     @abc.abstractmethod
     def Analyze(self, data):
         """Analyzes a block of data, updating the state of the analyzer.
@@ -37,3 +42,11 @@ class BaseAnalyzer:
     @abc.abstractmethod
     def Reset(self):
         """Resets the internal state of the analyzer."""
+
+    def SetFilename(self, filename):
+        """Sets the name of the file that will be analyzed.
+
+        Args:
+          filename (str): name of the file.
+        """
+        self._filename = filename

@@ -45,6 +45,25 @@ class YaraAnalyzerTest(shared_test_lib.BaseTestCase):
 
         self.assertIsNotNone(analyzer._rules)
 
+    def testCompileRules(self):
+        """Tests the CompileRules function."""
+        # Test a rule that uses an external variable.
+        rules = yara_analyzer.YaraAnalyzer.CompileRules(
+            'rule Test { condition: filename == "test_pe.exe" }'
+        )
+        self.assertIsNotNone(rules)
+
+        # Test a rule that has the same name as an external variable.
+        rules = yara_analyzer.YaraAnalyzer.CompileRules(
+            "rule filename { condition: true }"
+        )
+        self.assertIsNotNone(rules)
+
+        with self.assertRaises(yara_analyzer._YaraError):
+            yara_analyzer.YaraAnalyzer.CompileRules(
+                'rule Test { condition: bogus == "test_pe.exe" }'
+            )
+
     def testMatchFile(self):
         """Tests that the Yara analyzer correctly matches a file."""
         test_yara_rules = self._ReadTestRuleFile()
@@ -96,6 +115,32 @@ class YaraAnalyzerTest(shared_test_lib.BaseTestCase):
         analyzer._rules = _RaisingRules(yara_analyzer._YaraError("error"))
         with self.assertLogs("analyzers", level="ERROR"):
             analyzer.Analyze(b"data")
+
+    def testMatchFilename(self):
+        """Tests that the Yara analyzer correctly matches a filename."""
+        analyzer = yara_analyzer.YaraAnalyzer()
+        analyzer.SetRules(
+            'rule Name { condition: filename == "test.exe" } '
+            'rule Content { strings: $mz = "MZ" condition: $mz at 0 }'
+        )
+
+        analyzer.SetFilename("test.exe")
+        analyzer.Analyze(b"MZ")
+        results = analyzer.GetResults()
+        self.assertEqual(results[0].attribute_value, ["Name", "Content"])
+
+        # Test that the filename is reset.
+        analyzer.Reset()
+        analyzer.Analyze(b"MZ")
+        results = analyzer.GetResults()
+        self.assertEqual(results[0].attribute_value, ["Content"])
+
+        # Test a filename that cannot be encoded as UTF-8.
+        analyzer.Reset()
+        analyzer.SetFilename("test\udc80.exe")
+        analyzer.Analyze(b"MZ")
+        results = analyzer.GetResults()
+        self.assertEqual(results[0].attribute_value, ["Content"])
 
 
 if __name__ == "__main__":
