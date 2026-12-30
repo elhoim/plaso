@@ -21,7 +21,7 @@ class AppCompatCacheEventData(events.EventData):
       entry_index (int): cache entry index number for the record.
       file_entry_modification_time (dfdatetime.DateTimeValues): last modification date
           and time of the corresponding file entry.
-      insertion_flags (int): Execution flag.
+      insertion_flags (int): insertion flags.
       key_path (str): Windows Registry key path.
       last_update_time (dfdatetime.DateTimeValues): last update date and time of the
           Application Compatibility Cache entry.
