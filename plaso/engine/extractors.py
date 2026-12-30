@@ -331,6 +331,30 @@ class EventDataExtractor:
                 parser_mediator, self._filestat_parser, file_entry
             )
 
+    def ParseItemRange(self, parser_mediator, file_entry, item_range):
+        """Parses a range of items of a file entry.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          file_entry (dfvfs.FileEntry): file entry.
+          item_range (FileItemRange): range of items to parse.
+
+        Raises:
+          RuntimeError: if the file-like object or the parser object is missing.
+        """
+        parser = self._parsers.get(item_range.parser_name)
+        if not parser:
+            raise RuntimeError(
+                f"Parser object missing for parser: {item_range.parser_name:s}"
+            )
+
+        parser_mediator.SetItemRange(item_range)
+        try:
+            self._ParseDataStreamWithParser(parser_mediator, parser, file_entry, "")
+        finally:
+            parser_mediator.SetItemRange(None)
+
     def ParseMetadataFile(self, parser_mediator, file_entry, data_stream_name):
         """Parses a metadata file.
 

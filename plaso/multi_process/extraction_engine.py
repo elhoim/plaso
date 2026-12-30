@@ -1,7 +1,9 @@
 """The task-based multi-process processing extraction engine."""
 
+import collections
 import heapq
 import logging
+import math
 import multiprocessing
 import os
 import time
@@ -117,6 +119,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
     _CONTAINER_TYPE_EVENT_DATA = events.EventData.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_DATA_STREAM = events.EventDataStream.CONTAINER_TYPE
     _CONTAINER_TYPE_EVENT_SOURCE = event_sources.EventSource.CONTAINER_TYPE
+    _CONTAINER_TYPE_FILE_ITEM_RANGE = tasks.FileItemRange.CONTAINER_TYPE
     _CONTAINER_TYPE_TASK = tasks.Task.CONTAINER_TYPE
 
     # Maximum number of dfVFS file system objects to cache in the foreman process.
@@ -141,6 +144,13 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
     # Size in bytes of the data of regular files that, when reached, stops more
     # path specifications being added to a task.
     _MAXIMUM_TASK_DATA_SIZE = 1024 * 1024
+
+    # Minimum number of items, such as event records, per task of a file that is split.
+    _MINIMUM_NUMBER_OF_ITEMS_PER_TASK = 2500
+
+    # Number of tasks per worker process of a file that is split. Every task opens
+    # the file, hence a larger number increases the time spent on reading the file.
+    _NUMBER_OF_TASKS_PER_WORKER = 4
 
     _TASK_QUEUE_TIMEOUT_SECONDS = 2
 
@@ -214,6 +224,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         self._enable_sigsegv_handler = False
         self._event_data_timeliner = None
         self._file_system_cache = []
+        self._item_ranges = collections.deque()
         self._maximum_number_of_containers = 50
         self._maximum_number_of_tasks = maximum_number_of_tasks
         self._merge_task = None
@@ -426,6 +437,29 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
         return task
 
+    def _CreateItemRangeTask(self, session_identifier):
+        """Creates a task to process the next range of items of a file that is split.
+
+        Args:
+          session_identifier (str): the identifier of the session the tasks are
+              part of.
+
+        Returns:
+          Task: task or None if there are no ranges of items to process.
+        """
+        if not self._item_ranges:
+            return None
+
+        item_range = self._item_ranges.popleft()
+
+        task = self._task_manager.CreateTask(
+            session_identifier, storage_format=self._task_storage_format
+        )
+        task.file_entry_type = dfvfs_definitions.FILE_ENTRY_TYPE_FILE
+        task.item_range = item_range
+        task.path_specs = [item_range.event_data_stream.path_spec]
+        return task
+
     def _FillEventSourceHeap(
         self, storage_writer, event_source_heap, start_with_first=False
     ):
@@ -609,6 +643,20 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 logger.error(message)
                 self._ProduceMergeWarning(storage_writer, message)
                 return
+
+        elif container.CONTAINER_TYPE == self._CONTAINER_TYPE_EVENT_DATA_STREAM:
+            item_range = getattr(self._merge_task, "item_range", None)
+            if item_range:
+                # The event data stream was merged with the task that split the file.
+                merge_helper.SetAttributeContainerIdentifier(
+                    container.GetIdentifier().CopyToString(),
+                    item_range.event_data_stream.GetIdentifier(),
+                )
+                return
+
+        elif container.CONTAINER_TYPE == self._CONTAINER_TYPE_FILE_ITEM_RANGE:
+            self._SplitItemRange(storage_writer, merge_helper, container)
+            return
 
         lookup_key = None
         if container.CONTAINER_TYPE in (
@@ -988,6 +1036,7 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
         logger.debug("Task scheduler started")
 
         self._status = definitions.STATUS_INDICATOR_RUNNING
+        self._item_ranges.clear()
         self._processed_event_source_identifiers.clear()
 
         # TODO: make tasks persistent.
@@ -1016,6 +1065,9 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
                 if not task:
                     task = self._task_manager.CreateRetryTask()
+
+                if not task:
+                    task = self._CreateItemRangeTask(session_identifier)
 
                 if not task and event_source:
                     task = self._CreateTask(
@@ -1060,7 +1112,9 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 if event_source:
                     has_activity = True
 
-                has_pending_tasks = self._task_manager.HasPendingTasks()
+                has_pending_tasks = (
+                    bool(self._item_ranges) or self._task_manager.HasPendingTasks()
+                )
 
                 # Back off when there is no work to prevent the task scheduler loop
                 # from busy waiting for workers to finish their tasks.
@@ -1209,6 +1263,38 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             self._processing_profiler.StopTiming("schedule_task")
 
         return is_scheduled
+
+    def _SplitItemRange(self, storage_writer, merge_helper, item_range):
+        """Splits a range of items of a file into ranges to process by separate tasks.
+
+        Args:
+          storage_writer (StorageWriter): storage writer for a session storage.
+          merge_helper (ExtractionTaskMergeHelper): helper to merge attribute
+              containers.
+          item_range (FileItemRange): range of items.
+        """
+        event_data_stream_identifier = item_range.GetEventDataStreamIdentifier()
+        event_data_stream = storage_writer.GetAttributeContainerByIdentifier(
+            self._CONTAINER_TYPE_EVENT_DATA_STREAM,
+            merge_helper.GetAttributeContainerIdentifier(
+                event_data_stream_identifier.CopyToString()
+            ),
+        )
+        number_of_tasks = (
+            self._number_of_worker_processes * self._NUMBER_OF_TASKS_PER_WORKER
+        )
+        number_of_items = max(
+            math.ceil(item_range.end_item / number_of_tasks),
+            self._MINIMUM_NUMBER_OF_ITEMS_PER_TASK,
+        )
+        for first_item in range(0, item_range.end_item, number_of_items):
+            task_item_range = tasks.FileItemRange(
+                first_item=first_item,
+                end_item=min(first_item + number_of_items, item_range.end_item),
+                parser_name=item_range.parser_name,
+            )
+            task_item_range.event_data_stream = event_data_stream
+            self._item_ranges.append(task_item_range)
 
     def _StartWorkerProcess(self, process_name):
         """Creates, starts, monitors and registers a worker process.

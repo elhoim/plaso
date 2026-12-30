@@ -1118,6 +1118,43 @@ class EventExtractionWorker:
             self.last_activity_timestamp = time.time()
             self.processing_status = definitions.STATUS_INDICATOR_IDLE
 
+    def ProcessItemRange(self, parser_mediator, file_entry, item_range):
+        """Processes a range of items of a file entry.
+
+        The metadata of the file entry and the hashes of its content were determined
+        by the task that split the file.
+
+        Args:
+          parser_mediator (ParserMediator): mediates interactions between parsers
+              and other components, such as storage and dfVFS.
+          file_entry (dfvfs.FileEntry): file entry.
+          item_range (FileItemRange): range of items to process.
+        """
+        self.last_activity_timestamp = time.time()
+        self.processing_status = definitions.STATUS_INDICATOR_EXTRACTING
+
+        parser_mediator.SetFileEntry(file_entry)
+
+        try:
+            parser_mediator.ProduceEventDataStream(item_range.event_data_stream)
+
+            if self._processing_profiler:
+                self._processing_profiler.StartTiming("extracting")
+
+            try:
+                self._event_data_extractor.ParseItemRange(
+                    parser_mediator, file_entry, item_range
+                )
+            finally:
+                if self._processing_profiler:
+                    self._processing_profiler.StopTiming("extracting")
+
+        finally:
+            parser_mediator.ResetFileEntry()
+
+            self.last_activity_timestamp = time.time()
+            self.processing_status = definitions.STATUS_INDICATOR_IDLE
+
     def ProcessPathSpec(self, parser_mediator, path_spec):
         """Processes a path specification.
 

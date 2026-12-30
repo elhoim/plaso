@@ -220,6 +220,13 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             self._system_configurations,
             self._windows_event_log_providers,
         )
+        # A task with a file item range cannot be stored in the Redis task store, since
+        # it serializes every attribute of the task and a file item range is not JSON
+        # serializable. The SQLite task store only stores the attributes in the schema.
+        self._parser_mediator.SetSplitFiles(
+            self._processing_configuration.task_storage_format
+            == definitions.STORAGE_FORMAT_SQLITE
+        )
         # We need to initialize the parser and hasher objects after the process
         # has forked otherwise on Windows the "fork" will fail with
         # a PickleError for Python modules that cannot be pickled.
@@ -314,7 +321,9 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
         except RuntimeError:
             logger.debug(f"Queue for {self.name:s} was not opened.")
 
-    def _ProcessPathSpec(self, extraction_worker, parser_mediator, path_spec):
+    def _ProcessPathSpec(
+        self, extraction_worker, parser_mediator, path_spec, item_range=None
+    ):
         """Processes a path specification.
 
         Args:
@@ -322,6 +331,8 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
           parser_mediator (ParserMediator): mediates interactions between parsers and
               other components, such as storage and dfVFS.
           path_spec (dfvfs.PathSpec): path specification.
+          item_range (Optional[FileItemRange]): range of items of the file to process,
+              where None represents the file is processed as a whole.
 
         Returns:
           bool: False if there is no file entry for the path specification, True
@@ -348,7 +359,12 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
                 file_system = file_entry.GetFileSystem()
                 self._CacheFileSystem(file_system)
 
-            extraction_worker.ProcessFileEntry(parser_mediator, file_entry)
+            if item_range:
+                extraction_worker.ProcessItemRange(
+                    parser_mediator, file_entry, item_range
+                )
+            else:
+                extraction_worker.ProcessFileEntry(parser_mediator, file_entry)
 
         except Exception as exception:  # pylint: disable=broad-except
             parser_mediator.ProduceWarning(
@@ -405,10 +421,21 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
 
                 # TODO: add support for more task types.
                 for path_spec in task.path_specs:
-                    self._ProcessPathSpec(
-                        self._extraction_worker, self._parser_mediator, path_spec
+                    has_file_entry = self._ProcessPathSpec(
+                        self._extraction_worker,
+                        self._parser_mediator,
+                        path_spec,
+                        item_range=task.item_range,
                     )
-                    self._number_of_consumed_sources += 1
+                    # The foreman does not open the file entry of a file item range.
+                    if not has_file_entry and task.item_range:
+                        self._parser_mediator.ProduceWarning(
+                            "Unable to open file entry", path_spec=path_spec
+                        )
+
+                    # The source was counted by the task that split the file.
+                    if not task.item_range:
+                        self._number_of_consumed_sources += 1
 
                     if self._abort:
                         break

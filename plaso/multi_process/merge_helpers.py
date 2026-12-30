@@ -5,6 +5,7 @@ from plaso.containers import artifacts
 from plaso.containers import event_sources
 from plaso.containers import events
 from plaso.containers import reports
+from plaso.containers import tasks
 from plaso.containers import warnings
 
 
@@ -116,6 +117,7 @@ class ExtractionTaskMergeHelper(BaseTaskMergeHelper):
     _CONTAINER_TYPES = (
         event_sources.EventSource.CONTAINER_TYPE,
         events.EventDataStream.CONTAINER_TYPE,
+        tasks.FileItemRange.CONTAINER_TYPE,
         # The date-less log helper is needed to generate event from the event
         # data by the timeliner and therefore needs to be merged before event
         # data containers.
