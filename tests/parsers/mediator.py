@@ -392,12 +392,12 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
         self.assertEqual(number_of_item_ranges, 0)
 
         # Test with a file that is split.
-        self.assertEqual(parser_mediator.SelectItemRange(20000), (0, 0))
+        self.assertEqual(parser_mediator.SelectItemRange(10000), (0, 0))
 
         item_ranges = list(storage_writer.GetAttributeContainers("file_item_range"))
         self.assertEqual(len(item_ranges), 1)
         self.assertEqual(item_ranges[0].first_item, 0)
-        self.assertEqual(item_ranges[0].end_item, 20000)
+        self.assertEqual(item_ranges[0].end_item, 10000)
         self.assertEqual(item_ranges[0].parser_name, "winevtx")
         self.assertEqual(
             item_ranges[0].GetEventDataStreamIdentifier().CopyToString(),
