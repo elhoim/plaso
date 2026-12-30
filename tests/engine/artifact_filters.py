@@ -15,6 +15,7 @@ from dfvfs.path import factory as path_spec_factory
 from dfvfs.path import fake_path_spec
 from dfvfs.resolver import resolver as path_spec_resolver
 
+from dfwinreg import fake as dfwinreg_fake
 from dfwinreg import regf as dfwinreg_regf
 from dfwinreg import registry as dfwinreg_registry
 from dfwinreg import registry_searcher as dfwinreg_registry_searcher
@@ -72,6 +73,31 @@ class ArtifactDefinitionsFiltersHelperTest(shared_test_lib.BaseTestCase):
         )
 
         return [test_user1, test_user2]
+
+    def _GetMatchingKeyPaths(self, find_spec, key_paths):
+        """Retrieves the key paths that match a Windows Registry find specification.
+
+        Args:
+          find_spec (dfwinreg.FindSpec): Windows Registry find specification.
+          key_paths (list[str]): Windows Registry key paths to compare.
+
+        Returns:
+          list[str]: key paths that match the find specification.
+        """
+        matching_key_paths = []
+        for key_path in key_paths:
+            # Note that CompareKeyPath of dfwinreg versions before 20261224 also
+            # matches the subkeys of a matching key, hence the depth is checked.
+            last_segment_index = key_path.count("\\")
+            registry_key = dfwinreg_fake.FakeWinRegistryKey(
+                "", relative_key_path=key_path
+            )
+            if find_spec.IsLastKeyPathSegment(
+                last_segment_index
+            ) and find_spec.CompareKeyPath(registry_key):
+                matching_key_paths.append(key_path)
+
+        return matching_key_paths
 
     def testBuildFindSpecsWithFileSystem(self):
         """Tests the BuildFindSpecs function for file type artifacts."""
@@ -466,15 +492,20 @@ class ArtifactDefinitionsFiltersHelperTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(len(find_specs), 1)
 
-        expected_key_path_segments = [
-            "HKEY_LOCAL_MACHINE",
-            "System",
-            "ControlSet.*",
-            "Control",
-            "SecurityProviders",
-            ".*",
+        system_key_path = "HKEY_LOCAL_MACHINE\\System"
+        expected_key_paths = [
+            f"{system_key_path:s}\\ControlSet001\\Control\\SecurityProviders\\WDigest",
+            f"{system_key_path:s}\\ControlSet002\\Control\\SecurityProviders\\SCHANNEL",
         ]
-        self.assertEqual(find_specs[0]._key_path_segments, expected_key_path_segments)
+        other_key_paths = [
+            f"{system_key_path:s}\\ControlSet001\\Control\\SecurityProviders",
+            f"{system_key_path:s}\\ControlSet001\\Control\\Lsa\\WDigest",
+            f"{system_key_path:s}\\Select\\Control\\SecurityProviders\\WDigest",
+        ]
+        key_paths = self._GetMatchingKeyPaths(
+            find_specs[0], expected_key_paths + other_key_paths
+        )
+        self.assertEqual(key_paths, expected_key_paths)
         self.assertEqual(test_filters_helper.registry_artifact_names, {"TestRegistry"})
 
         # Test a Windows Registry value source artifact definition, of which only
@@ -487,17 +518,24 @@ class ArtifactDefinitionsFiltersHelperTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(len(find_specs), 2)
 
-        key_path_segments = sorted(
-            [find_spec._key_path_segments for find_spec in find_specs]
-        )
-        expected_key_path_segments = [
-            "HKEY_LOCAL_MACHINE",
-            "System",
-            "ControlSet001",
-            "Control",
-            "Session\\ Manager",
+        expected_key_paths = [
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Control\\Session Manager",
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet002\\Control\\Session Manager",
         ]
-        self.assertEqual(key_path_segments[0], expected_key_path_segments)
+        other_key_paths = [
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Control",
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet003\\Control\\Session Manager",
+        ]
+        # Note that the order of the find specifications is not defined.
+        key_paths = sorted(
+            [
+                self._GetMatchingKeyPaths(
+                    find_spec, expected_key_paths + other_key_paths
+                )
+                for find_spec in find_specs
+            ]
+        )
+        self.assertEqual(key_paths, [[key_path] for key_path in expected_key_paths])
 
         self.assertEqual(
             test_filters_helper.registry_artifact_names,
@@ -812,39 +850,18 @@ class ArtifactDefinitionsFiltersHelperTest(shared_test_lib.BaseTestCase):
         # Glob expansion should by default recurse ten levels.
         self.assertEqual(len(find_specs), 10)
 
-        # The dfwinreg.FindSpec calls glob2regex, thus the dot in ControlSet.*
-        first_expected_key_path_segments = [
-            "HKEY_LOCAL_MACHINE",
-            "System",
-            "ControlSet.*",
-            "Control",
-            ".*",
-        ]
-        last_expected_key_path_segments = [
-            "HKEY_LOCAL_MACHINE",
-            "System",
-            "ControlSet.*",
-            "Control",
-            ".*",
-            ".*",
-            ".*",
-            ".*",
-            ".*",
-            ".*",
-            ".*",
-            ".*",
-            ".*",
-            ".*",
+        # The key paths range from the Control key itself to 11 levels below it.
+        control_key_path = "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Control"
+        key_paths = [
+            "\\".join([control_key_path] + ["SubKey"] * number_of_levels)
+            for number_of_levels in range(12)
         ]
 
-        first_find_spec = find_specs[0]
-        last_find_spec = find_specs[-1]
-        self.assertEqual(
-            first_find_spec._key_path_segments, first_expected_key_path_segments
-        )
-        self.assertEqual(
-            last_find_spec._key_path_segments, last_expected_key_path_segments
-        )
+        # Each find specification should match a single level.
+        for index, find_spec in enumerate(find_specs):
+            self.assertEqual(
+                self._GetMatchingKeyPaths(find_spec, key_paths), [key_paths[index + 1]]
+            )
 
         # Test CurrentControlSet
         key_path = "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control"
@@ -852,15 +869,19 @@ class ArtifactDefinitionsFiltersHelperTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(len(find_specs), 1)
 
-        # The dfwinreg.FindSpec calls glob2regex, thus the dot in ControlSet.*
-        expected_key_path_segments = [
-            "HKEY_LOCAL_MACHINE",
-            "System",
-            "ControlSet.*",
-            "Control",
+        expected_key_paths = [
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Control",
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet002\\Control",
         ]
-
-        self.assertEqual(find_specs[0]._key_path_segments, expected_key_path_segments)
+        other_key_paths = [
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet001",
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Enum",
+            "HKEY_LOCAL_MACHINE\\System\\Select\\Control",
+        ]
+        key_paths = self._GetMatchingKeyPaths(
+            find_specs[0], expected_key_paths + other_key_paths
+        )
+        self.assertEqual(key_paths, expected_key_paths)
 
         # Test expansion of user home directories
         key_path = "HKEY_USERS\\%%users.sid%%\\Software"
@@ -868,9 +889,16 @@ class ArtifactDefinitionsFiltersHelperTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(len(find_specs), 1)
 
-        expected_key_path_segments = ["HKEY_CURRENT_USER", "Software"]
-
-        self.assertEqual(find_specs[0]._key_path_segments, expected_key_path_segments)
+        expected_key_paths = ["HKEY_CURRENT_USER\\Software"]
+        other_key_paths = [
+            "HKEY_CURRENT_USER",
+            "HKEY_CURRENT_USER\\Software\\Microsoft",
+            "HKEY_USERS\\S-1-5-18\\Software",
+        ]
+        key_paths = self._GetMatchingKeyPaths(
+            find_specs[0], expected_key_paths + other_key_paths
+        )
+        self.assertEqual(key_paths, expected_key_paths)
 
         # Test expansion of single star
         key_path = "HKEY_LOCAL_MACHINE\\Software\\*\\Classes"
@@ -878,9 +906,16 @@ class ArtifactDefinitionsFiltersHelperTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(len(find_specs), 1)
 
-        expected_key_path_segments = ["HKEY_LOCAL_MACHINE", "Software", ".*", "Classes"]
-
-        self.assertEqual(find_specs[0]._key_path_segments, expected_key_path_segments)
+        expected_key_paths = ["HKEY_LOCAL_MACHINE\\Software\\Wow6432Node\\Classes"]
+        other_key_paths = [
+            "HKEY_LOCAL_MACHINE\\Software\\Classes",
+            "HKEY_LOCAL_MACHINE\\Software\\Wow6432Node\\Clients",
+            "HKEY_LOCAL_MACHINE\\Software\\Wow6432Node\\Microsoft\\Classes",
+        ]
+        key_paths = self._GetMatchingKeyPaths(
+            find_specs[0], expected_key_paths + other_key_paths
+        )
+        self.assertEqual(key_paths, expected_key_paths)
 
 
 if __name__ == "__main__":
