@@ -209,6 +209,7 @@ class StorageReader:
         """
         yield from self.GetAttributeContainers(self._CONTAINER_TYPE_SESSION)
 
+    # pylint: disable=unused-argument
     def GetSortedEvents(self, time_range=None, selection=None):
         """Retrieves the events in increasing chronological order.
 
@@ -219,15 +220,12 @@ class StorageReader:
           time_range (Optional[TimeRange]): time range used to filter events
               that fall in a specific period.
           selection (Optional[EventSelection]): selection of the events to retrieve.
-              Note that this is only supported if SUPPORTS_EVENT_SELECTION is True.
+              Note that this is ignored if SUPPORTS_EVENT_SELECTION is False.
 
         Returns:
           generator(EventObject): event generator.
         """
-        if not selection:
-            return self._store.GetSortedEvents(time_range=time_range)
-
-        return self._store.GetSortedEvents(time_range=time_range, selection=selection)
+        return self._store.GetSortedEvents(time_range=time_range)
 
     def HasAttributeContainers(self, container_type):
         """Determines if a store contains a specific type of attribute container.
