@@ -37,6 +37,7 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 * Locate database file (updatedb)
 * MacOS File System Events Disk Log Stream (fseventsd) file
 * [MacOS Keychain](https://github.com/libyal/dtformats/blob/main/documentation/MacOS%20keychain%20database%20file%20format.asciidoc)
+* [mbox](https://www.rfc-editor.org/rfc/rfc4155) mailbox file, only the headers of the messages are parsed
 * McAfee Anti-Virus Logs
 * Microsoft [Internet Explorer History File Format](https://forensics.wiki/internet_explorer_history_file_format) (also known as msie 4 - 9 cache files or index.dat) using [libmsiecf](https://github.com/libyal/libmsiecf)
 * NetworkMiner .fileinfos file
