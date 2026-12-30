@@ -209,6 +209,19 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(len(test_helper._missing_message_strings_cache), 1)
 
+        # Test that a message string that was found by provider identifier is not
+        # used for a lookup with only the same log source.
+        test_helper = winevt_rc.WinevtResourcesHelper(
+            None, shared_test_lib.TEST_DATA_PATH, 0x00000409
+        )
+        message_string = test_helper.GetMessageString(
+            "{15a7a4f8-0072-4eab-abad-f98a4d666aed}", "Bogus", 0xB00003ED, None
+        )
+        self.assertIsNotNone(message_string)
+
+        message_string = test_helper.GetMessageString(None, "Bogus", 0xB00003ED, None)
+        self.assertIsNone(message_string)
+
     def testGetParameterString(self):
         """Tests the GetParameterString function."""
         database_path = self._GetTestFilePath(["winevt-rc.db"])
@@ -279,7 +292,7 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
         self.assertIsNotNone(mapped_message)
 
     def testCacheEvictionAndVersionLookup(self):
-        """Tests cache eviction, event_version keys, and log_source lookup."""
+        """Tests cache eviction and lookup keys."""
 
         class _SmallCacheWinevtResourcesHelper(winevt_rc.WinevtResourcesHelper):
             """Windows EventLog resources helper with small cache limits."""
@@ -288,19 +301,25 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
             _MAXIMUM_CACHED_MISSING_MESSAGE_STRINGS = 1
 
         test_helper = _SmallCacheWinevtResourcesHelper(None, None, 0x0409)
-        test_helper._CacheMessageString("{guid1}", "Source1", 1, 2, "msg1")
-        test_helper._CacheMessageString("{guid2}", "Source2", 3, 4, "msg2")
+        lookup_keys = [
+            ("message", f"{{guid{number:d}}}", "Source", number, 2)
+            for number in range(3)
+        ]
+        test_helper._CacheMessageString(lookup_keys[0], "msg0")
+        test_helper._CacheMessageString(lookup_keys[1], "msg1")
+
+        # The least recently used message string is removed first.
+        self.assertEqual(test_helper._GetCachedMessageString(lookup_keys[0]), "msg0")
+        test_helper._CacheMessageString(lookup_keys[2], "msg2")
 
         self.assertEqual(len(test_helper._message_string_cache), 2)
-        self.assertIsNone(test_helper._GetCachedMessageString("{guid1}", None, 1, 2))
+        self.assertEqual(test_helper._GetCachedMessageString(lookup_keys[0]), "msg0")
+        self.assertIsNone(test_helper._GetCachedMessageString(lookup_keys[1]))
+        self.assertEqual(test_helper._GetCachedMessageString(lookup_keys[2]), "msg2")
 
-        # Lookup via provider_identifier with event_version.
-        self.assertEqual(
-            test_helper._GetCachedMessageString("{guid2}", None, 3, 4), "msg2"
-        )
-        # Lookup via log_source with event_version.
-        self.assertEqual(
-            test_helper._GetCachedMessageString(None, "Source2", 3, 4), "msg2"
+        # Lookup with a different event version.
+        self.assertIsNone(
+            test_helper._GetCachedMessageString(("message", "{guid2}", "Source", 2, 3))
         )
 
         # Missing strings cache clears at limit.

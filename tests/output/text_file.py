@@ -88,6 +88,24 @@ class TextFileOutputModuleTest(test_lib.OutputModuleTestCase):
 
         self.assertEqual(output, "x\\udab3\n")
 
+    def testWriteOutputBuffer(self):
+        """Tests the WriteOutputBuffer function."""
+        output_module = text_file.TextFileOutputModule()
+        output_module.StartOutputBuffer()
+
+        output_module.WriteLine("first")
+        output_module.WriteText("second")
+
+        output_buffer = output_module.GetOutputBuffer()
+        self.assertEqual(output_buffer, ["first\n", "second"])
+        self.assertEqual(output_module.GetOutputBuffer(), [])
+
+        output_module = text_file.TextFileOutputModule()
+        output_module._file_object = io.StringIO()
+
+        output_module.WriteOutputBuffer(None, output_buffer)
+        self.assertEqual(output_module._file_object.getvalue(), "first\nsecond")
+
 
 class SortedTextFileOutputModuleTest(test_lib.OutputModuleTestCase):
     """Tests for the shared functionality for sorted text file output modules."""
@@ -247,6 +265,35 @@ class SortedTextFileOutputModuleTest(test_lib.OutputModuleTestCase):
         )
 
         self.assertEqual(output, "9,b\nz\n10,a\n")
+
+    def testWriteOutputBuffer(self):
+        """Tests the WriteOutputBuffer function."""
+        field_values_list = [
+            {"time": "9", "name": "c"},
+            {"time": "9", "name": "b"},
+            {"time": "9", "name": "a"},
+            {"name": "z"},
+            {"time": "10", "name": "a"},
+        ]
+        output_buffers = []
+        for index in range(0, 5, 2):
+            output_module = TestSortedTextFileOutputModule(None)
+            output_module.StartOutputBuffer()
+            for field_values in field_values_list[index : index + 2]:
+                output_module.WriteFieldValues(None, field_values)
+            output_buffers.append(output_module.GetOutputBuffer())
+
+        # Strings with the same primary sort key must be sorted even if they are
+        # in different output buffers.
+        output_module = TestSortedTextFileOutputModule(None)
+        output_module._file_object = io.StringIO()
+        for output_buffer in output_buffers:
+            output_module.WriteOutputBuffer(None, output_buffer)
+        output_module.WriteFooter()
+
+        self.assertEqual(
+            output_module._file_object.getvalue(), "9,a\n9,b\n9,c\nz\n10,a\n"
+        )
 
 
 if __name__ == "__main__":

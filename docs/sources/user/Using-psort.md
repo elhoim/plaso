@@ -30,6 +30,19 @@ Some other basic options are:
 $ psort.py [-a] [-o FORMAT] [-w OUTPUTFILE] [--output-time-zone TIME_ZONE] STORAGE_FILE FILTER
 ```
 
+By default **psort** uses multiple worker processes to format the events of larger
+storage files (10,000 events or more), on Linux and for the dynamic, json_line,
+l2tcsv, l2ttln, tln and xlsx output formats. The output is the same as that of a
+single process. Use ``--workers`` to change the number of worker processes, where
+``--workers 1`` formats the events in the main process. The default is the number
+of available CPUs minus one, with a maximum of 7.
+
+Events are formatted in the main process when a time slice, an event filter limit
+or profiling is used, also if ``--workers`` is set.
+
+Note that ``--worker_memory_limit`` and ``--worker_timeout`` only apply to analysis
+plugin processes and not to the processes that format events.
+
 ### Output format
 
 **psort** uses output modules to output in different formats. To see a list of

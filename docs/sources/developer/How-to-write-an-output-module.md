@@ -30,6 +30,8 @@ plugin gives you a quick way to see if your code is doing what you expect.
   * Close()
   * GetMissingArguments()
   * WriteFieldValuesOfMACBGroup(output_mediator, macb_group)
+  * WriteOutputBuffer(output_mediator, output_buffer), which writes the output
+    that was buffered by a worker process
   * WriteHeader(output_mediator)
   * WriteFooter()
 * The following class attributes indicate what the output module supports:
@@ -37,6 +39,11 @@ plugin gives you a quick way to see if your code is doing what you expect.
     for example with `psort.py --additional-fields`
   * SUPPORTS_CUSTOM_FIELDS, the output module supports custom fields, for
     example with `psort.py --custom-fields`
+  * SUPPORTS_OUTPUT_BUFFER, the output module can buffer its output, which
+    allows psort to format events in worker processes. When `_output_buffer` is
+    not None `WriteFieldValues()` must append its output to `_output_buffer`
+    instead of writing it. `TextFileOutputModule` does this for output written
+    with `WriteText()` and `WriteLine()`.
   * WRITES_OUTPUT_FILE, the output module writes to an output file. The path
     of the output file is passed to `Open(path=...)`.
 

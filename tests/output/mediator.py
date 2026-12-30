@@ -439,6 +439,22 @@ class OutputMediatorTest(test_lib.OutputModuleTestCase):
         finally:
             storage_writer.Close()
 
+    def testSetStorageReader(self):
+        """Tests the SetStorageReader function."""
+        output_mediator = self._CreateOutputMediator()
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        storage_writer.AddAttributeContainer(
+            artifacts.UserAccountArtifact(identifier="1000", username="myuser")
+        )
+        output_mediator.SetStorageReader(storage_writer)
+
+        _, event_data, _ = containers_test_lib.CreateEventFromValues(
+            {"data_type": "test:event", "user_sid": "1000"}
+        )
+        self.assertEqual(output_mediator.GetUsername(event_data), "myuser")
+
     def testSetTimeZone(self):
         """Tests the SetTimeZone function."""
         storage_writer = fake_writer.FakeStorageWriter()

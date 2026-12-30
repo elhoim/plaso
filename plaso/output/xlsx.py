@@ -21,6 +21,7 @@ class XLSXOutputModule(interface.OutputModule):
 
     SUPPORTS_ADDITIONAL_FIELDS = True
     SUPPORTS_CUSTOM_FIELDS = True
+    SUPPORTS_OUTPUT_BUFFER = True
 
     WRITES_OUTPUT_FILE = True
 
@@ -247,6 +248,10 @@ class XLSXOutputModule(interface.OutputModule):
               modules and other components, such as storage and dfVFS.
           field_values (dict[str, str]): output field values per name.
         """
+        if self._output_buffer is not None:
+            self._output_buffer.append(field_values)
+            return
+
         if self._current_row >= self._MAXIMUM_ROW_COUNT:
             if self._current_row == self._MAXIMUM_ROW_COUNT:
                 logger.error(

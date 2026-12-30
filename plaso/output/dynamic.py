@@ -149,6 +149,7 @@ class DynamicOutputModule(shared_dsv.DSVOutputModule):
 
     SUPPORTS_ADDITIONAL_FIELDS = True
     SUPPORTS_CUSTOM_FIELDS = True
+    SUPPORTS_OUTPUT_BUFFER = True
 
     _DEFAULT_NAMES = [
         "datetime",

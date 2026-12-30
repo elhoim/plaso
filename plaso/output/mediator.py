@@ -460,6 +460,17 @@ class OutputMediator:
         self._language_tag = language_tag
         self._lcid = lcid
 
+    def SetStorageReader(self, storage_reader):
+        """Sets the storage reader.
+
+        This function should be called before events are formatted, since values read
+        from the previous storage reader can be cached.
+
+        Args:
+          storage_reader (StorageReader): storage reader.
+        """
+        self._storage_reader = storage_reader
+
     def SetTimeZone(self, time_zone):
         """Sets the time zone.
 
