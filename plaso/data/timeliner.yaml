@@ -1302,6 +1302,12 @@ attribute_mappings:
   description: 'Synchronization Time'
 place_holder_event: true
 ---
+data_type: 'mysql:error_log:entry'
+attribute_mappings:
+- name: 'recorded_time'
+  description: 'Recorded Time'
+place_holder_event: true
+---
 data_type: 'networkminer:fileinfos:file'
 attribute_mappings:
 - name: 'written_time'
