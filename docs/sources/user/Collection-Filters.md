@@ -41,6 +41,10 @@ log2timeline.py --artifact-filters WindowsEventLogSystem --storage-file timeline
 
 Multiple names can be provided as a comma separated list.
 
+Artifact definitions whose `supported_os` does not include the operating system
+detected by preprocessing are skipped. If no operating system was detected all of
+the provided artifact definitions are used.
+
 **Note that for convenience the Forensic Artifacts definition names can also
 be stored in a file, with one name per line, which is passed with
 `--artifact_filters_file`. This option cannot be combined with
