@@ -299,6 +299,34 @@ class ApacheAccessLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithTomcatAccessLog(self):
+        """Tests the Process function with an Apache Tomcat access log."""
+        plugin = apache_access.ApacheAccessLogTextPlugin()
+        storage_writer = self._ParseTextFileWithPlugin(
+            ["tomcat", "localhost_access_log.2026-12-24.txt"], plugin
+        )
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 12)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        expected_event_values = {
+            "data_type": "apache:access_log:entry",
+            "http_request": "GET /manager/html HTTP/1.1",
+            "http_response_bytes": 2576,
+            "http_response_code": 401,
+            "ip_address": "0:0:0:0:0:0:0:1",
+            "recorded_time": "2026-12-24T22:17:20+00:00",
+        }
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
+        self.CheckEventData(event_data, expected_event_values)
+
 
 if __name__ == "__main__":
     unittest.main()
