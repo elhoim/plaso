@@ -525,6 +525,8 @@ short_message:
 - 'Process: {process_name}'
 short_source: 'KUNAI'
 source: 'Kunai write_config'
+---
+type: 'conditional'
 data_type: 'gnome:application_state:entry'
 message:
 - 'Application: {application_identifier}'
