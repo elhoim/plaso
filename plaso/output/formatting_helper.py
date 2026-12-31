@@ -179,6 +179,8 @@ class FieldFormattingHelper:
 
         super().__init__()
         self._callback_functions = {}
+        self._cached_date_time_string = (None, None)
+        self._cached_date_with_time_of_day = (None, None, None)
         self._event_data_field_names = {
             field_name
             for field_name, callback_name in self._FIELD_FORMAT_CALLBACKS.items()
@@ -281,6 +283,13 @@ class FieldFormattingHelper:
                 if not timestamp:
                     return "0000-00-00T00:00:00.000000+00:00"
 
+                # Events are formatted in chronological order, hence it is likely that
+                # the previous event has the same date and time.
+                lookup_key = (timestamp, output_mediator.time_zone)
+                cached_lookup_key, iso8601_string = self._cached_date_time_string
+                if lookup_key == cached_lookup_key:
+                    return iso8601_string
+
                 # Note that setting tzinfo to None can have unexpected results on
                 # certain platforms.
                 datetime_object = datetime.datetime(
@@ -290,6 +299,7 @@ class FieldFormattingHelper:
                 datetime_object = datetime_object.astimezone(output_mediator.time_zone)
 
                 iso8601_string = datetime_object.isoformat(timespec="microseconds")
+                self._cached_date_time_string = (lookup_key, iso8601_string)
 
             except (OSError, OverflowError, TypeError, ValueError) as exception:
                 iso8601_string = "0000-00-00T00:00:00.000000+00:00"
@@ -552,14 +562,8 @@ class FieldFormattingHelper:
         if not event.timestamp:
             return "--:--:--"
 
-        date_time = event.date_time
-        if not date_time or date_time.is_local_time:
-            date_time = dfdatetime_posix_time.PosixTimeInMicroseconds(
-                timestamp=event.timestamp
-            )
-
-        year, month, day_of_month, hours, minutes, seconds = (
-            date_time.GetDateWithTimeOfDay()
+        year, month, day_of_month, hours, minutes, seconds = self._GetDateWithTimeOfDay(
+            event
         )
 
         if output_mediator.time_zone != pytz.UTC:
@@ -604,17 +608,11 @@ class FieldFormattingHelper:
         if not event.timestamp:
             return "-"
 
-        date_time = event.date_time
-        if not date_time or date_time.is_local_time:
-            date_time = dfdatetime_posix_time.PosixTimeInMicroseconds(
-                timestamp=event.timestamp
-            )
-
         if output_mediator.time_zone == pytz.UTC:
             return "UTC"
 
-        year, month, day_of_month, hours, minutes, seconds = (
-            date_time.GetDateWithTimeOfDay()
+        year, month, day_of_month, hours, minutes, seconds = self._GetDateWithTimeOfDay(
+            event
         )
         try:
             datetime_object = datetime.datetime(
@@ -686,6 +684,42 @@ class FieldFormattingHelper:
         return values
 
     # pylint: enable=unused-argument
+
+    def _GetDateWithTimeOfDay(self, event):
+        """Retrieves the date with time of day of an event in UTC.
+
+        The date with time of day of the last event is cached, so that the date
+        and time fields of the same event are only determined once.
+
+        Args:
+          event (EventObject): event.
+
+        Returns:
+          tuple[int, int, int, int, int, int]: year, month, day of month, hours,
+              minutes, seconds or (None, None, None, None, None, None) if the
+              event has no valid date and time.
+        """
+        cached_date_time, cached_timestamp, date_with_time_of_day = (
+            self._cached_date_with_time_of_day
+        )
+        if (
+            event.date_time is not cached_date_time
+            or event.timestamp != cached_timestamp
+        ):
+            date_time = event.date_time
+            if not date_time or date_time.is_local_time:
+                date_time = dfdatetime_posix_time.PosixTimeInMicroseconds(
+                    timestamp=event.timestamp
+                )
+
+            date_with_time_of_day = date_time.GetDateWithTimeOfDay()
+            self._cached_date_with_time_of_day = (
+                event.date_time,
+                event.timestamp,
+                date_with_time_of_day,
+            )
+
+        return date_with_time_of_day
 
     def _GetFormattedEventValues(self, output_mediator, event_data):
         """Retrieves the message formatter and formatted event values.
