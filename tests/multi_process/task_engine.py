@@ -400,6 +400,39 @@ class TaskMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             self.assertEqual(len(fake_redis_client.deleted_keys), 2)
             self.assertIsNone(test_engine._redis_client)
 
+    def testRedisTaskStorageWithoutAndWithClosableClient(self):
+        """Tests removing and stopping Redis task storage with a client."""
+        test_engine = task_engine.TaskMultiProcessEngine()
+        task = tasks.Task(session_identifier="session")
+
+        # Without a client there is nothing to remove.
+        test_engine._RemoveMergeTaskStorage(definitions.STORAGE_FORMAT_REDIS, task)
+        self.assertIsNone(test_engine._redis_client)
+
+        calls = []
+        redis_client = _FakeRedisClient()
+        setattr(redis_client, "close", lambda: calls.append("close"))
+        setattr(
+            redis_client,
+            "connection_pool",
+            types.SimpleNamespace(disconnect=lambda: calls.append("disconnect")),
+        )
+        test_engine._redis_client = redis_client
+
+        test_engine._StopTaskStorage(definitions.STORAGE_FORMAT_REDIS, "session")
+
+        self.assertEqual(calls, ["close", "disconnect"])
+        self.assertIsNone(test_engine._redis_client)
+
+    def testImportWithoutRedis(self):
+        """Tests that Redis is not used when it is not available."""
+        task_engine_copy = shared_test_lib.ImportModuleCopy(
+            task_engine, {"redis": None}
+        )
+
+        self.assertIsNone(task_engine_copy.redis)
+        self.assertIsNone(task_engine_copy.redis_store)
+
 
 if __name__ == "__main__":
     unittest.main()

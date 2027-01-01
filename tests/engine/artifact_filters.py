@@ -26,6 +26,38 @@ from plaso.serializer import json_serializer
 from tests import test_lib as shared_test_lib
 
 
+class _TestFailingFindSpecFiltersHelper(
+    artifact_filters.ArtifactDefinitionsFiltersHelper
+):
+    """Filters helper that cannot create find specifications."""
+
+    def _CreateFindSpec(self, path, path_separator):
+        """Retrieves no find specification.
+
+        Args:
+          path (str): path.
+          path_separator (str): path segment separator.
+
+        Returns:
+          dfvfs.FindSpec: find specification, which is always None.
+        """
+        return None
+
+
+class _TestUnsupportedFindSpecFiltersHelper(
+    artifact_filters.ArtifactDefinitionsFiltersHelper
+):
+    """Filters helper that creates unsupported find specifications."""
+
+    def _BuildFindSpecsFromArtifact(self, *unused_args, **unused_kwargs):
+        """Retrieves an unsupported find specification.
+
+        Returns:
+          list[str]: unsupported find specifications.
+        """
+        return ["unsupported"]
+
+
 class ArtifactDefinitionsFiltersHelperTest(shared_test_lib.BaseTestCase):
     """Tests for artifact definitions filters helper."""
 
@@ -881,6 +913,57 @@ class ArtifactDefinitionsFiltersHelperTest(shared_test_lib.BaseTestCase):
         expected_key_path_segments = ["HKEY_LOCAL_MACHINE", "Software", ".*", "Classes"]
 
         self.assertEqual(find_specs[0]._key_path_segments, expected_key_path_segments)
+
+    def testCreateFindSpecWithoutPathSeparator(self):
+        """Tests the _CreateFindSpec function without a path separator."""
+        test_filters_helper = self._CreateTestArtifactDefinitionsFiltersHelper()
+
+        with self.assertLogs("engine", level="ERROR") as log_context:
+            find_spec = test_filters_helper._CreateFindSpec("/test", None)
+
+        self.assertIsNone(find_spec)
+        self.assertIn(
+            'Unable to build find specification for path: "/test"',
+            log_context.output[0],
+        )
+
+    def testBuildFindSpecsFromFileSourcePathWithoutFindSpec(self):
+        """Tests paths for which no find specification can be created."""
+        test_filters_helper = _TestFailingFindSpecFiltersHelper(None)
+
+        find_specs = test_filters_helper._BuildFindSpecsFromFileSourcePath(
+            "TestFiles", "/test", "/", [], [], enable_artifacts_map=True
+        )
+
+        self.assertEqual(find_specs, [])
+        self.assertEqual(test_filters_helper.artifacts_trie.artifacts_paths, {})
+
+    def testAddToArtifactsTrieWithOriginalNames(self):
+        """Tests _AddToArtifactsTrie with original artifact filter names."""
+        test_filters_helper = self._CreateTestArtifactDefinitionsFiltersHelper()
+
+        test_filters_helper._AddToArtifactsTrie(
+            "TestFiles", "/test", {"TestRegistryKey"}, "/"
+        )
+
+        self.assertEqual(
+            test_filters_helper.artifacts_trie.artifacts_paths,
+            {"TestFiles": [f"{os.sep:s}test"], "TestRegistryKey": [f"{os.sep:s}test"]},
+        )
+
+    def testBuildFindSpecsWithUnsupportedFindSpecType(self):
+        """Tests BuildFindSpecs with an unsupported find specification type."""
+        test_filters_helper = self._CreateTestArtifactDefinitionsFiltersHelper()
+        unsupported_filters_helper = _TestUnsupportedFindSpecFiltersHelper(
+            test_filters_helper._artifacts_registry
+        )
+
+        with self.assertLogs("engine", level="WARNING") as log_context:
+            unsupported_filters_helper.BuildFindSpecs(["TestFiles"])
+
+        self.assertIn("Unsupported find specification type", log_context.output[0])
+        self.assertEqual(unsupported_filters_helper.file_system_find_specs, [])
+        self.assertEqual(unsupported_filters_helper.registry_find_specs, [])
 
 
 if __name__ == "__main__":

@@ -74,6 +74,23 @@ Test argument parser.
         with self.assertRaises(errors.BadConfigObject):
             output_modules.OutputModulesArgumentsHelper.ParseOptions(options, None)
 
+    def testAddArgumentsWithCombinedOutputFormatArgument(self):
+        """Tests AddArguments with the output format in a single argument."""
+        for argument in ("--output_format=xlsx", "--output-format=xlsx", "-oxlsx"):
+            argument_parser = self._GetTestArgumentParser("cli_helper.py")
+
+            original_argv = sys.argv
+            sys.argv = ["cli_helper.py", argument]
+            try:
+                output_modules.OutputModulesArgumentsHelper.AddArguments(
+                    argument_parser
+                )
+            finally:
+                sys.argv = original_argv
+
+            output = self._RunArgparseFormatHelp(argument_parser)
+            self.assertIn("--timestamp_format", output)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@ import unittest
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.lib import errors as dfvfs_errors
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.path import fake_path_spec
 from dfvfs.path import vshadow_path_spec
 from dfvfs.resolver import resolver as path_spec_resolver
 
@@ -152,6 +153,31 @@ class _TestFindSpec:
           bool: True if the file entry matches.
         """
         return self._matches
+
+
+class _RecordingFilterCollection:
+    """Filter collection that records the paths matched against artifacts.
+
+    Attributes:
+      paths (list[str]): paths matched against artifacts.
+    """
+
+    def __init__(self):
+        """Initializes a filter collection."""
+        super().__init__()
+        self.paths = []
+
+    def GetMatchingArtifacts(self, path, unused_path_separator):
+        """Retrieves the artifacts that match the path.
+
+        Args:
+          path (str): path.
+
+        Returns:
+          list[str]: names of the matching artifacts.
+        """
+        self.paths.append(path)
+        return ["TestArtifact"]
 
 
 class TestFakeFileEntry:
@@ -2102,6 +2128,99 @@ class ImageExportToolTest(test_lib.CLIToolTestCase):
                 self.assertLogs("cli", level="WARNING"),
             ):
                 test_tool.ProcessSource()
+
+    def testExtractDataStreamWithoutFileObject(self):
+        """Tests _ExtractDataStream with a data stream without content."""
+        path_spec = fake_path_spec.FakePathSpec(location="/file")
+        file_entry = TestFakeFileEntry(path_spec)
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_tool = TestImageExportTool((temp_directory, "file"))
+            test_tool._no_hashes = True
+            test_tool._enable_artifacts_map = True
+            test_tool._filter_collection = _RecordingFilterCollection()
+
+            test_tool._ExtractDataStream(
+                file_entry, "", temp_directory, skip_duplicates=False
+            )
+
+            self.assertEqual(os.listdir(temp_directory), [])
+
+        # A file that was not written is not added to the artifacts map.
+        self.assertEqual(test_tool._filter_collection.paths, [])
+        self.assertEqual(test_tool._artifacts_paths_map, {})
+
+    def testProcessSourceWithUnwritableResultFiles(self):
+        """Tests ProcessSource when the result files cannot be written."""
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        test_file_path = self._GetTestFilePath(["ímynd.dd"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        class _RemovingImageExportTool(image_export_tool.ImageExportTool):
+            """Image export tool whose destination is removed during export."""
+
+            # pylint: disable=arguments-differ
+            def _Extract(
+                self, unused_path_specs, destination_path, *unused_args, **unused_kwargs
+            ):
+                """Removes the destination directory."""
+                os.rmdir(destination_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = _RemovingImageExportTool(output_writer=output_writer)
+
+        options = test_lib.TestOptions()
+        options.artifact_definitions_path = test_artifacts_path
+        options.enable_artifacts_map = True
+        options.image = test_file_path
+        options.quiet = True
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.path = os.path.join(temp_directory, "export")
+            test_tool.ParseOptions(options)
+
+            with self.assertLogs("cli", level="WARNING") as log_context:
+                test_tool.ProcessSource()
+
+        log_output = "\n".join(log_context.output)
+        self.assertIn("unable to write the hashes.json file with error", log_output)
+        self.assertIn(
+            "unable to write the artifacts_map.json file with error", log_output
+        )
+
+    def testProcessSourceWithDirectoryAsArtifactsMapFile(self):
+        """Tests ProcessSource with a directory named artifacts_map.json."""
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        test_file_path = self._GetTestFilePath(["ímynd.dd"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        output_writer = test_lib.TestOutputWriter(encoding="utf-8")
+        test_tool = image_export_tool.ImageExportTool(output_writer=output_writer)
+
+        options = test_lib.TestOptions()
+        options.artifact_definitions_path = test_artifacts_path
+        options.enable_artifacts_map = True
+        options.image = test_file_path
+        options.quiet = True
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            artifacts_map_path = os.path.join(temp_directory, "artifacts_map.json")
+            os.mkdir(artifacts_map_path)
+            options.path = temp_directory
+            test_tool.ParseOptions(options)
+
+            with self.assertLogs("cli", level="WARNING") as log_context:
+                test_tool.ProcessSource()
+
+            self.assertEqual(os.listdir(artifacts_map_path), [])
+
+        self.assertIn(
+            "because a directory with that name exists", "\n".join(log_context.output)
+        )
 
 
 if __name__ == "__main__":

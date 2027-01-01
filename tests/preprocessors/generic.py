@@ -50,6 +50,22 @@ class DetermineOperatingSystemPluginTest(test_lib.ArtifactPreprocessorPluginTest
         operating_system = test_mediator.GetValue("operating_system")
         self.assertEqual(operating_system, "Windows NT")
 
+    def testCollectWithMacOS(self):
+        """Tests the Collect function on a MacOS file system."""
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddDirectory("/System/Library")
+        file_system_builder.AddDirectory("/etc")
+
+        test_mediator = mediator.PreprocessMediator(None)
+        mount_point = fake_path_spec.FakePathSpec(location="/")
+        searcher = file_system_searcher.FileSystemSearcher(
+            file_system_builder.file_system, mount_point
+        )
+        plugin = generic.DetermineOperatingSystemPlugin()
+        plugin.Collect(test_mediator, None, searcher, file_system_builder.file_system)
+
+        self.assertEqual(test_mediator.GetValue("operating_system"), "MacOS")
+
 
 if __name__ == "__main__":
     unittest.main()

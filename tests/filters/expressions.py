@@ -33,6 +33,15 @@ class ExpressionTest(shared_test_lib.BaseTestCase):
 
         expression.SetOperator("==")
 
+    def testAddArgumentWithMultipleArguments(self):
+        """Tests AddArgument of an expression that takes multiple arguments."""
+        expression = expressions.Expression()
+        expression.number_of_args = 2
+
+        self.assertFalse(expression.AddArgument("argument1"))
+        self.assertTrue(expression.AddArgument("argument2"))
+        self.assertEqual(expression.args, ["argument1", "argument2"])
+
 
 class BinaryExpressionTest(shared_test_lib.BaseTestCase):
     """Tests the binary expression."""
@@ -61,6 +70,25 @@ class BinaryExpressionTest(shared_test_lib.BaseTestCase):
 
         with self.assertRaises(errors.ParseError):
             expression.Compile()
+
+    def testRepresentation(self):
+        """Tests the string representation."""
+        expression = expressions.BinaryExpression(operator="and")
+        self.assertEqual(repr(expression), "and")
+
+        left_hand_expression = expressions.EventExpression()
+        left_hand_expression.SetAttribute("filename")
+        left_hand_expression.SetOperator("is")
+        left_hand_expression.AddArgument("a")
+
+        right_hand_expression = expressions.EventExpression()
+        right_hand_expression.SetAttribute("inode")
+        right_hand_expression.SetOperator("==")
+        right_hand_expression.AddArgument(1)
+
+        expression.AddOperands(left_hand_expression, right_hand_expression)
+
+        self.assertEqual(repr(expression), "(filename is ['a']) and inode == [1]")
 
 
 class IdentityExpressionTest(shared_test_lib.BaseTestCase):
@@ -110,6 +138,29 @@ class EventExpressionTest(shared_test_lib.BaseTestCase):
 
         expression.Negate()
         self.assertFalse(expression._bool_value)
+
+    def testCompileWithDeprecatedAttributeAndDateTime(self):
+        """Tests Compile with a deprecated alias and an invalid date and time."""
+        expression = expressions.EventExpression()
+        expression.SetAttribute("description")
+        expression.SetOperator("is")
+        expression.AddArgument("value")
+
+        with self.assertLogs("filters", level="WARNING") as log_context:
+            expression.Compile()
+
+        self.assertIn(
+            'Event filter alias: "description" no longer supported',
+            "\n".join(log_context.output),
+        )
+
+        expression = expressions.EventExpression()
+        expression.SetAttribute("timestamp")
+        expression.SetOperator(">")
+        expression.AddArgument("bogus")
+
+        with self.assertRaises(errors.ParseError):
+            expression.Compile()
 
 
 if __name__ == "__main__":

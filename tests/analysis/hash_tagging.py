@@ -395,6 +395,39 @@ class HashTaggingAnalysisPluginTest(test_lib.AnalysisPluginTestCase):
         self.assertEqual(len(failing_plugin._data_streams_by_hash), 0)
         self.assertEqual(len(failing_plugin._event_identifiers_by_data_stream), 0)
 
+    def testMakeRequestAndDecodeJSONWithRateLimitAndInvalidJSON(self):
+        """Tests _MakeRequestAndDecodeJSON with unusable responses."""
+        # pylint: disable=protected-access
+        plugin = TestHashTaggingAnalysisPlugin()
+
+        rate_limit_response = _FakeHTTPResponse()
+        setattr(rate_limit_response, "status_code", 204)
+
+        invalid_json_response = _FakeHTTPResponse()
+
+        def _RaiseValueError():
+            raise ValueError("invalid JSON")
+
+        invalid_json_response.json = _RaiseValueError
+
+        original_get = requests.get
+        try:
+            for response, expected_message in (
+                (rate_limit_response, "Rate limit exceeded"),
+                (invalid_json_response, "with error: invalid JSON"),
+            ):
+
+                def _ReturnResponse(*unused_args, response=response, **unused_kwargs):
+                    return response
+
+                requests.get = _ReturnResponse
+
+                with self.assertRaisesRegex(errors.ConnectionError, expected_message):
+                    plugin._MakeRequestAndDecodeJSON("https://example.com", "GET")
+
+        finally:
+            requests.get = original_get
+
 
 if __name__ == "__main__":
     unittest.main()

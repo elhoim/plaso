@@ -72,6 +72,39 @@ class _TestFilePlugin(interface.FileArtifactPreprocessorPlugin):
         self.parsed_data.append(file_object.read())
 
 
+class _TestFileEntryWithoutFileObject:
+    """Regular file entry that does not have a file-like object."""
+
+    def IsFile(self):
+        """Determines if the file entry is a file.
+
+        Returns:
+          bool: True to indicate the file entry is a file.
+        """
+        return True
+
+    def GetFileObject(self):
+        """Retrieves a file-like object, which is not available."""
+        return None
+
+
+class _TestUndecodableFilePlugin(_TestFilePlugin):
+    """File artifact preprocessor plugin that cannot decode the file data."""
+
+    def _ParseFileData(self, mediator, file_object):
+        """Decodes the file content as UTF-8.
+
+        Args:
+          mediator (PreprocessMediator): mediates interactions between preprocess
+              plugins and other components, such as storage and knowledge base.
+          file_object (dfvfs.FileIO): file-like object.
+
+        Raises:
+          UnicodeDecodeError: if the file content is not valid UTF-8.
+        """
+        file_object.read().decode("utf-8")
+
+
 class _TestRegistryKeyPlugin(interface.WindowsRegistryKeyArtifactPreprocessorPlugin):
     """Test Windows Registry key artifact preprocessor plugin."""
 
@@ -248,6 +281,23 @@ class FileSystemArtifactPreprocessorPluginTest(shared_test_lib.BaseTestCase):
         )
         plugin._ParseFileEntry(test_mediator, file_entry)
         self.assertEqual(plugin.parsed_data, [b"hello"])
+
+    def testFileArtifactPreprocessorPluginFileObjectEdgeCases(self):
+        """Tests _ParseFileEntry without a file object and with invalid UTF-8."""
+        test_mediator = self._CreateMediator()
+
+        plugin = _TestFilePlugin()
+        plugin._ParseFileEntry(test_mediator, _TestFileEntryWithoutFileObject())
+        self.assertEqual(plugin.parsed_data, [])
+
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/etc/file.txt", b"\xff\xfe")
+        file_entry = file_system_builder.file_system.GetFileEntryByPathSpec(
+            fake_path_spec.FakePathSpec(location="/etc/file.txt")
+        )
+        plugin = _TestUndecodableFilePlugin()
+        with self.assertRaisesRegex(errors.PreProcessFail, "Unable to decode"):
+            plugin._ParseFileEntry(test_mediator, file_entry)
 
 
 class WindowsRegistryArtifactPreprocessorPluginTest(shared_test_lib.BaseTestCase):

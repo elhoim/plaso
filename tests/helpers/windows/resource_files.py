@@ -70,6 +70,15 @@ class WindowsResourceFileHelperTest(shared_test_lib.BaseTestCase):
             r"100\%0 remaining",
         )
 
+    def testFormatMessageStringInPEP3101WithoutMessageString(self):
+        """Tests FormatMessageStringInPEP3101 without a message string."""
+        for message_string in (None, ""):
+            self.assertIsNone(
+                resource_files.WindowsResourceFileHelper.FormatMessageStringInPEP3101(
+                    message_string
+                )
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

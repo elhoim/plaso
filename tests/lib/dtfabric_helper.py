@@ -259,6 +259,36 @@ members:
         data_type_map = self._DATA_TYPE_FABRIC.CreateDataTypeMap("shape3d")
         test_helper._ReadStructureFromFileObject(file_object, 0, data_type_map)
 
+    def testReadStructureFromFileObjectWithoutSizeHint(self):
+        """Tests _ReadStructureFromFileObject without a data size."""
+
+        class _SizelessDataTypeMap:
+            """Data type map of which the size cannot be determined."""
+
+            name = "sizeless"
+
+            def GetSizeHint(self, **unused_kwargs):
+                """Retrieves no size hint."""
+                return None
+
+        test_helper = dtfabric_helper.DtFabricHelper()
+
+        with self.assertRaisesRegex(errors.ParseError, "Unable to read sizeless"):
+            test_helper._ReadStructureFromFileObject(
+                io.BytesIO(b""), 0, _SizelessDataTypeMap()
+            )
+
+    def testReadWithInvalidArguments(self):
+        """Tests reading with a negative offset or without a file-like object."""
+        test_helper = dtfabric_helper.DtFabricHelper()
+        data_type_map = self._DATA_TYPE_FABRIC.CreateDataTypeMap("point3d")
+
+        with self.assertRaisesRegex(errors.ParseError, "Invalid offset: -1"):
+            test_helper._ReadData(io.BytesIO(b"data"), -1, 4)
+
+        with self.assertRaisesRegex(ValueError, "Missing file-like object"):
+            test_helper._ReadStructureFromFileObject(None, 0, data_type_map)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -32,6 +32,18 @@ class GoogleAnalyticsUtmzFormatterHelperTest(test_lib.EventFormatterTestCase):
         self.assertEqual(event_values["utmcsr"], "google")
         self.assertEqual(event_values["utmctr"], "plaso")
 
+    def testFormatEventValuesWithoutCookieValues(self):
+        """Tests the FormatEventValues function without cookie values."""
+        formatter_helper = ganalytics.GoogleAnalyticsUtmzFormatterHelper()
+
+        output_mediator = self._CreateOutputMediator()
+
+        for cookie_values in (None, "utmccn=(organic)"):
+            event_values = {"cookie_values": cookie_values}
+            formatter_helper.FormatEventValues(output_mediator, event_values)
+
+            self.assertEqual(event_values, {"cookie_values": cookie_values})
+
 
 if __name__ == "__main__":
     unittest.main()

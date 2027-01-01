@@ -166,6 +166,15 @@ class MultiProcessTaskProcessTest(shared_test_lib.BaseTestCase):
         self.assertTrue(fake_client.closed)
         self.assertTrue(fake_client.disconnected)
 
+    def testImportWithoutRedis(self):
+        """Tests that Redis is not used when it is not available."""
+        task_process_copy = shared_test_lib.ImportModuleCopy(
+            task_process, {"redis": None}
+        )
+
+        self.assertIsNone(task_process_copy.redis)
+        self.assertIsNone(task_process_copy.redis_store)
+
 
 if __name__ == "__main__":
     unittest.main()

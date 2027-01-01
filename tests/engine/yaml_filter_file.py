@@ -91,6 +91,13 @@ class YAMLFilterFileTest(shared_test_lib.BaseTestCase):
         self.assertEqual(path_filters[1].path_separator, "\\")
         self.assertEqual(path_filters[1].paths, ["\\\\Windows\\\\System32"])
 
+    def testReadFilterDefinitionWithoutType(self):
+        """Tests the _ReadFilterDefinition function without a type."""
+        test_filter_file = yaml_filter_file.YAMLFilterFile()
+
+        with self.assertRaisesRegex(errors.ParseError, "missing type"):
+            test_filter_file._ReadFilterDefinition({"paths": ["/usr/bin"]})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -80,6 +80,39 @@ Test argument parser.
             os.path.exists = original_exists
             data_location.sys.prefix = original_prefix
 
+    def testParseOptionsSearchesSystemLocations(self):
+        """Tests that ParseOptions searches the system data locations."""
+        checked_paths = []
+
+        def _RecordPath(path):
+            checked_paths.append(path)
+            return False
+
+        options = cli_test_lib.TestOptions()
+        test_tool = tools.CLITool()
+
+        original_exists = os.path.exists
+        original_prefix = data_location.sys.prefix
+        os.path.exists = _RecordPath
+        data_location.sys.prefix = "prefix"
+        try:
+            with self.assertRaises(errors.BadConfigOption):
+                data_location.DataLocationArgumentsHelper.ParseOptions(
+                    options, test_tool
+                )
+        finally:
+            os.path.exists = original_exists
+            data_location.sys.prefix = original_prefix
+
+        expected_paths = [
+            os.path.join(os.path.dirname(plaso.__file__), "data"),
+            os.path.join("prefix", "share", "plaso"),
+            os.path.join("prefix", "local", "share", "plaso"),
+            os.path.join("/usr", "share", "plaso"),
+            os.path.join("/usr", "local", "share", "plaso"),
+        ]
+        self.assertEqual(checked_paths, expected_paths)
+
 
 if __name__ == "__main__":
     unittest.main()

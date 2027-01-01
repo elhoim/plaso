@@ -53,6 +53,8 @@ class BaseTableViewTests(shared_test_lib.BaseTestCase):
 class CLITableViewTests(shared_test_lib.BaseTestCase):
     """Tests for the command line table view class."""
 
+    # pylint: disable=protected-access
+
     _EXPECTED_OUTPUT1 = """\
 
 ************************************ Title *************************************
@@ -154,6 +156,21 @@ Description : The description in the table
         with self.assertRaises(RuntimeError):
             table_view.Write(output_writer)
 
+    def testWriteWithUnsupportedColumns(self):
+        """Tests the Write function with unsupported column values."""
+        output_writer = test_lib.TestOutputWriter()
+
+        table_view = views.CLITableView(column_names=["a", "b", "c"])
+        with self.assertRaisesRegex(RuntimeError, "Unsupported number of columns: 3"):
+            table_view.Write(output_writer)
+
+        table_view = views.CLITableView(column_names=["a", "b"])
+        table_view._column_width = -1
+        with self.assertRaisesRegex(RuntimeError, "Column width out of bounds"):
+            table_view.Write(output_writer)
+
+        self.assertEqual(output_writer.ReadOutput(), "")
+
 
 class CLITabularTableView(shared_test_lib.BaseTestCase):
     """Tests for the command line tabular table view class."""
@@ -197,6 +214,19 @@ class CLITabularTableView(shared_test_lib.BaseTestCase):
             "",
         ]
         self.assertEqual(string.split("\n"), expected_strings)
+
+    def testAddRowWithoutColumnNames(self):
+        """Tests the AddRow function without column names."""
+        output_writer = test_lib.TestOutputWriter()
+
+        table_view = views.CLITabularTableView()
+        table_view.AddRow(["a", 10])
+
+        with self.assertRaisesRegex(ValueError, "Number of values is out of bounds"):
+            table_view.AddRow(["b"])
+
+        table_view.Write(output_writer)
+        self.assertEqual(output_writer.ReadOutput(), "a       10\n")
 
 
 class MarkdownTableViewTests(shared_test_lib.BaseTestCase):
@@ -268,6 +298,15 @@ Second name | The second name in the table
             "",
         ]
         self.assertEqual(string.split("\n"), expected_strings)
+
+
+class ViewsFactoryTest(shared_test_lib.BaseTestCase):
+    """Tests for the views factory."""
+
+    def testGetTableViewWithUnsupportedFormatType(self):
+        """Tests the GetTableView function with an unsupported format type."""
+        with self.assertRaisesRegex(ValueError, "Unsupported format type: bogus"):
+            views.ViewsFactory.GetTableView("bogus")
 
 
 if __name__ == "__main__":

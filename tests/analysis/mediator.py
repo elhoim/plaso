@@ -213,6 +213,27 @@ class AnalysisMediatorTest(test_lib.AnalysisPluginTestCase):
 
         analysis_mediator.SignalAbort()
 
+    def testProperties(self):
+        """Tests the abort and data_location properties."""
+        analysis_mediator = mediator.AnalysisMediator(data_location="data")
+        self.assertFalse(analysis_mediator.abort)
+        self.assertEqual(analysis_mediator.data_location, "data")
+
+        analysis_mediator.SignalAbort()
+        self.assertTrue(analysis_mediator.abort)
+
+    def testGetUsernameForPathWithRootUserDirectory(self):
+        """Tests GetUsernameForPath skips an account with a root directory."""
+        user_account = artifacts.UserAccountArtifact(
+            identifier="1000",
+            path_separator="\\",
+            user_directory="C:\\",
+            username="root",
+        )
+        analysis_mediator = mediator.AnalysisMediator(user_accounts=[user_account])
+
+        self.assertIsNone(analysis_mediator.GetUsernameForPath("C:\\Windows"))
+
 
 if __name__ == "__main__":
     unittest.main()

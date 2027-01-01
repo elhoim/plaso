@@ -305,6 +305,26 @@ class YAMLFormattersFileTest(shared_test_lib.BaseTestCase):
                 self.assertIsInstance(message, str)
                 self.assertIsInstance(short_message, str)
 
+    def testReadHelpersWithUnsupportedTypes(self):
+        """Tests helper reader methods with definitions of unsupported types."""
+        test_formatters_file = yaml_formatters_file.YAMLFormattersFile()
+        formatter = test_formatters_file._ReadFormatterDefinition(self._FORMATTERS_YAML)
+
+        for read_function, name in (
+            (test_formatters_file._ReadCustomHelpers, "custom"),
+            (test_formatters_file._ReadEnumerationHelpers, "enumeration"),
+            (test_formatters_file._ReadFlagsHelpers, "flags"),
+        ):
+            with self.assertRaisesRegex(
+                errors.ParseError, f"Invalid {name:s} helpers definition"
+            ):
+                read_function(formatter, "not a list")
+
+            with self.assertRaisesRegex(
+                errors.ParseError, f"Invalid {name:s} helper definition"
+            ):
+                read_function(formatter, ["not a dict"])
+
 
 if __name__ == "__main__":
     unittest.main()

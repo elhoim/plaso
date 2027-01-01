@@ -159,6 +159,24 @@ class PathCollectionFiltersHelperTest(shared_test_lib.BaseTestCase):
         self.assertEqual(len(path_specs), 1)
         self.assertEqual(path_specs[0].location, "/Users/test (1)/x.txt")
 
+    def testBuildFindSpecsWithExcludeFilterAndEmptySegment(self):
+        """Tests BuildFindSpecs with an exclude filter and an empty segment."""
+        test_path_filters = [
+            path_filters.PathFilter(
+                path_filters.PathFilter.FILTER_TYPE_EXCLUDE,
+                paths=["/usr/bin", "/usr/"],
+            )
+        ]
+        test_helper = path_filters.PathCollectionFiltersHelper()
+
+        with self.assertLogs("engine", level="WARNING") as log_context:
+            test_helper.BuildFindSpecs(test_path_filters)
+
+        self.assertEqual(len(log_context.output), 1)
+        self.assertIn("Empty last path segment in path: /usr/", log_context.output[0])
+        self.assertEqual(len(test_helper.excluded_file_system_find_specs), 1)
+        self.assertEqual(test_helper.included_file_system_find_specs, [])
+
 
 if __name__ == "__main__":
     unittest.main()

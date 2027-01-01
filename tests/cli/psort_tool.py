@@ -762,6 +762,50 @@ Test argument parser.
             any("Unable to close output module" in msg for msg in log_context.output)
         )
 
+    def testProcessStorageWithFailingReader(self):
+        """Tests that a failing close does not hide a reader error."""
+
+        class _InterruptingReader(_FailingReader):
+            """Storage reader that is interrupted while counting containers."""
+
+            def GetNumberOfAttributeContainers(self, unused_container_type):
+                """Raises KeyboardInterrupt.
+
+                Raises:
+                  KeyboardInterrupt: always.
+                """
+                raise KeyboardInterrupt()
+
+        def _RaiseKeyboardInterrupt(unused_storage_reader):
+            raise KeyboardInterrupt()
+
+        test_tool = psort_tool.PsortTool(output_writer=test_lib.TestOutputWriter())
+        test_tool._output_format = "null"
+
+        # Fail on reading the number of analysis reports.
+        failing_reader = _InterruptingReader()
+        test_tool._GetStorageReader = lambda: failing_reader
+
+        with self.assertLogs("cli", level="ERROR") as log_context:
+            with self.assertRaises(KeyboardInterrupt):
+                test_tool.ProcessStorage()
+
+        self.assertEqual(failing_reader.close_count, 1)
+        self.assertIn("Unable to close storage reader", log_context.output[0])
+
+        # Fail on printing the analysis reports details.
+        failing_reader = _FailingReader()
+        readers = iter([_FailingReader(fail_close=False), failing_reader])
+        test_tool._GetStorageReader = lambda: next(readers)
+        test_tool._PrintAnalysisReportsDetails = _RaiseKeyboardInterrupt
+
+        with self.assertLogs("cli", level="ERROR") as log_context:
+            with self.assertRaises(KeyboardInterrupt):
+                test_tool.ProcessStorage()
+
+        self.assertEqual(failing_reader.close_count, 1)
+        self.assertIn("Unable to close storage reader", log_context.output[0])
+
 
 if __name__ == "__main__":
     unittest.main()

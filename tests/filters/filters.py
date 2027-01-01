@@ -3,6 +3,8 @@
 
 import unittest
 
+from dfdatetime import posix_time as dfdatetime_posix_time
+
 from plaso.containers import artifacts
 from plaso.containers import events
 from plaso.filters import filters
@@ -11,6 +13,18 @@ from plaso.lib import definitions
 
 from tests import test_lib as shared_test_lib
 from tests.containers import test_lib as containers_test_lib
+
+
+class _TestFailingPosixTime(dfdatetime_posix_time.PosixTime):
+    """POSIX time of which the Plaso timestamp cannot be determined."""
+
+    def GetPlasoTimestamp(self):
+        """Raises ValueError.
+
+        Raises:
+          ValueError: always.
+        """
+        raise ValueError("unsupported")
 
 
 class FalseFilter(filters.Operator):
@@ -114,6 +128,12 @@ class AndFilterTest(shared_test_lib.BaseTestCase):
         result = filter_object.Matches(event, event_data, None, None)
         self.assertFalse(result)
 
+    def testMatchesWithoutArguments(self):
+        """Tests the Matches function without arguments."""
+        filter_object = filters.AndFilter()
+
+        self.assertTrue(filter_object.Matches(None, None, None, None))
+
 
 class OrFilterTest(shared_test_lib.BaseTestCase):
     """Tests the boolean OR filter."""
@@ -149,6 +169,12 @@ class OrFilterTest(shared_test_lib.BaseTestCase):
 
         result = filter_object.Matches(event, event_data, None, None)
         self.assertFalse(result)
+
+    def testMatchesWithoutArguments(self):
+        """Tests the Matches function without arguments."""
+        filter_object = filters.OrFilter()
+
+        self.assertTrue(filter_object.Matches(None, None, None, None))
 
 
 class IdentityFilterTest(shared_test_lib.BaseTestCase):
@@ -337,6 +363,24 @@ class GenericBinaryOperatorTest(shared_test_lib.BaseTestCase):
         filter_object = filters.NotEqualsOperator(arguments=["test_string", "foo"])
         result = filter_object.Matches(event, event_data, None, None)
         self.assertTrue(result)
+
+    def testGetTimestampBoundsWithoutTimestamp(self):
+        """Tests GetTimestampBounds with a date and time without timestamp."""
+        for date_time in (dfdatetime_posix_time.PosixTime(), _TestFailingPosixTime()):
+            filter_object = filters.GreaterThanOperator(
+                arguments=["timestamp", date_time]
+            )
+            self.assertEqual(filter_object.GetTimestampBounds(), (None, None))
+
+    def testInitializeWithUnsupportedAttributeName(self):
+        """Tests initializing with an attribute name that is not expanded."""
+        with self.assertLogs("filters", level="WARNING") as log_context:
+            filters.EqualsOperator(arguments=["parser", "filestat"])
+
+        self.assertIn(
+            "Expansion of parser in event filter no longer supported",
+            log_context.output[0],
+        )
 
     # TODO: add tests for FlipBool function
 

@@ -112,6 +112,16 @@ class EventObjectFilterTest(test_lib.FilterTestCase):
         result = test_filter.Match(None, event_data, None, None)
         self.assertFalse(result)
 
+    def testGetTimestampRangeWithUpperBoundOnly(self):
+        """Tests GetTimestampRange with a filter that only has an upper bound."""
+        test_filter = event_filter.EventObjectFilter()
+        test_filter.CompileFilter('date < DATETIME("2020-12-23T15:00:00")')
+
+        time_range = test_filter.GetTimestampRange()
+
+        self.assertEqual(time_range.start_timestamp, -(1 << 63))
+        self.assertEqual(time_range.end_timestamp, 1608735600000000 + 1)
+
 
 if __name__ == "__main__":
     unittest.main()

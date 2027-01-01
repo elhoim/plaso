@@ -1214,6 +1214,16 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         self.assertIs(manager.GetTaskPendingMerge(current_task), high_priority_task)
 
+    def testUpdateTaskAsPendingMergeWithUnknownTask(self):
+        """Tests UpdateTaskAsPendingMerge with a task that is not known."""
+        manager = task_manager.TaskManager()
+        task = tasks.Task()
+
+        with self.assertRaisesRegex(KeyError, "is unknown"):
+            manager.UpdateTaskAsPendingMerge(task)
+
+        self.assertFalse(manager.HasPendingTasks())
+
 
 if __name__ == "__main__":
     unittest.main()

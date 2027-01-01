@@ -676,6 +676,56 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(relative_path, expected_relative_path)
 
+    def testExpandUsersPathSegmentsEdgeCases(self):
+        """Tests expanding users variables with empty and trailing segments."""
+        self.assertEqual(
+            path_helper.PathHelper._ExpandUsersHomeDirectoryPathSegments([], "/", []),
+            [],
+        )
+        self.assertEqual(
+            path_helper.PathHelper._ExpandUsersVariablePathSegments([], "/", []), []
+        )
+
+        user_account = artifacts.UserAccountArtifact(
+            user_directory="/home/test/", username="test"
+        )
+        expanded_paths = path_helper.PathHelper._ExpandUsersHomeDirectoryPathSegments(
+            ["%%users.homedir%%", ".bashrc"], "/", [user_account]
+        )
+        self.assertEqual(expanded_paths, ["/home/test/.bashrc"])
+
+    def testGetDisplayNameForPathSpecWithoutRelativePath(self):
+        """Tests GetDisplayNameForPathSpec without a relative path."""
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/test"
+        )
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_GZIP, parent=path_spec
+        )
+        path_spec.parent = None
+
+        display_name = path_helper.PathHelper.GetDisplayNameForPathSpec(path_spec)
+
+        self.assertEqual(display_name, "GZIP")
+
+    def testGetPathSegmentSeparator(self):
+        """Tests the GetPathSegmentSeparator function."""
+        separator = path_helper.PathHelper.GetPathSegmentSeparator(None)
+        self.assertEqual(separator, "/")
+
+    def testGetWindowsSystemPathWithFilenameOnly(self):
+        """Tests GetWindowsSystemPath with only a filename."""
+        environment_variable = artifacts.EnvironmentVariableArtifact(
+            case_sensitive=False, name="SystemRoot", value="C:\\Windows"
+        )
+
+        path, filename = path_helper.PathHelper.GetWindowsSystemPath(
+            "test.dll", [environment_variable]
+        )
+
+        self.assertEqual(path, "\\Windows\\System32")
+        self.assertEqual(filename, "test.dll")
+
 
 if __name__ == "__main__":
     unittest.main()

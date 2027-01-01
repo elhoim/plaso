@@ -23,6 +23,8 @@ from tests.analysis import test_lib
 class BloomTest(test_lib.AnalysisPluginTestCase):
     """Tests for the bloom database analysis plugin."""
 
+    # pylint: disable=protected-access
+
     _EVENT_1_HASH = "1e5f96de17b84a94f69e52a24b2942c4eca11bc9"
     _EVENT_2_HASH = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
@@ -103,6 +105,14 @@ class BloomTest(test_lib.AnalysisPluginTestCase):
         plugin.SetBloomDatabasePath("test_data/syslog/syslog")
         with self.assertLogs("analysis", level="WARNING"):
             self.assertFalse(plugin.TestLoading())
+
+    def testAnalyzeWithUnreadableDatabase(self):
+        """Tests the _Analyze function when the database cannot be opened."""
+        plugin = bloom.BloomAnalysisPlugin()
+        plugin.SetBloomDatabasePath(self._GetTestFilePath(["bogus.bloom"]))
+
+        with self.assertRaisesRegex(RuntimeError, "Failed to open bloom file"):
+            plugin._Analyze([self._EVENT_1_HASH])
 
 
 if __name__ == "__main__":

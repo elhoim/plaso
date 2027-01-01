@@ -246,6 +246,53 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
         self.assertEqual(len(fake_socket.queries), 1)
         self.assertTrue(fake_socket.closed)
 
+    def testAnalyzeWithoutSocketAndInvalidResponses(self):
+        """Tests the analysis without a connection or with invalid responses."""
+
+        class _ResponseSocket(_FakeNsrlsvrSocket):
+            """Fake socket that returns a configured sequence of chunks."""
+
+            def __init__(self, chunks):
+                """Initializes a fake socket.
+
+                Args:
+                  chunks (list[bytes]): chunks to return by recv.
+                """
+                super().__init__()
+                self._chunks = list(chunks)
+
+            def recv(self, buffer_size):
+                """Retrieves the next chunk.
+
+                Args:
+                  buffer_size (int): maximum number of bytes to receive.
+
+                Returns:
+                  bytes: chunk.
+                """
+                return self._chunks.pop(0)
+
+        plugin = nsrlsvr.NsrlsvrAnalysisPlugin()
+        plugin.SetHost("localhost")
+        plugin.SetPort(9120)
+        plugin._GetSocket = lambda: None
+        self.assertEqual(plugin._Analyze(["d41d8cd98f00b204e9800998ecf8427e"]), [])
+
+        with self.assertLogs("analysis", level="ERROR") as log_context:
+            self.assertIsNone(plugin._QueryHash(None, "\u00e9"))
+
+        self.assertIn("Unable to encode digest", log_context.output[0])
+
+        # The connection is closed before the end of the response line.
+        nsrl_socket = _ResponseSocket([b"OK 1", b""])
+        self.assertTrue(
+            plugin._QueryHash(nsrl_socket, "d41d8cd98f00b204e9800998ecf8427e")
+        )
+
+        nsrl_socket = _ResponseSocket([b""])
+        with self.assertRaisesRegex(socket.error, "Empty response"):
+            plugin._QueryHash(nsrl_socket, "d41d8cd98f00b204e9800998ecf8427e")
+
 
 if __name__ == "__main__":
     unittest.main()

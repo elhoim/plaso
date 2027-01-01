@@ -84,6 +84,26 @@ class SharedOpenSearchFieldFormattingHelperTest(test_lib.OutputModuleTestCase):
             "d41d8cd98f00b204e9800998ecf8427e",
         )
 
+    def testGetFormattedFieldWithStoredEventData(self):
+        """Tests that GetFormattedField caches values of stored event data."""
+        output_mediator = self._CreateOutputMediator()
+        formatting_helper = shared_opensearch.SharedOpenSearchFieldFormattingHelper()
+
+        event = events.EventObject()
+        event_data = events.EventData(data_type="test:event")
+        event_data.SetIdentifier(
+            containers_interface.AttributeContainerIdentifier(
+                name="event_data", sequence_number=1
+            )
+        )
+
+        for parser_chain in ("first", "second"):
+            event_data._parser_chain = parser_chain
+            field_value = formatting_helper.GetFormattedField(
+                output_mediator, "parser", event, event_data, None, None
+            )
+            self.assertEqual(field_value, "first")
+
 
 class FakeOpenSearchIndices:
     """Fake OpenSearch indices client for testing.
@@ -721,6 +741,15 @@ class SharedOpenSearchOutputModuleTest(test_lib.OutputModuleTestCase):
 
         output_module.SetURLPrefix("/prefix")
         self.assertEqual(output_module._url_prefix, "/prefix")
+
+    def testImportWithoutOpenSearch(self):
+        """Tests the import when opensearch-py is not available."""
+        shared_opensearch_copy = shared_test_lib.ImportModuleCopy(
+            shared_opensearch, {"opensearchpy": None}
+        )
+
+        self.assertIsNone(shared_opensearch_copy.opensearchpy)
+        self.assertFalse(hasattr(shared_opensearch_copy, "opensearch_logger"))
 
 
 if __name__ == "__main__":

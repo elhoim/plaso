@@ -4,6 +4,7 @@
 import multiprocessing
 import os
 import sys
+import types
 import unittest
 
 from plaso.engine import process_info
@@ -511,6 +512,166 @@ class MultiProcessEngineTest(shared_test_lib.BaseTestCase):
 
         self.assertTrue(test_process.is_terminated)
         self.assertEqual(test_engine.killed_pids, [1002])
+
+    def testCheckStatusWorkerProcessExceedingMemoryLimit(self):
+        """Tests _CheckStatusWorkerProcess with a process using too much memory."""
+        test_engine = TestEngine()
+        test_engine._worker_memory_limit = 1
+
+        test_process = TestProcess(1001, "Worker_00")
+        test_engine._RegisterProcess(test_process)
+        test_engine._process_information_per_pid[1001] = process_info.ProcessInfo(
+            os.getpid()
+        )
+        test_engine._rpc_clients_per_pid[1001] = (
+            plaso_xmlrpc.XMLProcessStatusRPCClient()
+        )
+
+        with self.assertLogs("multi_process", level="WARNING") as log_context:
+            test_engine._CheckStatusWorkerProcess(1001)
+
+        self.assertEqual(test_engine.killed_pids, [1001])
+        self.assertIn("exceeded the memory limit: 1.", log_context.output[0])
+
+    def testCheckStatusWorkerProcessWithoutReplacement(self):
+        """Tests _CheckStatusWorkerProcess when no replacement can be started."""
+
+        class _NoWorkerEngine(TestEngine):
+            """Engine that cannot start worker processes."""
+
+            _REPLACEMENT_WORKER_RETRY_DELAY = 0
+
+            def _StartWorkerProcess(self, process_name):
+                """Records the attempt and does not start a worker process.
+
+                Args:
+                  process_name (str): process name.
+                """
+                self.started_process_names.append(process_name)
+
+        test_engine = _NoWorkerEngine()
+        test_engine._worker_memory_limit = 0
+
+        test_process = TestProcess(1001, "Worker_00", is_alive=False)
+        test_engine._RegisterProcess(test_process)
+        test_engine._process_information_per_pid[1001] = process_info.ProcessInfo(
+            os.getpid()
+        )
+        test_engine._rpc_clients_per_pid[1001] = (
+            plaso_xmlrpc.XMLProcessStatusRPCClient()
+        )
+
+        with self.assertLogs("multi_process", level="ERROR") as log_context:
+            test_engine._CheckStatusWorkerProcess(1001)
+
+        self.assertEqual(
+            len(test_engine.started_process_names),
+            test_engine._MAXIMUM_REPLACEMENT_RETRIES,
+        )
+        self.assertIn(
+            "Unable to create replacement worker process for: Worker_00",
+            log_context.output[-1],
+        )
+
+    def testKillProcessOnWindows(self):
+        """Tests the _KillProcess function with the Windows API."""
+        calls = []
+
+        class _Kernel32:
+            """Records calls of the kernel32 functions."""
+
+            # pylint: disable=invalid-name
+
+            def OpenProcess(self, access, inherit_handle, pid):
+                """Records an OpenProcess call.
+
+                Args:
+                  access (int): requested access rights.
+                  inherit_handle (bool): True if the handle can be inherited.
+                  pid (int): process identifier (PID).
+
+                Returns:
+                  int: process handle.
+                """
+                calls.append(("OpenProcess", access, inherit_handle, pid))
+                return 99
+
+            def TerminateProcess(self, handle, exit_code):
+                """Records a TerminateProcess call.
+
+                Args:
+                  handle (int): process handle.
+                  exit_code (int): exit code.
+                """
+                calls.append(("TerminateProcess", handle, exit_code))
+
+            def CloseHandle(self, handle):
+                """Records a CloseHandle call.
+
+                Args:
+                  handle (int): process handle.
+                """
+                calls.append(("CloseHandle", handle))
+
+        original_ctypes = engine.ctypes
+        original_sys = engine.sys
+        engine.ctypes = types.SimpleNamespace(
+            windll=types.SimpleNamespace(kernel32=_Kernel32())
+        )
+        engine.sys = types.SimpleNamespace(platform="win32")
+        try:
+            test_engine = TestEngine()
+            engine.MultiProcessEngine._KillProcess(test_engine, 1001)
+
+        finally:
+            engine.ctypes = original_ctypes
+            engine.sys = original_sys
+
+        self.assertEqual(
+            calls,
+            [
+                ("OpenProcess", 1, False, 1001),
+                ("TerminateProcess", 99, -1),
+                ("CloseHandle", 99),
+            ],
+        )
+
+    def testStartMonitoringProcessErrors(self):
+        """Tests _StartMonitoringProcess when the process cannot be monitored."""
+        test_engine = TestEngine()
+
+        test_process = TestProcess(0x7FFFFFFF, "Worker_00")
+        test_process.rpc_port.value = 52000
+
+        client_class = plaso_xmlrpc.XMLProcessStatusRPCClient
+        original_open = client_class.Open
+        original_close = client_class.Close
+
+        client_class.Open = lambda *unused_args: False
+        try:
+            with self.assertRaisesRegex(OSError, "unable to connect to server"):
+                test_engine._StartMonitoringProcess(test_process)
+
+        finally:
+            client_class.Open = original_open
+
+        closed_clients = []
+
+        def _Close(client):
+            closed_clients.append(client)
+
+        client_class.Close = _Close
+        try:
+            # No process with the PID exists.
+            with self.assertRaisesRegex(OSError, "does not exist"):
+                test_engine._StartMonitoringProcess(test_process)
+
+        finally:
+            client_class.Close = original_close
+
+        self.assertEqual(len(closed_clients), 1)
+        self.assertEqual(test_engine._rpc_clients_per_pid, {})
+        self.assertEqual(test_engine._process_information_per_pid, {})
 
 
 if __name__ == "__main__":

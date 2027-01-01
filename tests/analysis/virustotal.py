@@ -2,6 +2,7 @@
 """Tests for the VirusTotal analysis plugin."""
 
 import collections
+import re
 import unittest
 
 from dfvfs.path import fake_path_spec
@@ -223,6 +224,34 @@ class VirusTotalTest(test_lib.AnalysisPluginTestCase):
             plugin._GenerateLabels({"response_code": 99}),
             ["virustotal_unknown_response_code_99"],
         )
+
+    def testAnalyzeWithoutAPIKey(self):
+        """Tests the _Analyze function without an API key."""
+        plugin = TestVirusTotalAnalysisPlugin()
+
+        with self.assertRaisesRegex(RuntimeError, "No API key specified"):
+            plugin._Analyze(["d41d8cd98f00b204e9800998ecf8427e"])
+
+        self.assertEqual(plugin.requests, [])
+
+    def testTestConnection(self):
+        """Tests the TestConnection function."""
+        plugin = TestVirusTotalAnalysisPlugin()
+
+        plugin.json_response = {"data": {}}
+        self.assertTrue(plugin.TestConnection())
+
+        plugin.json_response = None
+        self.assertFalse(plugin.TestConnection())
+        self.assertEqual(len(plugin.requests), 2)
+
+    def testRedactShortAPIKey(self):
+        """Tests that a short API key is completely redacted."""
+        plugin = virustotal.VirusTotalAnalysisPlugin()
+
+        match = re.match(r"(apikey=)(\w+)", "apikey=shortkey")
+
+        self.assertEqual(plugin._RedactAPIKey(match), "apikey=[redacted]")
 
 
 if __name__ == "__main__":

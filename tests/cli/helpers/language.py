@@ -53,6 +53,18 @@ Test argument parser.
         with self.assertRaises(errors.BadConfigObject):
             language.LanguageArgumentsHelper.ParseOptions(options, None)
 
+    def testParseOptionsWithUnsupportedLanguageTag(self):
+        """Tests the ParseOptions function with an unsupported language tag."""
+        options = cli_test_lib.TestOptions()
+        options.preferred_language = "bogus"
+
+        test_tool = tools.CLITool()
+
+        with self.assertRaisesRegex(
+            errors.BadConfigOption, "Unsupported preferred language tag: bogus"
+        ):
+            language.LanguageArgumentsHelper.ParseOptions(options, test_tool)
+
 
 if __name__ == "__main__":
     unittest.main()

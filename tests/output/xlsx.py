@@ -295,6 +295,95 @@ class XLSXOutputModuleTest(test_lib.OutputModuleTestCase):
             output_module._current_row, output_module._MAXIMUM_ROW_COUNT + 1
         )
 
+    def testFormatDateTimeOutOfBounds(self):
+        """Tests the _FormatDateTime function with an out of bounds timestamp."""
+        output_mediator = self._CreateOutputMediator()
+        output_module = xlsx.XLSXOutputModule()
+
+        event, event_data, _ = containers_test_lib.CreateEventFromValues(
+            self._TEST_EVENTS[0]
+        )
+        event.timestamp = 2**62
+
+        with self.assertLogs("output", level="ERROR") as log_context:
+            date_time_value = output_module._FormatDateTime(
+                output_mediator, event, event_data
+            )
+
+        self.assertEqual(date_time_value, "ERROR")
+        log_output = log_context.output[0]
+        self.assertIn("data type: test:event", log_output)
+        self.assertIn("display name: N/A parser chain: N/A", log_output)
+        self.assertIn("unable to copy timestamp: 4611686018427387904", log_output)
+
+    def testOpenErrors(self):
+        """Tests the Open function without a path or with an existing file."""
+        output_module = xlsx.XLSXOutputModule()
+
+        with self.assertRaisesRegex(ValueError, "Missing filename"):
+            output_module.Open()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            path = os.path.join(temp_directory, "xlsx.out")
+            with open(path, "wb") as file_object:
+                file_object.write(b"existing")
+
+            with self.assertRaisesRegex(OSError, "already existing file"):
+                output_module.Open(path=path)
+
+            with open(path, "rb") as file_object:
+                self.assertEqual(file_object.read(), b"existing")
+
+    def testAdditionalAndCustomFields(self):
+        """Tests the SetAdditionalFields and SetCustomFields functions."""
+        output_mediator = self._CreateOutputMediator()
+        output_module = xlsx.XLSXOutputModule()
+        output_module.SetFields(["timestamp_desc"])
+        output_module.SetAdditionalFields(["nonexistent"])
+        output_module.SetCustomFields([("case_number", "42")])
+
+        event, event_data, event_data_stream = (
+            containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        )
+        field_values = output_module.GetFieldValues(
+            output_mediator, event, event_data, event_data_stream, None
+        )
+
+        self.assertEqual(
+            field_values,
+            {
+                "case_number": "42",
+                "nonexistent": "-",
+                "timestamp_desc": "Metadata Modification Time",
+            },
+        )
+
+    def testWriteFieldValuesWithTruncatedValue(self):
+        """Tests WriteFieldValues with a value that exceeds the cell limit."""
+        output_mediator = self._CreateOutputMediator()
+        output_module = xlsx.XLSXOutputModule()
+        output_module.SetFields(["message"])
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            path = os.path.join(temp_directory, "xlsx.out")
+            output_module.Open(path=path)
+
+            try:
+                output_module.WriteHeader(output_mediator)
+
+                with self.assertLogs("output", level="WARNING") as log_context:
+                    output_module.WriteFieldValues(
+                        output_mediator, {"message": "A" * 32768}
+                    )
+
+            finally:
+                output_module.Close()
+
+            rows = self._GetSheetRows(path)
+
+        self.assertIn("Truncated XLSX cell value at row 1", log_context.output[0])
+        self.assertEqual(rows, [["message"], ["A" * 32767]])
+
 
 if __name__ == "__main__":
     unittest.main()

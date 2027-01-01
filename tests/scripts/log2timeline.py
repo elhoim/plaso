@@ -306,6 +306,15 @@ class Log2TimelineScriptTest(shared_test_lib.BaseTestCase):
             self.assertIs(log_context.records[0].msg, exception)
             self.assertIn(str(exception), stdout.getvalue())
 
+    def testRunAsScript(self):
+        """Tests that running the module as a script exits with an error."""
+        exit_code, error_output = shared_test_lib.RunModuleAsScript(
+            log2timeline, ["--bogus-option"]
+        )
+
+        self.assertEqual(exit_code, 2)
+        self.assertIn("unrecognized arguments: --bogus-option", error_output)
+
 
 if __name__ == "__main__":
     unittest.main()

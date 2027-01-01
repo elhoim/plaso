@@ -1079,6 +1079,38 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
             dfvfs_definitions.TYPE_INDICATOR_TSK,
         )
 
+    def testMainAndSignalAbortWithQueueThatWasNotOpened(self):
+        """Tests closing a task queue that was not opened or already closed."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+            configuration.parser_filter_expression = "filestat"
+
+            fake_queue = TestTaskQueue(
+                items=[plaso_queue.QueueAbort()], close_error=RuntimeError()
+            )
+            test_process = extraction_process.ExtractionWorkerProcess(
+                fake_queue, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._pid = os.getpid()
+
+            with self.assertLogs("multi_process", level="DEBUG") as log_context:
+                test_process._Main()
+
+            self.assertIn(
+                "Queue for TestWorker was not opened.", "\n".join(log_context.output)
+            )
+
+            for close_error in (errors.QueueAlreadyClosed(), RuntimeError()):
+                fake_queue = TestTaskQueue(close_error=close_error)
+                test_process = extraction_process.ExtractionWorkerProcess(
+                    fake_queue, configuration, [], [], None, name="TestWorker"
+                )
+                test_process.SignalAbort()
+
+                self.assertTrue(test_process._abort)
+                self.assertEqual(fake_queue.close_calls, [True])
+
 
 if __name__ == "__main__":
     unittest.main()

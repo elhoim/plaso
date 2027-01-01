@@ -7,6 +7,7 @@ import unittest
 from plaso.output import dynamic
 from plaso.output import shared_dsv
 
+from tests.containers import test_lib as containers_test_lib
 from tests.output import test_lib
 
 
@@ -96,6 +97,31 @@ class DSVEventFormattingHelperTest(test_lib.OutputModuleTestCase):
             quote_fields=False,
         )
         self.assertEqual(tln_helper._SanitizeField("-31536000"), "-31536000")
+
+    def testSanitizeFieldWithNonString(self):
+        """Tests the _SanitizeField function with a value that is not a string."""
+        formatting_helper = shared_dsv.DSVEventFormattingHelper(None, ["field"])
+
+        self.assertEqual(formatting_helper._SanitizeField(-5), -5)
+
+    def testGetFieldValuesWithCustomField(self):
+        """Tests the GetFieldValues function with a custom field."""
+        output_mediator = self._CreateOutputMediator()
+        formatting_helper = shared_dsv.DSVEventFormattingHelper(
+            dynamic.DynamicFieldFormattingHelper(), []
+        )
+        formatting_helper.SetCustomFields([("case_number", "=42")])
+
+        event, event_data, event_data_stream = (
+            containers_test_lib.CreateEventFromValues(
+                {"data_type": "test:event", "timestamp": "2012-06-27 18:17:01"}
+            )
+        )
+        field_values = formatting_helper.GetFieldValues(
+            output_mediator, event, event_data, event_data_stream, None
+        )
+
+        self.assertEqual(field_values, {"case_number": "'=42"})
 
 
 class DSVOutputModuleTest(test_lib.OutputModuleTestCase):

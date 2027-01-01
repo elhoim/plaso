@@ -2544,6 +2544,108 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         finally:
             storage_writer.Close()
 
+    def testInternalFillEventSourceHeapTimesEveryRead(self):
+        """Tests that _FillEventSourceHeap times reading every event source."""
+        # pylint: disable=protected-access
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+        processing_profiler = _FakeProcessingProfiler()
+        test_engine._processing_profiler = processing_profiler
+
+        event_source_heap = extraction_engine._EventSourceHeap()
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        try:
+            for location in ("/a", "/b"):
+                path_spec = path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_OS, location=location
+                )
+                storage_writer.AddAttributeContainer(
+                    event_sources.EventSource(path_spec=path_spec)
+                )
+
+            result = test_engine._FillEventSourceHeap(
+                storage_writer, event_source_heap, start_with_first=True
+            )
+
+        finally:
+            storage_writer.Close()
+
+        self.assertTrue(result)
+        # One read per event source and one that determines there are no more.
+        self.assertEqual(processing_profiler.started.count("get_event_source"), 3)
+        self.assertEqual(processing_profiler.stopped.count("get_event_source"), 3)
+
+    def testProcessSourceMultiClosesMergeHelpersOnError(self):
+        """Tests that ProcessSourceMulti closes open merge helpers on error."""
+        # pylint: disable=protected-access
+        test_artifacts_path = self._GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        session = sessions.Session()
+
+        configuration = configurations.ProcessingConfiguration()
+        configuration.artifact_definitions_path = test_artifacts_path
+        configuration.data_location = shared_test_lib.DATA_PATH
+        configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine(
+            number_of_worker_processes=1
+        )
+        test_engine.BuildArtifactsRegistry(test_artifacts_path, None)
+
+        closed_helpers = []
+
+        class _MergeHelper:
+            """Merge helper that records closing."""
+
+            def Close(self):
+                """Records closing the merge helper."""
+                closed_helpers.append(self)
+
+        merge_helper = _MergeHelper()
+        merge_helper_on_hold = _MergeHelper()
+
+        def _RaiseRuntimeError(*unused_args, **unused_kwargs):
+            test_engine._merge_task = tasks.Task()
+            test_engine._merge_task_on_hold = tasks.Task()
+            test_engine._task_merge_helper = merge_helper
+            test_engine._task_merge_helper_on_hold = merge_helper_on_hold
+            raise RuntimeError("Unable to process source.")
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            storage_writer = fake_writer.FakeStorageWriter()
+            storage_writer.Open()
+
+            try:
+                with (
+                    _PatchAttribute(
+                        test_engine, "_StartWorkerProcess", lambda unused_name: None
+                    ),
+                    _PatchAttribute(test_engine, "_ProcessSource", _RaiseRuntimeError),
+                ):
+                    with self.assertRaises(RuntimeError):
+                        test_engine.ProcessSourceMulti(
+                            storage_writer,
+                            session.identifier,
+                            configuration,
+                            [],
+                            [],
+                            storage_file_path=os.path.join(
+                                temp_directory, "storage.plaso"
+                            ),
+                        )
+
+            finally:
+                storage_writer.Close()
+                # Make sure the task queue thread stops if the test fails.
+                test_engine._task_queue.Close(abort=True)
+
+        self.assertEqual(closed_helpers, [merge_helper, merge_helper_on_hold])
+        self.assertIsNone(test_engine._merge_task)
+        self.assertIsNone(test_engine._merge_task_on_hold)
+        self.assertIsNone(test_engine._task_merge_helper)
+        self.assertIsNone(test_engine._task_merge_helper_on_hold)
+
 
 if __name__ == "__main__":
     unittest.main()

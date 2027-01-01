@@ -779,6 +779,36 @@ class PstealToolTest(test_lib.CLIToolTestCase):
             any("Unable to close output module" in msg for msg in log_context.output)
         )
 
+    def testProcessStorageWithUnsupportedStorageFileForOutput(self):
+        """Tests ProcessStorage when the storage file cannot be opened again."""
+        test_tool = psteal_tool.PstealTool()
+        test_tool._storage_file_path = "storage.plaso"
+        test_tool._output_format = "dynamic"
+        test_tool._status_view_mode = "none"
+        output_module = _FailingOutputModule()
+        setattr(output_module, "Close", lambda: None)
+        test_tool._output_module = output_module
+
+        first_reader = _FailingReader(fail_close=False)
+        readers = iter([first_reader, None])
+
+        original_factory = (
+            psteal_tool.storage_factory.StorageFactory.CreateStorageReaderForFile
+        )
+        psteal_tool.storage_factory.StorageFactory.CreateStorageReaderForFile = (
+            staticmethod(lambda unused_path: next(readers))
+        )
+        try:
+            with self.assertRaisesRegex(errors.BadConfigOption, "not supported"):
+                test_tool.ProcessStorage()
+        finally:
+            psteal_tool.storage_factory.StorageFactory.CreateStorageReaderForFile = (
+                original_factory
+            )
+
+        self.assertEqual(first_reader.close_count, 1)
+        self.assertIsNone(test_tool._output_module)
+
 
 if __name__ == "__main__":
     unittest.main()

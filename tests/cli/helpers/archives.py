@@ -58,6 +58,20 @@ Test argument parser.
             options.archives = "bogus"
             archives.ArchivesArgumentsHelper.ParseOptions(options, test_tool)
 
+    def testParseOptionsWithAll(self):
+        """Tests the ParseOptions function with all archive types."""
+        options = cli_test_lib.TestOptions()
+        options.archives = "all"
+
+        test_tool = tools.CLITool()
+        archives.ArchivesArgumentsHelper.ParseOptions(options, test_tool)
+
+        archive_types = test_tool._archive_types_string.split(",")
+        self.assertEqual(
+            sorted(archive_types),
+            sorted(archives.ArchivesArgumentsHelper._SUPPORTED_ARCHIVE_TYPES),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

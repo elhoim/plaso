@@ -1,8 +1,13 @@
 """Shared functions and classes for testing."""
 
+import contextlib
+import importlib.util
+import io
 import os
 import re
+import runpy
 import shutil
+import sys
 import tempfile
 import unittest
 
@@ -62,6 +67,70 @@ def CopyTimestampFromString(time_string):
     date_time.CopyFromDateTimeString(time_string)
 
     return date_time.GetPlasoTimestamp()
+
+
+def ImportModuleCopy(module, replacement_modules):
+    """Imports a separate copy of a module with other dependencies.
+
+    The copy is imported from the source file of the module and is not added to
+    sys.modules, so the module itself is not changed.
+
+    Args:
+      module (module): module to import a copy of.
+      replacement_modules (dict[str, module]): modules to use per name while the
+          copy is imported, where None represents a module that is not available.
+
+    Returns:
+      module: copy of the module.
+    """
+    original_modules = {
+        name: sys.modules[name] for name in replacement_modules if name in sys.modules
+    }
+    sys.modules.update(replacement_modules)
+    try:
+        module_spec = importlib.util.spec_from_file_location(
+            f"_copy_of_{module.__name__:s}", module.__file__
+        )
+        module_copy = importlib.util.module_from_spec(module_spec)
+        module_spec.loader.exec_module(module_copy)
+
+    finally:
+        for name in replacement_modules:
+            if name in original_modules:
+                sys.modules[name] = original_modules[name]
+            else:
+                sys.modules.pop(name, None)
+
+    return module_copy
+
+
+def RunModuleAsScript(module, arguments):
+    """Runs a module as a script.
+
+    Args:
+      module (module): module to run.
+      arguments (list[str]): command line arguments.
+
+    Returns:
+      tuple[int, str]: exit code, or None if the script did not exit explicitly,
+          and the standard error output.
+    """
+    error_output = io.StringIO()
+    exit_code = None
+
+    original_argv = sys.argv
+    sys.argv = [os.path.basename(module.__file__), *arguments]
+    try:
+        with contextlib.redirect_stderr(error_output):
+            runpy.run_path(module.__file__, run_name="__main__")
+
+    except SystemExit as exception:
+        exit_code = exception.code
+
+    finally:
+        sys.argv = original_argv
+
+    return exit_code, error_output.getvalue()
 
 
 class BaseTestCase(unittest.TestCase):

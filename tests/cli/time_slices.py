@@ -31,6 +31,13 @@ class TimeSliceTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(calculated_duration, 5)
 
+    def testTimestampsWithoutEventTimestamp(self):
+        """Tests the start and end timestamps without an event timestamp."""
+        time_slice = time_slices.TimeSlice(None)
+
+        self.assertIsNone(time_slice.start_timestamp)
+        self.assertIsNone(time_slice.end_timestamp)
+
 
 if __name__ == "__main__":
     unittest.main()

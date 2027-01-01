@@ -493,6 +493,13 @@ Test argument parser.
         string = output_writer.ReadOutput()
         self.assertEqual(string, self._EXPECTED_SEPARATOR_LINE)
 
+    def testImportWithoutResourceModule(self):
+        """Tests that process memory limits are not used without resource."""
+        tools_copy = shared_test_lib.ImportModuleCopy(tools, {"resource": None})
+
+        test_tool = tools_copy.CLITool()
+        self.assertFalse(test_tool._CanEnforceProcessMemoryLimit())
+
 
 class CLIInputReaderTest(test_lib.CLIToolTestCase):
     """Tests for the command line interface input reader interface."""

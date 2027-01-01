@@ -1605,6 +1605,155 @@ class WindowsPreprocessorEdgeCasesTest(WindowsArtifactPreprocessorPluginTestCase
             storage_writer.GetNumberOfAttributeContainers("preprocessing_warning"), 8
         )
 
+    def testProfilePathEnvironmentVariableWithRootedAndDrivePath(self):
+        """Tests _ParseKey with rooted and drive letter profile paths."""
+        for value_data in ("\\Profiles\\All Users", "D:\\All Users"):
+            registry_key = dfwinreg_fake.FakeWinRegistryKey("ProfileList")
+            for name, data in (
+                ("ProfilesDirectory", "C:\\Users"),
+                ("AllUsersProfile", value_data),
+            ):
+                registry_key.AddValue(
+                    dfwinreg_fake.FakeWinRegistryValue(
+                        name,
+                        data=data.encode("utf-16-le"),
+                        data_type=dfwinreg_definitions.REG_SZ,
+                    )
+                )
+
+            test_mediator = mediator.PreprocessMediator(self._CreateTestStorageWriter())
+            plugin = windows.WindowsAllUsersProfileEnvironmentVariablePlugin()
+            plugin._ParseKey(test_mediator, registry_key, "AllUsersProfile")
+
+            environment_variable = test_mediator.GetEnvironmentVariable(
+                "allusersprofile"
+            )
+            self.assertEqual(environment_variable.value, value_data)
+
+    def testEventLogPublishersWithUnsupportedSourceValue(self):
+        """Tests the publishers _ParseKey function with a non-string source."""
+        storage_writer = self._CreateTestStorageWriter()
+        test_mediator = mediator.PreprocessMediator(storage_writer)
+
+        registry_key = dfwinreg_fake.FakeWinRegistryKey("{guid}")
+        registry_key.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "",
+                data=b"\x01\x00\x00\x00",
+                data_type=dfwinreg_definitions.REG_DWORD_LE,
+            )
+        )
+        plugin = windows.WindowsEventLogPublishersPlugin()
+        plugin._ParseKey(test_mediator, registry_key, None)
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("preprocessing_warning"), 1
+        )
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("windows_eventlog_provider"),
+            0,
+        )
+
+    def testEventLogSourcesWithUnsupportedValueTypes(self):
+        """Tests the sources _ParseKey function with non-string values."""
+        storage_writer = self._CreateTestStorageWriter()
+        test_mediator = mediator.PreprocessMediator(storage_writer)
+
+        registry_key = dfwinreg_fake.FakeWinRegistryKey(
+            "TestSource",
+            key_path_prefix="HKEY_LOCAL_MACHINE\\System",
+            relative_key_path="EventLog\\Application\\TestSource",
+        )
+        value_names = (
+            "CategoryMessageFile",
+            "EventMessageFile",
+            "ParameterMessageFile",
+            "ProviderGuid",
+        )
+        for value_name in value_names:
+            registry_key.AddValue(
+                dfwinreg_fake.FakeWinRegistryValue(
+                    value_name,
+                    data=b"\x01\x00\x00\x00",
+                    data_type=dfwinreg_definitions.REG_DWORD_LE,
+                )
+            )
+
+        plugin = windows.WindowsEventLogSourcesPlugin()
+        plugin._ParseKey(test_mediator, registry_key, None)
+
+        messages = [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers(
+                "preprocessing_warning"
+            )
+        ]
+        self.assertEqual(len(messages), 4)
+        for value_name, message in zip(value_names, messages):
+            self.assertIn(f"Unsupported {value_name:s} value type", message)
+
+        provider = storage_writer.GetAttributeContainerByIndex(
+            "windows_eventlog_provider", 0
+        )
+        self.assertEqual(provider.category_message_files, [])
+        self.assertEqual(provider.event_message_files, [])
+        self.assertEqual(provider.parameter_message_files, [])
+        self.assertIsNone(provider.identifier)
+
+    def testEventLogPublishersWithUnsupportedMessageFileValue(self):
+        """Tests the publishers _ParseKey function with a non-string file name."""
+        storage_writer = self._CreateTestStorageWriter()
+        test_mediator = mediator.PreprocessMediator(storage_writer)
+
+        registry_key = dfwinreg_fake.FakeWinRegistryKey("{GUID}")
+        registry_key.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "",
+                data="TestSource".encode("utf-16-le"),
+                data_type=dfwinreg_definitions.REG_SZ,
+            )
+        )
+        registry_key.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "MessageFileName",
+                data=b"\x01\x00\x00\x00",
+                data_type=dfwinreg_definitions.REG_DWORD_LE,
+            )
+        )
+        plugin = windows.WindowsEventLogPublishersPlugin()
+        plugin._ParseKey(test_mediator, registry_key, None)
+
+        warning = storage_writer.GetAttributeContainerByIndex(
+            "preprocessing_warning", 0
+        )
+        self.assertIn("Unsupported MessageFileName value type", warning.message)
+
+        provider = storage_writer.GetAttributeContainerByIndex(
+            "windows_eventlog_provider", 0
+        )
+        self.assertEqual(provider.event_message_files, [])
+
+    def testUserAccountsWithUnsupportedProfileImagePath(self):
+        """Tests the user accounts _ParseKey function with a non-string path."""
+        storage_writer = self._CreateTestStorageWriter()
+        test_mediator = mediator.PreprocessMediator(storage_writer)
+
+        registry_key = dfwinreg_fake.FakeWinRegistryKey("S-1-5-21-1")
+        registry_key.AddValue(
+            dfwinreg_fake.FakeWinRegistryValue(
+                "ProfileImagePath",
+                data=b"\x01\x00\x00\x00",
+                data_type=dfwinreg_definitions.REG_DWORD_LE,
+            )
+        )
+        plugin = windows.WindowsUserAccountsPlugin()
+        plugin._ParseKey(test_mediator, registry_key, "ProfileImagePath")
+
+        warning = storage_writer.GetAttributeContainerByIndex(
+            "preprocessing_warning", 0
+        )
+        self.assertIn("ProfileImagePath", warning.message)
+
 
 if __name__ == "__main__":
     unittest.main()

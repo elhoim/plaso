@@ -744,6 +744,31 @@ class EventDataTimelinerTest(test_lib.EngineTestCase):
             storage_writer.GetNumberOfAttributeContainers("timelining_warning"), 0
         )
 
+    def testGetEventWithTimeZoneOutOfBounds(self):
+        """Tests _GetEvent with a local time outside the supported range."""
+        event_data_timeliner = timeliner.EventDataTimeliner(
+            data_location=shared_test_lib.TEST_DATA_PATH
+        )
+        event_data_timeliner.SetPreferredTimeZone("Europe/Amsterdam")
+
+        event_data = TestEventData1()
+        storage_writer = self._CreateStorageWriter(event_data)
+
+        # A timestamp after the year 9999 that still fits in 64-bit.
+        date_time = _FakeDateTime(timestamp=1 << 62)
+        date_time.is_local_time = True
+        setattr(date_time, "time_zone_hint", None)
+
+        event = event_data_timeliner._GetEvent(
+            storage_writer, event_data, None, date_time, "Test Time"
+        )
+
+        self.assertIsInstance(event.date_time, dfdatetime_semantic_time.InvalidTime)
+        self.assertEqual(event.timestamp, 0)
+
+        warning = storage_writer.GetAttributeContainerByIndex("timelining_warning", 0)
+        self.assertEqual(warning.message, "timestamp out of bounds")
+
 
 if __name__ == "__main__":
     unittest.main()

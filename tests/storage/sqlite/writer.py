@@ -314,6 +314,32 @@ class SQLiteStorageWriterTest(test_lib.StorageTestCase):
             with self.assertRaises(OSError):
                 storage_writer.Close()
 
+    def testGetWrittenEventData(self):
+        """Tests the GetFirstWrittenEventData and GetNextWrittenEventData functions."""
+        storage_writer = sqlite_writer.SQLiteStorageWriter()
+
+        with self.assertRaises(OSError):
+            storage_writer.GetFirstWrittenEventData()
+
+        with self.assertRaises(OSError):
+            storage_writer.GetNextWrittenEventData()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            path = os.path.join(temp_directory, "plaso.sqlite")
+            storage_writer.Open(path=path)
+            try:
+                self.assertIsNone(storage_writer.GetFirstWrittenEventData())
+
+                event_data = events.EventData(data_type="test:event")
+                storage_writer.AddAttributeContainer(event_data)
+
+                written_event_data = storage_writer.GetFirstWrittenEventData()
+                self.assertEqual(written_event_data.data_type, "test:event")
+                self.assertIsNone(storage_writer.GetNextWrittenEventData())
+
+            finally:
+                storage_writer.Close()
+
 
 if __name__ == "__main__":
     unittest.main()

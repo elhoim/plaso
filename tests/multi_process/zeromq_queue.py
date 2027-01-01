@@ -7,6 +7,8 @@ import pickle
 import threading
 import unittest
 
+from queue import Empty as EmptyQueueError
+
 import zmq
 
 from plaso.lib import errors
@@ -770,6 +772,87 @@ class ZeroMQQueuesTest(shared_test_lib.BaseTestCase):
         ):
             test_queue._ZeroMQResponder(test_queue._queue)
         self.assertEqual(len(fake_socket.close_calls), 1)
+
+    def testPushItemNonBlockingRetries(self):
+        """Tests that a non-blocking PushItem retries until the item is sent."""
+        test_queue = zeromq_queue.ZeroMQPushBindQueue(
+            name="push_retry", delay_open=True, linger_seconds=0, timeout_seconds=60
+        )
+        test_queue._zmq_socket = TestZMQSocket()
+        test_queue._terminate_event = threading.Event()
+        test_queue.port = 12345
+
+        results = [False, True]
+        sent_items = []
+
+        def _SendItem(unused_socket, item, block=True):
+            sent_items.append((item, block))
+            return results.pop(0)
+
+        with _AttributePatch(test_queue, "_SendItem", _SendItem):
+            test_queue.PushItem("item", block=False)
+
+        self.assertEqual(sent_items, [("item", False), ("item", False)])
+
+    def testZeroMQResponderWaitsForItemsAndRequests(self):
+        """Tests _ZeroMQResponder without items and without requests."""
+        test_queue = zeromq_queue.ZeroMQBufferedReplyBindQueue(
+            name="responder", delay_open=True, linger_seconds=0
+        )
+        test_queue._closed_event = threading.Event()
+        test_queue._terminate_event = threading.Event()
+        fake_socket = TestZMQSocket()
+        test_queue._zmq_socket = fake_socket
+
+        # The source queue is empty and no request is received on the first attempt.
+        calls = []
+
+        class _SourceQueue:
+            """Source queue that provides an item on the second attempt."""
+
+            def get(self, *unused_args):  # pylint: disable=invalid-name
+                """Retrieves an item.
+
+                Returns:
+                  str: item.
+
+                Raises:
+                  Empty: on the first attempt.
+                """
+                calls.append("get")
+                if calls.count("get") == 1:
+                    raise EmptyQueueError()
+                return "item"
+
+        def _ReceiveItemOnActivity(unused_socket, deserialize=True):
+            calls.append(("receive", deserialize))
+            if calls.count(("receive", deserialize)) == 1:
+                raise errors.QueueEmpty()
+
+        def _SendItem(unused_socket, item, block=True):
+            calls.append(("send", item, block))
+            test_queue._terminate_event.set()
+            return True
+
+        with (
+            _AttributePatch(
+                test_queue, "_ReceiveItemOnActivity", _ReceiveItemOnActivity
+            ),
+            _AttributePatch(test_queue, "_SendItem", _SendItem),
+        ):
+            test_queue._ZeroMQResponder(_SourceQueue())
+
+        self.assertEqual(
+            calls,
+            [
+                "get",
+                "get",
+                ("receive", False),
+                ("receive", False),
+                ("send", "item", True),
+            ],
+        )
+        self.assertEqual(fake_socket.close_calls, [0])
 
 
 if __name__ == "__main__":

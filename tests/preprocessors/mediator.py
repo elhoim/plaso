@@ -86,6 +86,32 @@ class PreprocessMediatorTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(ValueError):
             test_mediator.SetTimeZone("Bogus")
 
+    def testAddWindowsEventLogProviderWithoutLogSources(self):
+        """Tests AddWindowsEventLogProvider with a provider without log sources."""
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        try:
+            test_mediator = mediator.PreprocessMediator(storage_writer)
+            provider = artifacts.WindowsEventLogProviderArtifact()
+            test_mediator.AddWindowsEventLogProvider(provider)
+
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers(
+                    "windows_eventlog_provider"
+                ),
+                0,
+            )
+        finally:
+            storage_writer.Close()
+
+    def testGetValues(self):
+        """Tests the GetValues function."""
+        test_mediator = mediator.PreprocessMediator(None)
+        test_mediator.SetValue("keyboard_layout", "US")
+
+        self.assertEqual(list(test_mediator.GetValues()), [("keyboard_layout", "US")])
+
 
 if __name__ == "__main__":
     unittest.main()

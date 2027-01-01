@@ -25,6 +25,19 @@ class FormatSpecificationStoreTest(unittest.TestCase):
         with self.assertRaises(KeyError):
             store.AddSpecification(format_regf)
 
+    def testAddNewSpecification(self):
+        """Tests the AddNewSpecification function."""
+        store = specification.FormatSpecificationStore()
+
+        format_specification = store.AddNewSpecification("REGF")
+        self.assertFalse(format_specification.IsTextFormat())
+
+        with self.assertRaisesRegex(KeyError, "already defined in store"):
+            store.AddNewSpecification("REGF")
+
+        text_specification = specification.FormatSpecification("TEXT", text_format=True)
+        self.assertTrue(text_specification.IsTextFormat())
+
 
 if __name__ == "__main__":
     unittest.main()

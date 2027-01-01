@@ -102,6 +102,19 @@ class HashersManagerTest(shared_test_lib.BaseTestCase):
         for hasher in hashers:
             self.assertIsInstance(hasher, interface.BaseHasher)
 
+    def testDeregisterUnregisteredHasher(self):
+        """Tests DeregisterHasher with a hasher that is not registered."""
+        with self.assertRaisesRegex(KeyError, "hasher class not set for name"):
+            manager.HashersManager.DeregisterHasher(TestHasher)
+
+    def testGetHasherNamesFromStringWithoutNames(self):
+        """Tests GetHasherNamesFromString with missing and empty names."""
+        self.assertEqual(manager.HashersManager.GetHasherNamesFromString(None), [])
+        self.assertEqual(manager.HashersManager.GetHasherNamesFromString(" none "), [])
+        self.assertEqual(
+            manager.HashersManager.GetHasherNamesFromString("md5,,"), ["md5"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

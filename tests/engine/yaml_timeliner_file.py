@@ -67,6 +67,13 @@ class YAMLTimelinerConfigurationFileTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(timeliner_definitions[0].data_type, "test:fs:stat")
 
+    def testReadTimelinerDefinitionWithoutDataType(self):
+        """Tests the _ReadTimelinerDefinition function without a data type."""
+        test_file = yaml_timeliner_file.YAMLTimelinerConfigurationFile()
+
+        with self.assertRaisesRegex(errors.ParseError, "missing data type"):
+            test_file._ReadTimelinerDefinition({"place_holder_event": True})
+
 
 if __name__ == "__main__":
     unittest.main()

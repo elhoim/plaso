@@ -70,6 +70,20 @@ Test argument parser.
                 options, None
             )
 
+    def testParseOptionsWithMissingDirectory(self):
+        """Tests ParseOptions with a temporary directory that does not exist."""
+        options = cli_test_lib.TestOptions()
+        options.temporary_directory = self._GetTestFilePath(["bogus"])
+
+        test_tool = tools.CLITool()
+
+        with self.assertRaisesRegex(
+            errors.BadConfigOption, "No such temporary directory"
+        ):
+            temporary_directory.TemporaryDirectoryArgumentsHelper.ParseOptions(
+                options, test_tool
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

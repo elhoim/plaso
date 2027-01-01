@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the unique domains visited analysis plugin."""
 
+import collections
 import unittest
 
 from plaso.analysis import unique_domains_visited
@@ -127,6 +128,34 @@ class UniqueDomainsPluginTest(test_lib.AnalysisPluginTestCase):
         self.assertNotIn(
             "user:secret@Example.COM:8443", analysis_report.analysis_counter
         )
+
+    def testExamineEventWithUnsupportedDataType(self):
+        """Tests the ExamineEvent function with an unsupported data type."""
+        plugin = unique_domains_visited.UniqueDomainsVisitedPlugin()
+
+        storage_writer = self._AnalyzeEvents(
+            [
+                {
+                    "data_type": "test:event",
+                    "timestamp": "2015-01-01 17:00:00",
+                    "timestamp_desc": definitions.TIME_DESCRIPTION_UNKNOWN,
+                    "url": "https://www.example.com/",
+                }
+            ],
+            plugin,
+        )
+
+        analysis_reports = list(
+            storage_writer.GetAttributeContainers("analysis_report")
+        )
+        self.assertEqual(len(analysis_reports), 1)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers(
+                "browser_search_analysis_result"
+            ),
+            0,
+        )
+        self.assertEqual(analysis_reports[0].analysis_counter, collections.Counter())
 
 
 if __name__ == "__main__":

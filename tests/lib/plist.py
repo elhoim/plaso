@@ -89,6 +89,34 @@ class PlistTests(shared_test_lib.BaseTestCase):
         with self.assertRaises(OSError):
             plist_file.Read(_OversizedFileObject())
 
+    def testGetValueByPathWithNoneValue(self):
+        """Tests the GetValueByPath function with a None value."""
+        plist_file = plist.PlistFile()
+        plist_file.root_key = {"key": None}
+        self.assertIsNone(plist_file.GetValueByPath(["key", "subkey"]))
+
+    def testReadWithUnderstatedSize(self):
+        """Tests the Read function with more data than the reported size."""
+
+        class _SizeUnderstatingFileObject(io.BytesIO):
+            """File-like object that understates its size."""
+
+            def get_size(self):  # pylint: disable=invalid-name
+                """Retrieves a size of 0.
+
+                Returns:
+                  int: understated size.
+                """
+                return 0
+
+        plist_file = plist.PlistFile()
+        plist_file._MAXIMUM_FILE_SIZE = 4
+
+        with self.assertRaisesRegex(OSError, "exceeds maximum supported size"):
+            plist_file.Read(_SizeUnderstatingFileObject(b"bplist00"))
+
+        self.assertIsNone(plist_file.root_key)
+
 
 if __name__ == "__main__":
     unittest.main()

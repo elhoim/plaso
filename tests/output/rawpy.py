@@ -6,13 +6,19 @@ import os
 import sys
 import unittest
 
+from acstore.containers import interface as containers_interface
+
+from dfdatetime import posix_time as dfdatetime_posix_time
+
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 
 from plaso.containers import events
 from plaso.lib import definitions
+from plaso.output import mediator
 from plaso.output import rawpy
 
+from tests import test_lib as shared_test_lib
 from tests.containers import test_lib as containers_test_lib
 from tests.output import test_lib
 
@@ -153,6 +159,37 @@ class NativePythonOutputTest(test_lib.OutputModuleTestCase):
         self.assertEqual(field_values["_timestamp"], "0000-00-00T00:00:00.000000+00:00")
         output_text = output_module._GetString(field_values)
         self.assertIn("0000-00-00T00:00:00.000000+00:00", output_text)
+
+    def testGetFieldValuesWithUnsupportedValues(self):
+        """Tests GetFieldValues with bytes, date and time and identifier values."""
+        output_mediator = mediator.OutputMediator(
+            None,
+            data_location=shared_test_lib.TEST_DATA_PATH,
+            use_fallback_path_spec=True,
+        )
+        output_module = rawpy.NativePythonOutputModule()
+
+        event, _, event_data_stream = containers_test_lib.CreateEventFromValues(
+            self._TEST_EVENTS[0]
+        )
+        event_data = events.EventData(data_type="test:output")
+        event_data._parser_chain = "test_parser"
+        event_data.binary = b"a\xff"
+        event_data.date_time = dfdatetime_posix_time.PosixTime(timestamp=1)
+        event_data.date_times = [dfdatetime_posix_time.PosixTime(timestamp=1)]
+        event_data.identifier = containers_interface.AttributeContainerIdentifier()
+
+        with self.assertLogs("output", level="WARNING"):
+            field_values = output_module.GetFieldValues(
+                output_mediator, event, event_data, event_data_stream, None
+            )
+
+        self.assertEqual(field_values["binary"], "a\\xff")
+        self.assertEqual(field_values["parser"], "test_parser")
+        self.assertEqual(field_values["inode"], "15")
+        self.assertEqual(field_values["filename"], "/var/log/syslog.1")
+        for name in ("_parser_chain", "date_time", "date_times", "identifier"):
+            self.assertNotIn(name, field_values)
 
 
 if __name__ == "__main__":

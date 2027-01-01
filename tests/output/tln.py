@@ -5,6 +5,8 @@ import io
 import os
 import unittest
 
+from dfdatetime import posix_time as dfdatetime_posix_time
+
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 
@@ -101,6 +103,35 @@ class TLNFieldFormattingHelperTest(test_lib.OutputModuleTestCase):
         )
 
         self.assertEqual(timestamp_string, "1340821021")
+
+    def testFormatTimestampWithoutDateTime(self):
+        """Tests the _FormatTimestamp function without a usable date and time."""
+        output_mediator = self._CreateOutputMediator()
+        formatting_helper = tln.TLNFieldFormattingHelper()
+
+        event, event_data, event_data_stream = (
+            containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        )
+        event.date_time = None
+
+        timestamp_string = formatting_helper._FormatTimestamp(
+            output_mediator, event, event_data, event_data_stream
+        )
+        self.assertEqual(timestamp_string, "1340821021")
+
+        event.date_time = dfdatetime_posix_time.PosixTime()
+
+        timestamp_string = formatting_helper._FormatTimestamp(
+            output_mediator, event, event_data, event_data_stream
+        )
+        self.assertEqual(timestamp_string, "0")
+
+    def testFieldValuesInitialize(self):
+        """Tests initializing TLN field values without field values."""
+        field_values = tln._TLNFieldValues()
+
+        self.assertEqual(len(field_values), 0)
+        self.assertIsNone(field_values.timestamp)
 
 
 class TLNOutputModuleTest(test_lib.OutputModuleTestCase):

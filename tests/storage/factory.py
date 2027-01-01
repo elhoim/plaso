@@ -138,6 +138,28 @@ class StorageFactoryTest(test_lib.StorageTestCase):
         storage_writer = factory.StorageFactory.CreateTaskStorageWriter("bogus")
         self.assertIsNone(storage_writer)
 
+    def testImportWithoutRedis(self):
+        """Tests that Redis storage is not created when it is not available."""
+        factory_copy = shared_test_lib.ImportModuleCopy(
+            factory, {"plaso.storage.redis": None}
+        )
+
+        storage_writer = factory_copy.StorageFactory.CreateStorageWriter(
+            definitions.STORAGE_FORMAT_REDIS
+        )
+        self.assertIsNone(storage_writer)
+
+        storage_writer = factory_copy.StorageFactory.CreateTaskStorageWriter(
+            definitions.STORAGE_FORMAT_REDIS
+        )
+        self.assertIsNone(storage_writer)
+
+        task = tasks.Task()
+        storage_reader = factory_copy.StorageFactory.CreateTaskStorageReader(
+            definitions.STORAGE_FORMAT_REDIS, task, None
+        )
+        self.assertIsNone(storage_reader)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -55,6 +55,24 @@ def _PatchAttribute(target, attribute_name, replacement):
             delattr(target, attribute_name)
 
 
+class _RepeatingRedisClient(redis_test_lib.FakeRedisClient):
+    """Fake Redis client whose hash scan returns every field twice."""
+
+    def hscan_iter(self, name, match=None):
+        """Iterates over field-value pairs in a hash, repeating each pair.
+
+        Args:
+          name (str): name of the hash.
+          match (Optional[str]): pattern of the fields.
+
+        Yields:
+          tuple[bytes, bytes]: field and value.
+        """
+        for field_value_pair in super().hscan_iter(name, match=match):
+            yield field_value_pair
+            yield field_value_pair
+
+
 class _FailingRedisClient:
     """Fake Redis client whose client_setname raises redis.ResponseError."""
 
@@ -847,6 +865,77 @@ class RedisAttributeContainerStoreTest(test_lib.StorageTestCase):
             test_store.Close()
 
             self._RemoveSessionData(redis_client, session.identifier)
+
+    def testRaiseIfNotWritableWithReadOnlyStore(self):
+        """Tests the _RaiseIfNotWritable function with a read-only store."""
+        test_store = redis_store.RedisAttributeContainerStore()
+        test_store._redis_client = redis_test_lib.FakeRedisClient()
+        test_store._read_only = True
+
+        with self.assertRaisesRegex(OSError, "store is read-only"):
+            test_store._RaiseIfNotWritable()
+
+    def testGetAttributeContainersWithRepeatedKeys(self):
+        """Tests that containers returned more than once by a scan are skipped."""
+        redis_client = _RepeatingRedisClient()
+        test_store = redis_store.RedisAttributeContainerStore()
+        test_store.Open(
+            redis_client=redis_client,
+            session_identifier="session",
+            task_identifier="task",
+        )
+        try:
+            event_data_stream = events.EventDataStream()
+            test_store.AddAttributeContainer(event_data_stream)
+
+            for data_type in ("first", "second"):
+                test_store.AddAttributeContainer(events.EventData(data_type=data_type))
+
+            containers = list(test_store.GetAttributeContainers("event_data_stream"))
+            self.assertEqual(len(containers), 1)
+
+            containers = list(test_store.GetAttributeContainers("event_data"))
+            self.assertEqual(len(containers), 2)
+
+            containers = list(
+                test_store.GetAttributeContainers(
+                    "event_data", filter_expression='data_type == "second"'
+                )
+            )
+            self.assertEqual(
+                [container.data_type for container in containers], ["second"]
+            )
+
+        finally:
+            test_store.Close()
+
+    def testGetSortedEventsInBatches(self):
+        """Tests GetSortedEvents with multiple batches and a missing event."""
+        redis_client = redis_test_lib.FakeRedisClient()
+        test_store = redis_store.RedisAttributeContainerStore()
+        test_store.Open(
+            redis_client=redis_client,
+            session_identifier="session",
+            task_identifier="task",
+        )
+        try:
+            # Together with the missing event below this fills 2 batches exactly.
+            for timestamp in range(2047):
+                event = events.EventObject()
+                event.timestamp = timestamp
+                event.timestamp_desc = "test"
+                test_store.AddAttributeContainer(event)
+
+            # An index entry without a stored event.
+            index_name = test_store._GetRedisHashName(test_store._EVENT_INDEX_NAME)
+            redis_client.zadd(index_name, {"event.5000": 5000})
+
+            timestamps = [event.timestamp for event in test_store.GetSortedEvents()]
+
+        finally:
+            test_store.Close()
+
+        self.assertEqual(timestamps, list(range(2047)))
 
 
 if __name__ == "__main__":

@@ -260,6 +260,30 @@ class ParserFilterExpressionHelperTest(test_lib.FilterTestCase):
         self.assertEqual(excludes, {"excluded": set(["plugin1"])})
         self.assertEqual(includes, {"included": set(["plugin2"])})
 
+    def testExpandPresetsWithExclusionsAndConflicts(self):
+        """Tests ExpandPresets with excluded presets and conflicting names."""
+        presets_file = self._GetTestFilePath(["presets.yaml"])
+        self._SkipIfPathNotExists(presets_file)
+
+        presets_manager = parsers_presets.ParserPresetsManager()
+        presets_manager.ReadFromFile(presets_file)
+
+        test_helper = parser_filter.ParserFilterExpressionHelper()
+
+        expression = test_helper.ExpandPresets(
+            presets_manager, "czip,esedb,plist,sqlite,!webhist"
+        )
+        names = expression.split(",")
+        self.assertIn("!msiecf", names)
+        self.assertIn("!sqlite/chrome_8_history", names)
+        self.assertIn("sqlite", names)
+        self.assertNotIn("!webhist", names)
+
+        with self.assertRaisesRegex(RuntimeError, "cannot be used as a preset name"):
+            test_helper._ExpandPreset(
+                presets_manager, "win_gen", {"win_gen": set(["plugin"])}
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

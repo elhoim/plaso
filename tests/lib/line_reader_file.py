@@ -265,6 +265,74 @@ class BinaryLineReaderTest(shared_test_lib.BaseTestCase):
         self.assertEqual(line_reader.readline(), b"abc\r\n")
         self.assertEqual(line_reader.tell(), 14)
 
+    def testContextManager(self):
+        """Tests using the line reader in a with statement."""
+        line_reader = self._CreateLineReader(b"line\n")
+
+        with line_reader as context_line_reader:
+            self.assertIs(context_line_reader, line_reader)
+
+    def testReadlineWithInvalidSize(self):
+        """Tests readline with a size that is out of bounds."""
+        line_reader = self._CreateLineReader(b"line\n")
+
+        with self.assertRaisesRegex(ValueError, "smaller than zero"):
+            line_reader.readline(size=-1)
+
+        with self.assertRaisesRegex(ValueError, "exceeds maximum value"):
+            line_reader.readline(size=line_reader.MAXIMUM_READ_BUFFER_SIZE + 1)
+
+        self.assertEqual(line_reader.tell(), 0)
+
+    def testReadlineWithSizeSmallerThanBufferedData(self):
+        """Tests readline with a size smaller than the buffered data."""
+        line_reader = self._CreateLineReader(b"a\nbcdefg")
+
+        self.assertEqual(line_reader.readline(size=5), b"a\n")
+        self.assertEqual(line_reader.readline(size=2), b"bc")
+        self.assertEqual(line_reader.readline(), b"defg")
+
+    def testReadlineWithTruncatedFile(self):
+        """Tests readline when the file is shorter than its reported size."""
+
+        class _TruncatedFileObject:
+            """File-like object that reports more data than it has."""
+
+            # pylint: disable=invalid-name
+
+            def __init__(self):
+                """Initializes a truncated file-like object."""
+                self._chunks = [b"abc", b""]
+
+            def get_size(self):
+                """Retrieves the reported size.
+
+                Returns:
+                  int: reported size.
+                """
+                return 100
+
+            def seek(self, offset, whence):
+                """Ignores seeking.
+
+                Args:
+                  offset (int): offset.
+                  whence (int): value that indicates whether offset is an absolute or
+                      relative position.
+                """
+
+            def read(self, unused_size):
+                """Retrieves the next chunk.
+
+                Returns:
+                  bytes: chunk.
+                """
+                return self._chunks.pop(0)
+
+        line_reader = line_reader_file.BinaryLineReader(_TruncatedFileObject())
+
+        self.assertEqual(line_reader.readline(), b"abc")
+
 
 class BinaryDSVReaderTest(shared_test_lib.BaseTestCase):
     """Tests for the binary delimited separated values reader."""

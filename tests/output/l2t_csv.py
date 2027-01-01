@@ -4,6 +4,10 @@
 import io
 import unittest
 
+from acstore.containers import interface as containers_interface
+
+from dfdatetime import posix_time as dfdatetime_posix_time
+
 from dfvfs.path import fake_path_spec
 
 from plaso.containers import events
@@ -170,6 +174,54 @@ class L2TCSVFieldFormattingHelperTest(test_lib.OutputModuleTestCase):
             output_mediator, event, event_data, event_data_stream
         )
         self.assertEqual(version_string, "2")
+
+    def testFormatDateOutOfBounds(self):
+        """Tests _FormatDate with a date beyond year 9999 in a time zone."""
+        output_mediator = self._CreateOutputMediator()
+        output_mediator.SetTimeZone("Europe/Amsterdam")
+        formatting_helper = l2t_csv.L2TCSVFieldFormattingHelper()
+
+        event, event_data, event_data_stream = (
+            containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        )
+        event.date_time = None
+        # January 1, 10000 00:00:00
+        event.timestamp = 253402300800000000
+
+        with self.assertLogs("output", level="ERROR"):
+            date_string = formatting_helper._FormatDate(
+                output_mediator, event, event_data, event_data_stream
+            )
+
+        self.assertEqual(date_string, "00/00/0000")
+
+    def testFormatExtraAttributesWithUnsupportedValues(self):
+        """Tests _FormatExtraAttributes without a message formatter."""
+        output_mediator = self._CreateOutputMediator()
+        formatting_helper = l2t_csv.L2TCSVFieldFormattingHelper()
+
+        event, _, event_data_stream = containers_test_lib.CreateEventFromValues(
+            self._TEST_EVENTS[0]
+        )
+        event_data = events.EventData(data_type="test:unknown")
+        event_data.binary = b"a\xff"
+        event_data.date_time = dfdatetime_posix_time.PosixTime(timestamp=1)
+        event_data.date_times = [dfdatetime_posix_time.PosixTime(timestamp=1)]
+        event_data.identifier = containers_interface.AttributeContainerIdentifier()
+        event_data_stream.md5_hash = "d41d8cd98f00b204e9800998ecf8427e"
+
+        with self.assertLogs("output", level="WARNING") as log_context:
+            extra_attributes_string = formatting_helper._FormatExtraAttributes(
+                output_mediator, event, event_data, event_data_stream
+            )
+
+        self.assertEqual(
+            extra_attributes_string,
+            "binary: a\\xff; md5_hash: d41d8cd98f00b204e9800998ecf8427e",
+        )
+        log_output = "\n".join(log_context.output)
+        self.assertIn("Using default message formatter", log_output)
+        self.assertIn("Found bytes value for attribute 'binary'", log_output)
 
 
 class L2TCSVTest(test_lib.OutputModuleTestCase):
@@ -628,6 +680,34 @@ class L2TCSVTest(test_lib.OutputModuleTestCase):
         output_module.WriteFieldValuesOfMACBGroup(output_mediator, [])
         output_module.WriteFooter()
         self.assertEqual(test_file_object.getvalue(), "")
+
+    def testGetFieldValuesOfMACBGroupWithUnsetField(self):
+        """Tests GetFieldValuesOfMACBGroup with a field that has no value."""
+        output_mediator = self._CreateOutputMediator()
+        event_formatting_helper = l2t_csv.L2TCSVEventFormattingHelper(
+            l2t_csv.L2TCSVFieldFormattingHelper(), ["type", "nonexistent"]
+        )
+
+        event, event_data, event_data_stream = (
+            containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        )
+        field_values = event_formatting_helper.GetFieldValuesOfMACBGroup(
+            output_mediator, [(event, event_data, event_data_stream, None)]
+        )
+
+        self.assertEqual(
+            dict(field_values),
+            {"type": "Content Modification Time", "nonexistent": "-"},
+        )
+
+    def testGetPrimarySortKeyWithoutDateAndTime(self):
+        """Tests _GetPrimarySortKey without timestamp, date and time."""
+        output_module = l2t_csv.L2TCSVOutputModule()
+
+        self.assertIsNone(output_module._GetPrimarySortKey({}))
+        self.assertEqual(
+            output_module._GetPrimarySortKey({"time": "12:00:00"}), (None, "12:00:00")
+        )
 
 
 if __name__ == "__main__":

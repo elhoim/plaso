@@ -4,6 +4,8 @@
 import collections
 import unittest
 
+from acstore.containers import interface as containers_interface
+
 from plaso.containers import events
 from plaso.lib import definitions
 from plaso.storage import writer
@@ -265,6 +267,45 @@ class StorageWriterTest(test_lib.StorageTestCase):
             self.assertEqual(
                 storage_writer.GetNumberOfAttributeContainers("event_tag"), 2
             )
+        finally:
+            storage_writer.Close()
+
+    def testAddOrUpdateEventTagWithFullCache(self):
+        """Tests AddOrUpdateEventTag when the event tag cache is full."""
+        storage_writer = writer.StorageWriter()
+        storage_writer._MAXIMUM_CACHED_EVENT_TAGS = 1
+        storage_writer._store = fake_store.FakeStore()
+        storage_writer._store.Open()
+
+        event_identifiers = [
+            containers_interface.AttributeContainerIdentifier(
+                name="event", sequence_number=sequence_number
+            )
+            for sequence_number in (1, 2)
+        ]
+        try:
+            # The tag of the first event is evicted from the cache by the tag of the
+            # second event and is read from the store again.
+            for label, event_identifier in (
+                ("first", event_identifiers[0]),
+                ("second", event_identifiers[1]),
+                ("third", event_identifiers[0]),
+            ):
+                event_tag = events.EventTag()
+                event_tag.AddLabel(label)
+                event_tag.SetEventIdentifier(event_identifier)
+                storage_writer.AddOrUpdateEventTag(event_tag)
+
+                self.assertEqual(len(storage_writer._event_tag_per_event_identifier), 1)
+
+            self.assertFalse(storage_writer._event_tag_cache_complete)
+
+            event_tags = list(storage_writer._store.GetAttributeContainers("event_tag"))
+            self.assertEqual(
+                [sorted(event_tag.labels) for event_tag in event_tags],
+                [["first", "third"], ["second"]],
+            )
+
         finally:
             storage_writer.Close()
 
