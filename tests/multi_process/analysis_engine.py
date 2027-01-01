@@ -13,6 +13,8 @@ import types
 import unittest
 
 from plaso.analysis import interface as analysis_interface
+from plaso.analysis import browser_search
+from plaso.analysis import sessionize
 from plaso.analysis import tagging
 from plaso.containers import counts
 from plaso.containers import events
@@ -183,7 +185,9 @@ class _TestAnalysisMultiProcessEngine(analysis_engine.AnalysisMultiProcessEngine
         """Records _AbortTerminate calls."""
         self.abort_terminate_calls += 1
 
-    def _AnalyzeEvents(self, storage_writer, analysis_plugins, event_filter=None):
+    def _AnalyzeEvents(
+        self, storage_writer, analysis_plugins, event_filter=None, selection=None
+    ):
         """Runs the configured callback or delegates to the base implementation.
 
         Returns:
@@ -194,7 +198,10 @@ class _TestAnalysisMultiProcessEngine(analysis_engine.AnalysisMultiProcessEngine
                 storage_writer, analysis_plugins, event_filter=event_filter
             )
         return super()._AnalyzeEvents(
-            storage_writer, analysis_plugins, event_filter=event_filter
+            storage_writer,
+            analysis_plugins,
+            event_filter=event_filter,
+            selection=selection,
         )
 
     def _KillProcess(self, pid):
@@ -287,6 +294,26 @@ class _TestAnalysisProcessExitFilter:
         self._number_of_events = 0
         self._plugin_name = plugin_name
         self._test_engine = test_engine
+
+    def CanMatch(self, unused_data_type, unused_serialized_data=None):
+        """Determines if events of specific event data can match the filter.
+
+        Returns:
+          bool: True since all events match the filter.
+        """
+        return True
+
+    def GetAlternatives(self):
+        """Retrieves the filters of which at least one matches if this filter matches.
+
+        Returns:
+          list[_TestAnalysisProcessExitFilter]: filters.
+        """
+        return [self]
+
+    def GetTimestampDescriptions(self):
+        """Indicates the filter does not limit the timestamp descriptions."""
+        return None
 
     # pylint: disable=protected-access,unused-argument
     def Match(self, event, event_data, event_data_stream, event_tag):
@@ -501,6 +528,50 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
         self.assertEqual(worker_status.used_memory, 0)
 
         self.assertIn(1, test_engine._process_information_per_pid)
+
+    def testInternalSelectEvents(self):
+        """Tests the _SelectEvents function."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        test_filter = event_filter.EventObjectFilter()
+        test_filter.CompileFilter('data_type is "fs:stat"')
+
+        search_plugin = browser_search.BrowserSearchPlugin()
+        session_plugin = sessionize.SessionizeAnalysisPlugin()
+
+        test_engine = analysis_engine.AnalysisMultiProcessEngine()
+
+        storage_reader = storage_factory.StorageFactory.CreateStorageReaderForFile(
+            test_file_path
+        )
+        try:
+            selection = test_engine._SelectEvents(
+                storage_reader, {"browser_search": search_plugin}, None
+            )
+            self.assertIsNotNone(selection)
+            self.assertEqual(sum(selection.event_data), 0)
+
+            # Test with an analysis plugin that examines all events.
+            analysis_plugins = {
+                "browser_search": search_plugin,
+                "sessionize": session_plugin,
+            }
+            selection = test_engine._SelectEvents(
+                storage_reader, analysis_plugins, None
+            )
+            self.assertIsNone(selection)
+
+            # Test with an event filter.
+            selection = test_engine._SelectEvents(
+                storage_reader, analysis_plugins, test_filter
+            )
+            self.assertIsNotNone(selection)
+            self.assertGreater(sum(selection.event_data), 0)
+            self.assertLess(sum(selection.event_data), len(selection.event_data))
+
+        finally:
+            storage_reader.Close()
 
     # TODO: add test for _StartAnalysisProcesses.
 
@@ -1122,6 +1193,7 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
         """Tests AnalyzeEvents missing plugins, labels, QueueFull, and interrupts."""
         session = sessions.Session()
         configuration = configurations.ProcessingConfiguration()
+        test_plugins = {"p1": TestExitingAnalysisPlugin()}
         storage_writer = fake_writer.FakeStorageWriter()
         storage_writer.Open()
 
@@ -1151,7 +1223,7 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
 
             test_engine.analyze_events_callback = _PopulateLabels
             test_engine.AnalyzeEvents(
-                session, storage_writer, "", {"p1": object()}, configuration
+                session, storage_writer, "", test_plugins, configuration
             )
 
             label_counts = {
@@ -1172,7 +1244,7 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
             test_engine.stop_task_storage_error = OSError("stop storage failed")
 
             status = test_engine.AnalyzeEvents(
-                session, storage_writer, "", {"p1": object()}, configuration
+                session, storage_writer, "", test_plugins, configuration
             )
             self.assertTrue(status.aborted)
             self.assertEqual(test_engine.abort_kill_calls, 1)
@@ -1188,7 +1260,7 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
 
             with self.assertRaises(KeyboardInterrupt):
                 test_engine.AnalyzeEvents(
-                    session, storage_writer, "", {"p1": object()}, configuration
+                    session, storage_writer, "", test_plugins, configuration
                 )
             self.assertEqual(test_engine.abort_kill_calls, 1)
             self.assertEqual(test_engine.killed_pids, [os.getpid()])
