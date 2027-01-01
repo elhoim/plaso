@@ -3,6 +3,7 @@
 
 import unittest
 
+from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import ios_health
 
 from tests.parsers.sqlite_plugins import test_lib
@@ -10,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 
 class IOSHealthTest(test_lib.SQLitePluginTestCase):
     """Tests for iOS Health (healthdb_secure.sqlite) SQLite database plugin."""
+
+    # pylint: disable=protected-access
 
     def testProcess(self):
         """Test the Process function."""
@@ -199,6 +202,85 @@ class IOSHealthTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 16)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetObjectValues(self):
+        """Tests the _GetObjectValues function with all value types."""
+        plugin = ios_health.IOSHealthPlugin()
+        rows = []
+        for value_type, key in enumerate(
+            ["string", "numerical", "date", "data", "unsupported"]
+        ):
+            rows.append(
+                test_lib.TestSQLiteRow(
+                    {
+                        "data_value": b"blob",
+                        "date_value": 3.0,
+                        "key": key,
+                        "numerical_value": 2,
+                        "object_id": 1,
+                        "string_value": "one",
+                        "value_type": value_type,
+                    }
+                )
+            )
+        expected_values = {
+            "data": b"blob",
+            "date": 3.0,
+            "numerical": 2,
+            "string": "one",
+        }
+        database = test_lib.TestSQLiteDatabase(rows=rows)
+
+        for cache in (None, sqlite.SQLiteCache()):
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+
+            object_values = plugin._GetObjectValues(
+                parser_mediator, database, 1, cache=cache
+            )
+
+            self.assertEqual(object_values, expected_values)
+            warning = storage_writer.GetAttributeContainerByIndex(
+                "extraction_warning", 0
+            )
+            self.assertEqual(warning.message, "Unsupported metadata value type: 4")
+
+        for object_identifier in (None, True, "1"):
+            object_values = plugin._GetObjectValues(
+                parser_mediator, database, object_identifier
+            )
+            self.assertEqual(object_values, {})
+
+    def testParseSamplesWithoutQuantity(self):
+        """Tests parsing samples without a quantity."""
+        plugin = ios_health.IOSHealthPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        column_names = [
+            "creation_date",
+            "device_hardware",
+            "device_manufacturer",
+            "end_date",
+            "quantity",
+            "software_version",
+            "source_name",
+            "source_options",
+            "start_date",
+            "tz_name",
+        ]
+        values = dict.fromkeys(column_names)
+        values["device_name"] = "__NONE__"
+        row = test_lib.TestSQLiteRow(values)
+
+        plugin._ParseHeightSample(parser_mediator, 1, row)
+        plugin._ParseWeightSample(parser_mediator, 1, row)
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+        plugin._ParseHeartRateSample(parser_mediator, 1, row, {})
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.bpm, 0)
+        self.assertIsNone(event_data.device_name)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,8 @@ from tests.parsers.text_plugins import test_lib
 class WinIISTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the Windows IIS text parser plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcessWithIIS6Log(self):
         """Tests the Process function with an IIS 6 log file."""
         plugin = iis.WinIISTextPlugin()
@@ -637,6 +639,122 @@ class WinIISTextPluginTest(test_lib.TextPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with unsupported field values."""
+        plugin = iis.WinIISTextPlugin()
+        text = (
+            "#Software: Microsoft Internet Information Services 7.5\n"
+            "#Fields: date time c-ip sc-status cs-bogus\n"
+            "\n"
+            "2016-13-01 25:00:00 10.0.0.1 200 a\n"
+            "bogus bogus 10.0.0.300 OK b\n"
+            "- 10:00:00 fe80::1%!! - c\n"
+            "2016-01-01 - 10.0.0.1%eth0 200 d\n"
+        )
+
+        storage_writer = self._ParseTextWithPlugin(plugin, text)
+
+        event_data_list = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertEqual(len(event_data_list), 4)
+        self.assertEqual(event_data_list[0].source_ip_address, "10.0.0.1")
+        self.assertIsNone(event_data_list[1].http_status_code)
+        for event_data in event_data_list:
+            self.assertIsNone(event_data.last_written_time)
+
+        messages = [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
+        for expected_message in (
+            "missing definition for field: cs-bogus defaulting to URI",
+            "unable to parse time elements on line: 4",
+            "unable to parse date value: bogus on line: 5",
+            "unable to parse time value: bogus on line: 5",
+            "unable to parse IP address field: c-ip value: 10.0.0.300 on line: 5",
+            "unable to parse integer field: sc-status value: OK on line: 5",
+            "unable to parse IP address field: c-ip value: fe80::1%!! on line: 6",
+            "unable to determine date for time value on line: 6",
+            "unable to parse IP address field: c-ip value: 10.0.0.1%eth0 on line: 7",
+        ):
+            self.assertTrue(
+                any(expected_message in message for message in messages),
+                expected_message,
+            )
+
+    def testDecodeLineWithUTF8CodePage(self):
+        """Tests the _DecodeLine function with an UTF-8 code page."""
+        plugin = iis.WinIISTextPlugin()
+        plugin._encoding_error_handler_name = "replace"
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SetPreferredCodepage("utf-8")
+
+        line = plugin._DecodeLine(parser_mediator, b"a\xffb")
+
+        self.assertEqual(line, "a\ufffdb")
+
+    def testReadRawLinesWithOversizedLines(self):
+        """Tests the _ReadRawLines function with lines across read buffers."""
+        plugin = iis.WinIISTextPlugin()
+        plugin._MAXIMUM_LINE_SIZE = 6
+        plugin._READ_BUFFER_SIZE = 4
+
+        for data, expected_lines in (
+            (b"ab\r\ncd", [(0, b"ab"), (4, b"cd")]),
+            (b"0123456789012345\nab\n", [(0, None), (17, b"ab")]),
+            (b"0123456789012345", [(0, None)]),
+        ):
+            lines = list(plugin._ReadRawLines(io.BytesIO(data)))
+
+            self.assertEqual(lines, expected_lines)
+
+        plugin._READ_BUFFER_SIZE = 16
+        lines = list(plugin._ReadRawLines(io.BytesIO(b"01234567\nab\n")))
+
+        self.assertEqual(lines, [(0, None), (9, b"ab")])
+
+    def testCheckRequiredFormatWithByteOrderMark(self):
+        """Tests the CheckRequiredFormat function with a byte-order mark."""
+        plugin = iis.WinIISTextPlugin()
+        header = "#Software: Microsoft Internet Information Services 7.5\n"
+
+        # A byte-order mark that was decoded as 3 separate characters.
+        self.assertTrue(self._CheckRequiredFormat(plugin, f"\xef\xbb\xbf{header:s}"))
+        self.assertFalse(self._CheckRequiredFormat(plugin, "\xef\xbb\xbfbogus\n"))
+
+    def testParseRecord(self):
+        """Tests that the _ParseRecord function produces no event data."""
+        plugin = iis.WinIISTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        plugin._ParseRecord(parser_mediator, "log_line", None)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+    def testProcessWithByteOrderMarkAndAbort(self):
+        """Tests the Process function with a byte-order mark and an abort."""
+        plugin = iis.WinIISTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        data = "\ufeff#Fields: date time\n2016-01-01 10:00:00\n".encode("utf-8")
+        plugin.Process(parser_mediator, file_object=io.BytesIO(data))
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(
+            event_data.last_written_time.CopyToDateTimeStringISO8601(),
+            "2016-01-01T10:00:00+00:00",
+        )
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+        plugin.Process(parser_mediator, file_object=io.BytesIO(b"bogus\n"))
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
 
 
 if __name__ == "__main__":

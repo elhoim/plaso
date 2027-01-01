@@ -3,6 +3,9 @@
 
 import unittest
 
+from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import fake as dfwinreg_fake
+
 from plaso.parsers.winreg_plugins import mountpoints
 
 from tests.parsers.winreg_plugins import test_lib
@@ -63,6 +66,39 @@ class MountPoints2PluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessRemoteDriveAndLabel(self):
+        """Tests the Process function with a remote drive and an unnamed sub key."""
+        remote_key = dfwinreg_fake.FakeWinRegistryKey(
+            "##server#share#folder",
+            values=[
+                dfwinreg_fake.FakeWinRegistryValue(
+                    "_LabelFromReg",
+                    data="Backup".encode("utf-16-le"),
+                    data_type=dfwinreg_definitions.REG_SZ,
+                )
+            ],
+        )
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\"
+            "Explorer\\MountPoints2",
+            subkeys=[dfwinreg_fake.FakeWinRegistryKey(""), remote_key],
+        )
+        plugin = mountpoints.MountPoints2Plugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data_list = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertEqual(len(event_data_list), 1)
+        self.CheckEventData(
+            event_data_list[0],
+            {
+                "label": "Backup",
+                "server_name": "server",
+                "share_name": "\\share\\folder",
+                "source_type": "Remote Drive",
+            },
+        )
 
 
 if __name__ == "__main__":

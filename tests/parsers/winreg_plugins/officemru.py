@@ -220,6 +220,43 @@ class OfficeMRUPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with values that are skipped."""
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\14.0\\Word\\Place MRU",
+            values=[
+                self._CreateStringValue("Bogus", "[F00000000][T01CD][O0]*C:\\a"),
+                self._CreateIntegerValue("Item 1", 1),
+                self._CreateStringValue("Item 2", ""),
+                self._CreateStringValue("Item 3", "no match"),
+                self._CreateStringValue("Item 4", "[F00000000][TZZ][O0]*C:\\b"),
+                self._CreateStringValue("Item 5", "[F00000000][T0][O0]*C:\\c"),
+            ],
+        )
+        plugin = officemru.OfficeMRUPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data_list = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertEqual(len(event_data_list), 2)
+        self.CheckEventData(
+            event_data_list[0],
+            {
+                "last_written_time": None,
+                "value_string": "[F00000000][T0][O0]*C:\\c",
+            },
+        )
+        self.assertEqual(
+            event_data_list[1].entries, "Item 5: [F00000000][T0][O0]*C:\\c"
+        )
+        self.assertEqual(
+            self._GetWarningMessages(storage_writer),
+            [
+                "unable to convert FILETIME string: 'ZZ' to an integer for value: "
+                "'Item 4'."
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -182,6 +182,40 @@ class SAMUsersWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         self.assertEqual(event_data.username, "Alice")
         self.assertIsNotNone(event_data.last_written_time)
 
+    def testProcessWithUnreadableValues(self):
+        """Tests the Process function with F and V values that cannot be read."""
+        f_value_data = bytes(80)
+        user_keys = [
+            dfwinreg_fake.FakeWinRegistryKey(
+                "000001F4",
+                values=[test_lib.TestUnreadableWinRegistryValue("F")],
+            ),
+            dfwinreg_fake.FakeWinRegistryKey(
+                "000001F5",
+                values=[
+                    self._CreateBinaryValue("F", f_value_data),
+                    test_lib.TestUnreadableWinRegistryValue("V"),
+                ],
+            ),
+        ]
+        registry_key = self._CreateRegistryKey(
+            "HKEY_LOCAL_MACHINE\\SAM\\SAM\\Domains\\Account\\Users",
+            subkeys=[dfwinreg_fake.FakeWinRegistryKey("Names")] + user_keys,
+        )
+        plugin = sam_users.SAMUsersWindowsRegistryPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        messages = self._GetWarningMessages(storage_writer)
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(
+            messages[0], 'unable to parse "F" value with error: test read error'
+        )
+        self.assertTrue(
+            messages[1].startswith("Unable to retrieve value data from value: V in key")
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

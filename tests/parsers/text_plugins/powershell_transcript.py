@@ -4,6 +4,7 @@
 import io
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import mediator as parsers_mediator
 from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import powershell_transcript
@@ -13,6 +14,42 @@ from tests.parsers.text_plugins import test_lib
 
 class PowerShellTranscriptLogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for PowerShell transcript log text parser plugin."""
+
+    # pylint: disable=protected-access
+
+    def _CreateTranscript(self, start_time="20220721023749", body=""):
+        """Creates the text of a PowerShell transcript.
+
+        Args:
+          start_time (Optional[str]): start time in the header.
+          body (Optional[str]): text after the header.
+
+        Returns:
+          str: text of the transcript.
+        """
+        metadata = "".join(
+            f"{key:s}: value\n"
+            for key in (
+                "Username",
+                "RunAs User",
+                "Configuration Name",
+                "Machine",
+                "Host Application",
+                "Process ID",
+                "PSVersion",
+                "PSEdition",
+                "PSCompatibleVersions",
+                "BuildVersion",
+                "CLRVersion",
+                "WSManStackVersion",
+                "PSRemotingProtocolVersion",
+                "SerializationVersion",
+            )
+        )
+        return (
+            f"**********************\nWindows PowerShell transcript start\n"
+            f"Start time: {start_time:s}\n{metadata:s}**********************\n{body:s}"
+        )
 
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
@@ -288,6 +325,84 @@ class PowerShellTranscriptLogTextPluginTest(test_lib.TextPluginTestCase):
         plugin._ParseRecord(None, "log_line", structure)
 
         self.assertFalse(plugin._has_footer)
+
+    def testProcessWithUnsupportedHeader(self):
+        """Tests the Process function with unsupported headers."""
+        for text, expected_message in (
+            ("bogus\n", "No match found."),
+            ("bogus\n" + self._CreateTranscript(), "No match found."),
+            (self._CreateTranscript(start_time=""), "Missing date time."),
+            (self._CreateTranscript(start_time="x"), "Unable to parse date time."),
+            (
+                self._CreateTranscript(start_time="20221321023749"),
+                "Unable to parse time elements",
+            ),
+        ):
+            plugin = powershell_transcript.PowerShellTranscriptLogTextPlugin()
+
+            storage_writer = self._ParseTextWithPlugin(plugin, text)
+
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("event_data"), 0
+            )
+            warning = storage_writer.GetAttributeContainerByIndex(
+                "extraction_warning", 0
+            )
+            self.assertIn("unable to parse header", warning.message)
+            self.assertIn(expected_message, warning.message)
+
+    def testParseHeaderWithGrammarError(self):
+        """Tests the _ParseHeader function with a grammar that fails."""
+        plugin = powershell_transcript.PowerShellTranscriptLogTextPlugin()
+        plugin._HEADER_GRAMMAR = test_lib.TestFailingGrammar()
+        text_reader = text_parser.EncodedTextReader(io.BytesIO(b"text\n"))
+        text_reader.ReadLines()
+
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseHeader(None, text_reader)
+
+        self.assertEqual(text_reader.lines, "text\n")
+
+    def testProcessWithMaximumCommandHistorySize(self):
+        """Tests the Process function with a command history that is truncated."""
+        footer = "**********************\nWindows PowerShell transcript end\n"
+        for commands, expected_commands in (
+            ("abc\ndefg\nhij\n", "abc; de"),
+            ("abcde\nf\ng\n", "abcde"),
+        ):
+            plugin = powershell_transcript.PowerShellTranscriptLogTextPlugin()
+            plugin._MAXIMUM_COMMAND_HISTORY_SIZE = 5
+
+            storage_writer = self._ParseTextWithPlugin(
+                plugin, self._CreateTranscript(body=commands + footer)
+            )
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.assertEqual(event_data.commands, expected_commands)
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+            )
+
+    def testProcessWithUnsupportedFooterTime(self):
+        """Tests the Process function with an unsupported time in the footer."""
+        plugin = powershell_transcript.PowerShellTranscriptLogTextPlugin()
+        body = (
+            "whoami\n**********************\nWindows PowerShell transcript end\n"
+            "End time: bogus\n"
+        )
+
+        storage_writer = self._ParseTextWithPlugin(
+            plugin, self._CreateTranscript(body=body)
+        )
+
+        messages = [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
+        self.assertTrue(
+            any("Unable to parse date time." in message for message in messages),
+            messages,
+        )
 
 
 if __name__ == "__main__":

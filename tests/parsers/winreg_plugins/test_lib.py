@@ -2,6 +2,8 @@
 
 from dfvfs.path import fake_path_spec
 
+from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import errors as dfwinreg_errors
 from dfwinreg import fake as dfwinreg_fake
 from dfwinreg import regf as dfwinreg_regf
 from dfwinreg import registry as dfwinreg_registry
@@ -29,6 +31,27 @@ class TestFileEntry:
         super().__init__()
         self.name = name
         self.path_spec = fake_path_spec.FakePathSpec(location=name)
+
+
+class TestUnreadableWinRegistryValue(dfwinreg_fake.FakeWinRegistryValue):
+    """Windows Registry value of which the data cannot be read, for testing."""
+
+    @property
+    def data(self):
+        """bytes: value data as a byte string.
+
+        Raises:
+          WinRegistryValueError: always.
+        """
+        raise dfwinreg_errors.WinRegistryValueError("test read error")
+
+    def GetDataAsObject(self):
+        """Retrieves the data as an object.
+
+        Raises:
+          WinRegistryValueError: always.
+        """
+        raise dfwinreg_errors.WinRegistryValueError("test read error")
 
 
 class RegistryPluginTestCase(test_lib.ParserTestCase):
@@ -83,6 +106,88 @@ class RegistryPluginTestCase(test_lib.ParserTestCase):
                 result = True
 
         return result
+
+    def _CreateBinaryValue(self, name, data):
+        """Creates a fake binary Windows Registry value.
+
+        Args:
+          name (str): name of the value.
+          data (bytes): value data.
+
+        Returns:
+          dfwinreg.FakeWinRegistryValue: Windows Registry value.
+        """
+        return dfwinreg_fake.FakeWinRegistryValue(
+            name, data=data, data_type=dfwinreg_definitions.REG_BINARY
+        )
+
+    def _CreateIntegerValue(self, name, number):
+        """Creates a fake 32-bit integer Windows Registry value.
+
+        Args:
+          name (str): name of the value.
+          number (int): value data.
+
+        Returns:
+          dfwinreg.FakeWinRegistryValue: Windows Registry value.
+        """
+        return dfwinreg_fake.FakeWinRegistryValue(
+            name,
+            data=number.to_bytes(4, byteorder="little"),
+            data_type=dfwinreg_definitions.REG_DWORD,
+        )
+
+    def _CreateRegistryKey(self, key_path, values=None, subkeys=None):
+        """Creates a fake Windows Registry key.
+
+        Args:
+          key_path (str): Windows Registry key path.
+          values (Optional[list[dfwinreg.FakeWinRegistryValue]]): values of the key.
+          subkeys (Optional[list[dfwinreg.FakeWinRegistryKey]]): sub keys of the key.
+
+        Returns:
+          dfwinreg.FakeWinRegistryKey: Windows Registry key.
+        """
+        key_path_prefix, _, relative_key_path = key_path.partition("\\")
+        _, _, name = key_path.rpartition("\\")
+
+        return dfwinreg_fake.FakeWinRegistryKey(
+            name,
+            key_path_prefix=key_path_prefix,
+            relative_key_path=relative_key_path,
+            subkeys=subkeys,
+            values=values,
+        )
+
+    def _CreateStringValue(self, name, string):
+        """Creates a fake string Windows Registry value.
+
+        Args:
+          name (str): name of the value.
+          string (str): value data.
+
+        Returns:
+          dfwinreg.FakeWinRegistryValue: Windows Registry value.
+        """
+        return dfwinreg_fake.FakeWinRegistryValue(
+            name,
+            data=string.encode("utf-16-le"),
+            data_type=dfwinreg_definitions.REG_SZ,
+        )
+
+    def _GetWarningMessages(self, storage_writer):
+        """Retrieves the messages of the extraction warnings.
+
+        Args:
+          storage_writer (FakeStorageWriter): storage writer.
+
+        Returns:
+          list[str]: messages of the extraction warnings.
+        """
+        return [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
 
     def _GetWinRegistryFromFileEntry(self, file_entry):
         """Retrieves a Windows Registry from a file entry.

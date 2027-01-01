@@ -14,6 +14,8 @@ from tests.parsers.text_plugins import test_lib
 class ConfluenceAccessTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for Confluence access log text parser plugin."""
 
+    # pylint: disable=protected-access
+
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
         plugin = confluence_access.ConfluenceAccessTextPlugin()
@@ -142,6 +144,30 @@ class ConfluenceAccessTextPluginTest(test_lib.TextPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "[17/Jun/2021:12:57:26 +0200] user http-nio-8080-exec-6 192.168.192.1 GET "
+            "/index.action HTTP/1.1 200 1020ms 7881 http://localhost/ Mozilla/5.0\n"
+        )
+        invalid_text = (
+            "[32/Jun/2021:12:57:26 +0200] user http-nio-8080-exec-6 192.168.192.1 GET "
+            "/index.action HTTP/1.1 200 1020ms 7881 http://localhost/ Mozilla/5.0\n"
+        )
+        self._AssertRequiredFormat(
+            confluence_access.ConfluenceAccessTextPlugin, valid_text, invalid_text
+        )
+
+    def testParseTimeElementsWithNegativeTimeZoneOffset(self):
+        """Tests the _ParseTimeElements function with a negative time zone offset."""
+        plugin = confluence_access.ConfluenceAccessTextPlugin()
+
+        date_time = plugin._ParseTimeElements((17, "Jun", 2021, 12, 57, 26, "-", 2, 30))
+
+        self.assertEqual(
+            date_time.CopyToDateTimeStringISO8601(), "2021-06-17T12:57:26-02:30"
+        )
 
 
 if __name__ == "__main__":

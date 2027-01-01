@@ -11,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class IOSNetusagePluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the SQLite parser plugin for iOS netusage database files."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Test the Process function."""
         plugin = ios_netusage.IOSNetusagePlugin()
@@ -54,6 +56,15 @@ class IOSNetusagePluginTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 50)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseByteCountWithUnsupportedValues(self):
+        """Tests the _ParseByteCount function with unsupported values."""
+        plugin = ios_netusage.IOSNetusagePlugin()
+
+        for value in (None, "1", True, float("inf")):
+            self.assertIsNone(plugin._ParseByteCount(value))
+
+        self.assertEqual(plugin._ParseByteCount(1.5), 1)
 
 
 if __name__ == "__main__":

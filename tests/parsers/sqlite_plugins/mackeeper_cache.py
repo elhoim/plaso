@@ -12,6 +12,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class MacKeeperCachePluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the MacKeeper Cache database plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Tests the Process function on a MacKeeper Cache database file."""
         plugin = mackeeper_cache.MacKeeperCachePlugin()
@@ -87,6 +89,54 @@ class MacKeeperCachePluginTest(test_lib.SQLitePluginTestCase):
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 3
         )
+
+    def testGetDateTimeRowValueWithIntegerAndNone(self):
+        """Tests the _GetDateTimeRowValue function with an integer and None."""
+        plugin = mackeeper_cache.MacKeeperCachePlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        row = test_lib.TestSQLiteRow({"time": None})
+        result = plugin._GetDateTimeRowValue(parser_mediator, 1, row, "time")
+        self.assertEqual(result, (None, False))
+
+        row = test_lib.TestSQLiteRow({"time": 1000})
+        date_time, corrupted = plugin._GetDateTimeRowValue(
+            parser_mediator, 1, row, "time"
+        )
+        self.assertFalse(corrupted)
+        self.assertEqual(date_time.timestamp, 1000)
+
+    def testParseReceiverDataWithUnsupportedValues(self):
+        """Tests the ParseReceiverData function with unsupported values."""
+        plugin = mackeeper_cache.MacKeeperCachePlugin()
+
+        chat_url = "http://support.example.com/chat"
+
+        for request_key, data, expected_url, expected_text in (
+            (5, None, "", None),
+            (chat_url, b"[1]", chat_url, "No additional data."),
+        ):
+            values = {
+                "data": data,
+                "id": 1,
+                "request_key": request_key,
+                "time_string": None,
+            }
+
+            storage_writer = self._ParseRow(plugin.ParseReceiverData, values)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.assertEqual(event_data.url, expected_url)
+            self.assertEqual(event_data.text, expected_text)
+
+    def testParseChatDataWithNumericUser(self):
+        """Tests the _ParseChatData function with a numeric user identifier."""
+        plugin = mackeeper_cache.MacKeeperCachePlugin()
+
+        data_store = plugin._ParseChatData({"body": "hello", "user": "1234"})
+
+        self.assertEqual(data_store, {"id": None, "sid": 1234, "text": "hello"})
 
 
 if __name__ == "__main__":

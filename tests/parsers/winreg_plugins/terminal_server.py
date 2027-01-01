@@ -106,6 +106,37 @@ class TerminalServerClientPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithoutUsernameHint(self):
+        """Tests the Process function with sub keys without a username."""
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Terminal Server Client\\"
+            "Servers",
+            subkeys=[
+                dfwinreg_fake.FakeWinRegistryKey("myserver"),
+                dfwinreg_fake.FakeWinRegistryKey(
+                    "other",
+                    values=[self._CreateIntegerValue("UsernameHint", 1)],
+                ),
+            ],
+        )
+        plugin = terminal_server.TerminalServerClientPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data_list = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertEqual(
+            [event_data.data_type for event_data in event_data_list],
+            [
+                "windows:registry:mstsc:connection",
+                "windows:registry:mstsc:connection",
+                "windows:registry:key_value",
+            ],
+        )
+        self.assertEqual(
+            [event_data.username for event_data in event_data_list[:2]],
+            ["N/A", "N/A"],
+        )
+
 
 class TerminalServerClientMRUPluginTest(test_lib.RegistryPluginTestCase):
     """Tests for the Terminal Server Client Connection MRU plugin."""
@@ -172,6 +203,24 @@ class TerminalServerClientMRUPluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with values that are skipped."""
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Terminal Server Client\\Default",
+            values=[
+                self._CreateStringValue("", "default"),
+                self._CreateIntegerValue("MRU0", 1),
+                self._CreateStringValue("MRU1", ""),
+                self._CreateStringValue("MRU2", "192.168.1.1"),
+            ],
+        )
+        plugin = terminal_server.TerminalServerClientMRUPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.entries, "MRU2: 192.168.1.1")
 
 
 if __name__ == "__main__":

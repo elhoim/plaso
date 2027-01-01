@@ -11,8 +11,33 @@ from plaso.parsers import safari_cookies
 from tests.parsers import test_lib
 
 
+class _TestFileObject(io.BytesIO):
+    """File-like object with a dfVFS get_size function."""
+
+    def __init__(self, data, size=None):
+        """Initializes a file-like object.
+
+        Args:
+          data (bytes): data.
+          size (Optional[int]): size to report, where None represents the size of
+              the data.
+        """
+        super().__init__(data)
+        self._size = len(data) if size is None else size
+
+    def get_size(self):  # pylint: disable=invalid-name
+        """Retrieves the size of the file-like object.
+
+        Returns:
+          int: size of the file-like object.
+        """
+        return self._size
+
+
 class SafariCookieParserTest(test_lib.ParserTestCase):
     """Tests for the Safari cookie parser."""
+
+    # pylint: disable=protected-access
 
     def testParseFile(self):
         """Tests the Parse function on a Safari binary cookies file."""
@@ -136,6 +161,53 @@ class SafariCookieParserTest(test_lib.ParserTestCase):
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
+
+    def testParseFileObjectWithTruncatedData(self):
+        """Tests the ParseFileObject function with truncated data."""
+        parser = safari_cookies.BinaryCookieParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        for data, expected_message in (
+            (b"cook", "Unable to read file header"),
+            (b"cook" + struct.pack(">I", 2), "Unable to map page sizes data"),
+        ):
+            file_object = _TestFileObject(data, size=100)
+            with self.assertRaisesRegex(errors.WrongParser, expected_message):
+                parser.ParseFileObject(parser_mediator, file_object)
+
+        # A page of 50 bytes of which 10 bytes are available.
+        data = b"cook" + struct.pack(">II", 1, 50) + bytes(10)
+        parser.ParseFileObject(parser_mediator, _TestFileObject(data, size=100))
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(warning.message, "unable to read page: 0")
+
+    def testParseWithAbort(self):
+        """Tests parsing with abort."""
+        parser = safari_cookies.BinaryCookieParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+
+        # A page that is too small, which is reported when it is parsed.
+        data = b"cook" + struct.pack(">II", 1, 4) + bytes(4)
+        parser.ParseFileObject(parser_mediator, _TestFileObject(data))
+
+        page_data = struct.pack("<III", 0x00000100, 1, 12) + bytes(4)
+        parser._ParsePage(parser_mediator, 0, page_data)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
+
+    def testReadStringWithoutTerminator(self):
+        """Tests reading a string without an end-of-string character."""
+        parser = safari_cookies.BinaryCookieParser()
+
+        with self.assertRaisesRegex(errors.ParseError, "Unable to map string data"):
+            parser._ParseCString(b"abc", 0)
 
 
 if __name__ == "__main__":

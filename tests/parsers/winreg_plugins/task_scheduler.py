@@ -163,6 +163,36 @@ class TaskCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         )
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
 
+    def testProcessWithUnsupportedIdValues(self):
+        """Tests the Process function with unsupported Id values."""
+        tree_keys = [
+            dfwinreg_fake.FakeWinRegistryKey(
+                "NumberTask", values=[self._CreateIntegerValue("Id", 1)]
+            ),
+            dfwinreg_fake.FakeWinRegistryKey(
+                "ShortTask", values=[self._CreateStringValue("Id", "{1}")]
+            ),
+        ]
+        registry_key = self._CreateRegistryKey(
+            "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\"
+            "Schedule\\TaskCache",
+            subkeys=[
+                dfwinreg_fake.FakeWinRegistryKey("Tasks"),
+                dfwinreg_fake.FakeWinRegistryKey("Tree", subkeys=tree_keys),
+            ],
+        )
+        plugin = task_scheduler.TaskCacheWindowsRegistryPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        self.assertEqual(
+            self._GetWarningMessages(storage_writer),
+            [
+                'unsupported "Id" value data type: REG_DWORD_LE.',
+                'unsupported "Id" value data size: 6.',
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

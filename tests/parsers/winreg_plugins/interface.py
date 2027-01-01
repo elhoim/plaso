@@ -228,6 +228,25 @@ class WindowsRegistryKeyWithValuesFilterTest(test_lib.RegistryPluginTestCase):
         self.assertTrue(lower_filter.Match(registry_key))
 
 
+class _TestUnsetWinRegistryValue(dfwinreg_fake.FakeWinRegistryValue):
+    """Windows Registry value without data."""
+
+    @property
+    def data(self):
+        """bytes: value data, which is not set."""
+        return None
+
+
+class TestPlugin(interface.WindowsRegistryPlugin):
+    """Windows Registry plugin for testing."""
+
+    NAME = "test_plugin"
+
+    def ExtractEvents(self, parser_mediator, registry_key, **kwargs):
+        """Extracts no events."""
+        return
+
+
 class WindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
     """Tests for the Windows Registry plugin interface."""
 
@@ -300,6 +319,161 @@ class WindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         )
         with self.assertRaises(errors.ParseError):
             plugin._ParseFiletime(b"\x01\x02")
+
+    def testKeyPathFilterWithInvalidControlSet(self):
+        """Tests the Match function with an invalid control set number."""
+        path_filter = interface.WindowsRegistryKeyPathFilter(
+            "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services"
+        )
+
+        registry_key = self._CreateRegistryKey(
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Services"
+        )
+        self.assertTrue(path_filter.Match(registry_key))
+
+        registry_key = self._CreateRegistryKey(
+            "HKEY_LOCAL_MACHINE\\System\\ControlSetBogus\\Services"
+        )
+        self.assertFalse(path_filter.Match(registry_key))
+
+    def testGetValueDataAndValueFromKeyWithReadError(self):
+        """Tests the _GetValueDataFromKey and _GetValueFromKey read errors."""
+        plugin = TestPlugin()
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Test",
+            values=[
+                test_lib.TestUnreadableWinRegistryValue("Bad"),
+                self._CreateStringValue("Good", "text"),
+            ],
+        )
+
+        self.assertIsNone(plugin._GetValueDataFromKey(registry_key, "Missing"))
+        self.assertIsNone(plugin._GetValueDataFromKey(registry_key, "Bad"))
+        self.assertEqual(
+            plugin._GetValueDataFromKey(registry_key, "Good"),
+            "text".encode("utf-16-le"),
+        )
+
+        self.assertIsNone(plugin._GetValueFromKey(registry_key, "Missing"))
+        self.assertIsNone(plugin._GetValueFromKey(registry_key, "Bad"))
+        self.assertEqual(plugin._GetValueFromKey(registry_key, "Good"), "text")
+
+    def testGetValuesFromKeyWithReadErrors(self):
+        """Tests the _GetValuesFromKey function with values that cannot be read."""
+        plugin = TestPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Test",
+            values=[
+                test_lib.TestUnreadableWinRegistryValue(
+                    "Unreadable", data_type=dfwinreg_definitions.REG_SZ
+                ),
+                dfwinreg_fake.FakeWinRegistryValue(
+                    "Odd",
+                    data=b"\x00\x00\x00",
+                    data_type=dfwinreg_definitions.REG_SZ,
+                ),
+            ],
+        )
+        value_tuples = plugin._GetValuesFromKey(parser_mediator, registry_key)
+
+        self.assertEqual(
+            sorted(value_tuples, key=lambda value_tuple: value_tuple[0]),
+            [
+                ("Odd", "REG_SZ", "(3 bytes)"),
+                ("Unreadable", "REG_SZ", None),
+            ],
+        )
+        messages = self._GetWarningMessages(storage_writer)
+        self.assertEqual(len(messages), 2)
+        self.assertIn("from value: Unreadable in key", " ".join(messages))
+        self.assertIn("from value: Odd in key", " ".join(messages))
+
+    def testGetValuesFromKeyWithNamesToSkipAndUnsetData(self):
+        """Tests the _GetValuesFromKey function with skipped and unset values."""
+        plugin = TestPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Test",
+            values=[
+                self._CreateStringValue("Skipped", "text"),
+                _TestUnsetWinRegistryValue("Unset"),
+            ],
+        )
+
+        value_tuples = plugin._GetValuesFromKey(
+            parser_mediator, registry_key, names_to_skip=["SKIPPED"]
+        )
+
+        self.assertEqual(value_tuples, [("Unset", "REG_NONE", None)])
+
+    def testGetValuesFromKeyWithBinaryValuesExtraction(self):
+        """Tests the _GetValuesFromKey function extracting binary values."""
+        plugin = TestPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SetExtractWinRegBinaryValues(True)
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Test",
+            values=[self._CreateBinaryValue("Binary", b"\x01\x02")],
+        )
+
+        value_tuples = plugin._GetValuesFromKey(parser_mediator, registry_key)
+
+        self.assertEqual(value_tuples, [("Binary", "REG_BINARY", b"\x01\x02")])
+
+    def testGetValueAsObjectWithReadError(self):
+        """Tests the _GetValueAsObject function with a value that cannot be read."""
+        plugin = TestPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        registry_value = test_lib.TestUnreadableWinRegistryValue("Bad")
+
+        value_object = plugin._GetValueAsObject(parser_mediator, None, registry_value)
+
+        self.assertIsNone(value_object)
+        self.assertEqual(
+            self._GetWarningMessages(storage_writer),
+            [
+                "Unable to retrieve value data as object from value: Bad in key: "
+                "N/A with error: test read error"
+            ],
+        )
+
+    def testGetValueDataWithReadError(self):
+        """Tests the _GetValueData function with a value that cannot be read."""
+        plugin = TestPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        registry_value = test_lib.TestUnreadableWinRegistryValue("Bad")
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Test", values=[registry_value]
+        )
+
+        value_data = plugin._GetValueData(parser_mediator, registry_key, registry_value)
+
+        self.assertIsNone(value_data)
+        self.assertEqual(
+            self._GetWarningMessages(storage_writer),
+            [
+                "Unable to retrieve value data from value: Bad in key: "
+                "HKEY_CURRENT_USER\\Test with error: test read error"
+            ],
+        )
+
+    def testProcessWithoutRegistryKey(self):
+        """Tests the Process function without a Windows Registry key."""
+        plugin = TestPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        with self.assertRaises(ValueError):
+            plugin.Process(parser_mediator, None)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
 
 if __name__ == "__main__":

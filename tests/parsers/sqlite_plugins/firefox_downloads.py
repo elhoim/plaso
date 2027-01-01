@@ -91,6 +91,48 @@ class FirefoxDownloadsPluginTest(test_lib.SQLitePluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseDownloadsRowWithDamagedContent(self):
+        """Tests the ParseDownloadsRow function with damaged JSON content."""
+        plugin = firefox_downloads.Firefox118DownloadsPlugin()
+        column_names = [
+            "content",
+            "currBytes",
+            "dateAdded",
+            "dest_fpath",
+            "endTime",
+            "expiration",
+            "flags",
+            "id",
+            "maxBytes",
+            "mimeType",
+            "name",
+            "referrer",
+            "source",
+            "startTime",
+            "target",
+            "tempPath",
+            "title",
+            "type",
+            "url",
+        ]
+
+        for content, number_of_extraction_warnings in (("[1]", 0), ("{", 1)):
+            values = dict.fromkeys(column_names)
+            values["content"] = content
+
+            storage_writer = self._ParseRow(plugin.ParseDownloadsRow, values)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.assertIsNone(event_data.download_state)
+            self.assertIsNone(event_data.end_time)
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("extraction_warning"),
+                number_of_extraction_warnings,
+            )
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("recovery_warning"), 0
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

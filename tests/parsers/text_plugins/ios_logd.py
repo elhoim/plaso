@@ -67,6 +67,14 @@ class IOSSysdiagnoseLogdUnitTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = "2021-08-11 05:50:23-0700 logd[29]: libtrace_kic=1\n"
+        invalid_text = "2021-13-11 05:50:23-0700 logd[29]: libtrace_kic=1\n"
+        self._AssertRequiredFormat(
+            ios_logd.IOSSysdiagnoseLogdTextPlugin, valid_text, invalid_text
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

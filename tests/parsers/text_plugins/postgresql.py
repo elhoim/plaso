@@ -152,6 +152,14 @@ class PostgreSQLTextPluginTest(test_lib.TextPluginTestCase):
         self.assertTrue(unknown_event.recorded_time.is_local_time)
         self.assertEqual(unknown_event.recorded_time.time_zone_hint, "XYZT")
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = "2022-04-12 00:16:05.526 UTC [7755] LOG:  starting PostgreSQL\n"
+        invalid_text = "2022-13-12 00:16:05.526 UTC [7755] LOG:  starting PostgreSQL\n"
+        self._AssertRequiredFormat(
+            postgresql.PostgreSQLTextPlugin, valid_text, invalid_text
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

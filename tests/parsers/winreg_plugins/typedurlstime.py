@@ -136,6 +136,27 @@ class TypedURLsTimePluginTest(test_lib.RegistryPluginTestCase):
         )
         self.assertEqual(number_of_warnings, 0)
 
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with values that are skipped."""
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Internet Explorer\\TypedURLsTime",
+            values=[
+                self._CreateBinaryValue("bogus", bytes(8)),
+                self._CreateStringValue("url1", "text"),
+                self._CreateBinaryValue("url2", b""),
+            ],
+        )
+        plugin = typedurlstime.TypedURLsTimePlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data_list = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertEqual(
+            [event_data.data_type for event_data in event_data_list],
+            ["windows:registry:key_value"],
+        )
+        self.assertEqual(self._GetWarningMessages(storage_writer), [])
+
 
 if __name__ == "__main__":
     unittest.main()

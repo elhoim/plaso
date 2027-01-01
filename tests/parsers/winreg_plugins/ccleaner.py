@@ -168,6 +168,63 @@ class CCleanerRegistryPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedUpdateKey(self):
+        """Tests the Process function with unsupported UpdateKey values."""
+        plugin = ccleaner.CCleanerPlugin()
+
+        for update_key, expected_message in (
+            ("yesterday", "unsupported UpdateKey value data: yesterday"),
+            (
+                "07/13/2013 13:03:14 PM",
+                "invalid UpdateKey date time value: 07/13/2013 13:03:14 PM",
+            ),
+            (
+                "13/13/2013 10:03:14 AM",
+                "invalid UpdateKey date time value: (2013, 13, 13, 10, 3, 14)",
+            ),
+            ("\x00", "unsupported UpdateKey value data: \x00"),
+        ):
+            registry_key = self._CreateRegistryKey(
+                "HKEY_CURRENT_USER\\Software\\Piriform\\CCleaner",
+                values=[
+                    self._CreateStringValue("UpdateKey", update_key),
+                    self._CreateStringValue("Language", "1033"),
+                    self._CreateBinaryValue("Blank", b""),
+                ],
+            )
+
+            storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+            event_data_list = list(storage_writer.GetAttributeContainers("event_data"))
+            self.assertEqual(len(event_data_list), 1)
+            self.assertEqual(event_data_list[0].configuration, ["Language: 1033"])
+            self.assertEqual(
+                self._GetWarningMessages(storage_writer), [expected_message]
+            )
+
+    def testProcessWithUnreadableUpdateKey(self):
+        """Tests the Process function with an UpdateKey value without a string."""
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Software\\Piriform\\CCleaner",
+            values=[
+                dfwinreg_fake.FakeWinRegistryValue(
+                    "UpdateKey", data=b"\x00", data_type=dfwinreg_definitions.REG_SZ
+                )
+            ],
+        )
+        plugin = ccleaner.CCleanerPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(
+            event_data.data_type, "windows:registry:ccleaner:configuration"
+        )
+        self.assertIsNone(event_data.configuration)
+        messages = self._GetWarningMessages(storage_writer)
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(messages[1], "missing UpdateKey value data")
+
 
 if __name__ == "__main__":
     unittest.main()

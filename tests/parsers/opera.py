@@ -83,6 +83,20 @@ class OperaTypedParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, 2)
 
+    def testParseTruncatedXML(self):
+        """Tests the ParseFileObject function with truncated XML."""
+        parser = opera.OperaTypedHistoryParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject(
+            "typed.xml", b'<?xml version="1.0"?>\n<typed_history>\n<typed_'
+        )
+
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, file_object)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
 
 class _TestOperaGlobalHistoryParser(opera.OperaGlobalHistoryParser):
     """Test Opera global history parser with no default encoding."""

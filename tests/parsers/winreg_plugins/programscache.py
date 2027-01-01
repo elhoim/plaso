@@ -248,6 +248,44 @@ class ExplorerProgramCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestC
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
 
+    def testProcessWithDamagedValueData(self):
+        """Tests the Process function with damaged value data."""
+        plugin = programscache.ExplorerProgramsCacheWindowsRegistryPlugin()
+        key_path = (
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\"
+            "Explorer\\StartPage"
+        )
+        # Format version 9 with an entry that contains a damaged shell item.
+        damaged_entry = (
+            struct.pack("<IH", 9, 0) + struct.pack("<I", 3) + b"\x10\x00\x00\x02"
+        )
+
+        for value_data, expected_message in (
+            (b"", None),
+            (
+                struct.pack("<I", 12) + bytes(4),
+                "unsupported ProgramsCache data size: 8",
+            ),
+            (damaged_entry, "unable to parse shell item list at offset: 0x0000000a"),
+        ):
+            registry_key = self._CreateRegistryKey(
+                key_path,
+                values=[self._CreateBinaryValue("ProgramsCache", value_data)],
+            )
+
+            storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+            messages = self._GetWarningMessages(storage_writer)
+            if not expected_message:
+                self.assertEqual(messages, [])
+            else:
+                self.assertEqual(len(messages), 1)
+                self.assertTrue(messages[0].startswith(expected_message), messages[0])
+
+            for event_data in storage_writer.GetAttributeContainers("event_data"):
+                if event_data.data_type == "windows:registry:explorer:programs_cache":
+                    self.assertIsNone(event_data.entries)
+
 
 if __name__ == "__main__":
     unittest.main()

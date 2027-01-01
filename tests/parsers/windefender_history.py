@@ -3,6 +3,7 @@
 
 import io
 import struct
+import types
 import unittest
 
 from plaso.lib import errors
@@ -13,6 +14,8 @@ from tests.parsers import test_lib
 
 class WinDefenderHistoryUnitTest(test_lib.ParserTestCase):
     """Tests for the Windows Defender History parser."""
+
+    # pylint: disable=protected-access
 
     def testWebFileDetection(self):
         """Tests parsing a webfile Detection History file."""
@@ -208,6 +211,52 @@ class WinDefenderHistoryUnitTest(test_lib.ParserTestCase):
         self.assertGreaterEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 3
         )
+
+    def testReadThreatTrackingDataWithDataSize(self):
+        """Tests the _ReadThreatTrackingData function with a values data size."""
+
+        class _TestParser(windefender_history.WinDefenderHistoryParser):
+            """Parser of which reading a threat tracking value returns no data."""
+
+            def __init__(self):
+                """Initializes a parser."""
+                super().__init__()
+                self.offsets = []
+
+            def _ReadThreatTrackingValue(self, threat_tracking_data, file_offset):
+                """Returns an empty value."""
+                self.offsets.append(file_offset)
+                return None, 0
+
+        parser = _TestParser()
+
+        # A size other than 1 indicates there is no header.
+        result = parser._ReadThreatTrackingData(struct.pack("<I", 16) + bytes(12), 8)
+
+        self.assertEqual(result, {})
+        self.assertEqual(parser.offsets, [12])
+
+    def testReadValueWithUnknownDataType(self):
+        """Tests the _ReadValue function with an unknown data type."""
+
+        class _TestParser(windefender_history.WinDefenderHistoryParser):
+            """Parser that reads a value of an unknown data type."""
+
+            def _ReadStructureFromFileObject(
+                self, file_object, file_offset, data_type_map
+            ):
+                """Returns a value of an unknown data type."""
+                return types.SimpleNamespace(data_type=0x99, data=b"raw"), 11
+
+        parser = _TestParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        value_object = parser._ReadValue(None, 0, parser_mediator)
+
+        self.assertEqual(value_object, b"raw")
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(warning.message, "unknown value data type: 153")
 
 
 if __name__ == "__main__":

@@ -129,6 +129,20 @@ class SnortFastLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            '12/28-12:55:38.765402 [**] [1:366:11] "PROTOCOL-ICMP PING Unix" [**] '
+            "[Priority: 3] {ICMP} 10.0.0.1 -> 10.0.0.2\n"
+        )
+        invalid_text = (
+            '13/28-12:55:38.765402 [**] [1:366:11] "PROTOCOL-ICMP PING Unix" [**] '
+            "[Priority: 3] {ICMP} 10.0.0.1 -> 10.0.0.2\n"
+        )
+        self._AssertRequiredFormat(
+            snort_fastlog.SnortFastLogTextPlugin, valid_text, invalid_text
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

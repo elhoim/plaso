@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Tests the plist parser."""
 
+import plistlib
 import unittest
+
+from dfvfs.helpers import fake_file_system_builder
 
 from plaso.lib import errors
 from plaso.parsers import plist
@@ -43,10 +46,58 @@ class FailingFormatCheckPlugin(interface.PlistPlugin):
         """
 
 
+class _TestRecordingPlugin(interface.PlistPlugin):
+    """Plist plugin that records the top-level items it parses.
+
+    Attributes:
+      top_levels (list[object]): top-level items that were parsed.
+    """
+
+    NAME = "recording"
+    DATA_FORMAT = "Test plist file"
+
+    PLIST_KEYS = frozenset([])
+
+    def __init__(self, error=None):
+        """Initializes a plugin.
+
+        Args:
+          error (Optional[Exception]): error to raise when processing.
+        """
+        super().__init__()
+        self._error = error
+        self.top_levels = []
+
+    def CheckRequiredFormat(self, top_level):
+        """Accepts every plist."""
+        return True
+
+    # pylint: disable=arguments-differ
+    def _ParsePlist(self, parser_mediator, top_level=None, **unused_kwargs):
+        """Records the top-level item."""
+        self.top_levels.append(top_level)
+        if self._error:
+            raise self._error
+
+
 class PlistParserTest(test_lib.ParserTestCase):
     """Tests the plist parser."""
 
     # pylint: disable=protected-access
+
+    def _CreateFileEntry(self, filename, data):
+        """Creates a fake file entry.
+
+        Args:
+          filename (str): name of the file.
+          data (bytes): data of the file.
+
+        Returns:
+          dfvfs.FakeFileEntry: file entry.
+        """
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile(f"/{filename:s}", data)
+        return file_system_builder.file_system.GetFileEntryByPath(f"/{filename:s}")
 
     def testEnablePlugins(self):
         """Tests the EnablePlugins function."""
@@ -399,6 +450,81 @@ class PlistParserTest(test_lib.ParserTestCase):
                 )
         finally:
             setattr(parser, "_ReadPlist", original_read_plist)
+
+    def testCheckByteOrderMark(self):
+        """Tests the _CheckByteOrderMark function."""
+        parser = plist.PlistParser()
+
+        for data, expected_result in (
+            (b"\x00\x00\xfe\xff", (4, "utf-32-be")),
+            (b"\xff\xfe\x00\x00", (4, "utf-32-le")),
+            (b"\xfe\xff\x00<", (2, "utf-16-be")),
+        ):
+            result = parser._CheckByteOrderMark(data)
+
+            self.assertEqual(result, expected_result)
+
+    def testParseLargeFiles(self):
+        """Tests parsing plist files that are larger than the header read."""
+        value = "a" * 70000
+        xml_data = plistlib.dumps({"key": value}, fmt=plistlib.PlistFormat.FMT_XML)
+
+        for data in (
+            plistlib.dumps({"key": value}, fmt=plistlib.PlistFormat.FMT_BINARY),
+            xml_data,
+            (b" " * 70000) + xml_data,
+        ):
+            parser = plist.PlistParser()
+            plugin = _TestRecordingPlugin()
+            parser._plugins_per_name = {"recording": plugin}
+
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(
+                storage_writer, file_entry=self._CreateFileEntry("test.plist", data)
+            )
+
+            parser.ParseFileObject(
+                parser_mediator, self._CreateFileObject("test.plist", data)
+            )
+
+            self.assertEqual(plugin.top_levels, [{"key": value}])
+
+    def testParseWithFailingPluginsAndAbort(self):
+        """Tests parsing with plugins that fail and with abort."""
+        data = plistlib.dumps({"key": "value"}, fmt=plistlib.PlistFormat.FMT_BINARY)
+        parser = plist.PlistParser()
+        plugin = _TestRecordingPlugin(error=RuntimeError("broken"))
+        default_plugin = _TestRecordingPlugin(error=RuntimeError("also broken"))
+        parser._plugins_per_name = {"recording": plugin}
+        parser._default_plugin = default_plugin
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=self._CreateFileEntry("test.plist", data)
+        )
+
+        parser.ParseFileObject(
+            parser_mediator, self._CreateFileObject("test.plist", data)
+        )
+
+        messages = [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
+        self.assertEqual(
+            messages,
+            [
+                "plugin: recording unable to parse plist file with error: broken",
+                "plugin: recording unable to parse plist file with error: also broken",
+            ],
+        )
+
+        parser_mediator.SignalAbort()
+        parser.ParseFileObject(
+            parser_mediator, self._CreateFileObject("test.plist", data)
+        )
+
+        self.assertEqual(len(plugin.top_levels), 1)
 
 
 if __name__ == "__main__":

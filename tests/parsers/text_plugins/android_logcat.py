@@ -143,6 +143,33 @@ class AndroidLogcatTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 5)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "01-02 01:02:04.156 I/sometag(  190): test of default time format\n"
+        )
+        invalid_text = (
+            "13-02 01:02:04.156 I/sometag(  190): test of default time format\n"
+        )
+        self._AssertRequiredFormat(
+            android_logcat.AndroidLogcatTextPlugin, valid_text, invalid_text
+        )
+
+    def testParseRecordWithNegativeTimeZoneOffset(self):
+        """Tests parsing a line with a negative time zone offset."""
+        plugin = android_logcat.AndroidLogcatTextPlugin()
+
+        storage_writer = self._ParseTextWithPlugin(
+            plugin,
+            "2019-01-02 01:02:04.156 -0230  1234  1234 D tag: message\n",
+        )
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(
+            event_data.recorded_time.CopyToDateTimeStringISO8601(),
+            "2019-01-02T01:02:04.156-02:30",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for PL-SQL recall file parser."""
 
+import struct
+import types
 import unittest
 
 from plaso.lib import errors
@@ -11,6 +13,21 @@ from tests.parsers import test_lib
 
 class PlsRecallTest(test_lib.ParserTestCase):
     """Tests for PL-SQL recall file parser."""
+
+    # pylint: disable=protected-access
+
+    def _CreateRecord(self, tdatetime_value):
+        """Creates the data of a PLS Recall record.
+
+        Args:
+          tdatetime_value (float): last written time as a TDateTime value.
+
+        Returns:
+          bytes: record data.
+        """
+        return struct.pack(
+            "<Id31s81s4001s", 1, tdatetime_value, b"user", b"database", b"select 1"
+        )
 
     def testParse(self):
         """Tests the Parse function."""
@@ -63,6 +80,57 @@ class PlsRecallTest(test_lib.ParserTestCase):
 
         with self.assertRaises(errors.WrongParser):
             parser.ParseFileObject(parser_mediator, file_object)
+
+    def testVerifyFirstRecordWithUnsupportedTime(self):
+        """Tests the _VerifyFirstRecord function with unsupported times."""
+        parser = pls_recall.PlsRecallParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # A TDateTime value of 100000 is in the year 2173.
+        for tdatetime_value, expected_result in (
+            (41000.0, True),
+            (float("nan"), False),
+            (3000000.0, False),
+            (100000.0, False),
+        ):
+            record = types.SimpleNamespace(
+                database_name="database",
+                last_written_time=tdatetime_value,
+                query="select 1",
+                username="user",
+            )
+
+            result = parser._VerifyFirstRecord(parser_mediator, record)
+
+            self.assertEqual(result, expected_result)
+
+    def testParseFileObjectWithDamagedRecords(self):
+        """Tests the ParseFileObject function with damaged records."""
+        parser = pls_recall.PlsRecallParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        data = self._CreateRecord(41000.0) + self._CreateRecord(-700000.0) + bytes(8)
+
+        parser.ParseFileObject(
+            parser_mediator, self._CreateFileObject("plsrecall.dat", data)
+        )
+
+        event_data_list = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertEqual(len(event_data_list), 2)
+        self.assertIsNone(event_data_list[1].written_time)
+
+        messages = [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
+        self.assertEqual(len(messages), 2)
+        self.assertTrue(
+            messages[0].startswith("unable to parse TDateTime value of record")
+        )
+        self.assertTrue(
+            messages[1].startswith("unable to parse record at offset: 0x0000203a")
+        )
 
 
 if __name__ == "__main__":

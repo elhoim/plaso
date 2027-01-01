@@ -210,6 +210,18 @@ class AtlassianBitbucketTextPluginTest(test_lib.TextPluginTestCase):
             request_context.strip(),
         )
 
+    def testCheckRequiredFormatWithBlankAndSingleLines(self):
+        """Tests the CheckRequiredFormat function with blank and single lines."""
+        line = (
+            "2020-09-08 07:53:45,084 INFO [main] "
+            "com.atlassian.bitbucket.internal.boot.log.BuildInfoLogger Starting\n"
+        )
+        plugin = atlassian_bitbucket.AtlassianBitbucketTextPlugin()
+        self.assertTrue(self._CheckRequiredFormat(plugin, f"{line:s}\n{line:s}"))
+
+        plugin = atlassian_bitbucket.AtlassianBitbucketTextPlugin()
+        self.assertFalse(self._CheckRequiredFormat(plugin, line))
+
 
 if __name__ == "__main__":
     unittest.main()

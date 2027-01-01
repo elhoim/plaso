@@ -7,6 +7,7 @@ import os
 import struct
 import types
 import unittest
+import zlib
 
 from dfvfs.helpers import fake_file_system_builder
 from dfvfs.lib import definitions as dfvfs_definitions
@@ -635,6 +636,197 @@ class SpotlightStoreDatabaseParserTest(test_lib.ParserTestCase):
             spotlight_storedb.SpotlightStoreDatabaseParser.GetFormatSpecification()
         )
         self.assertIsNotNone(format_specification)
+
+    def testOpenStreamsMapFileWithErrors(self):
+        """Tests the Open function of a streams map file with errors."""
+        file_entry = types.SimpleNamespace(GetFileObject=lambda: None)
+        header_file = spotlight_storedb.SpotlightStreamsMapHeaderFile()
+        with self.assertRaisesRegex(errors.ParseError, "Unable to open file object"):
+            header_file.Open(file_entry)
+
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/truncated", b"\x00")
+        file_entry = file_system_builder.file_system.GetFileEntryByPath("/truncated")
+
+        with self.assertRaises(errors.ParseError):
+            header_file.Open(file_entry)
+
+        with self.assertRaises(OSError):
+            header_file.Close()
+
+    def testDecompressLZ4PageDataAtLimits(self):
+        """Tests the LZ4 decompression functions with sizes that exceed limits."""
+        parser = spotlight_storedb.SpotlightStoreDatabaseParser()
+
+        block = b"bv41" + struct.pack("<II", 64 * 1024 * 1024 + 1, 4) + bytes(4)
+        with self.assertRaisesRegex(errors.ParseError, "exceeds maximum"):
+            parser._DecompressLZ4Block(0, block, None)
+
+        damaged_block = b"bv41" + struct.pack("<II", 16, 4) + b"\xff\xff\xff\xff"
+        with self.assertRaisesRegex(errors.ParseError, "Unable to decompress"):
+            parser._DecompressLZ4Block(0, damaged_block, None)
+
+        # Every block is reported as 33 MiB, so that two exceed the maximum.
+        large_block = b"\x00" * (33 * 1024 * 1024)
+        with _OverrideAttribute(
+            parser, "_DecompressLZ4Block", _MakeConstantCallable((large_block, 1))
+        ):
+            with self.assertRaisesRegex(errors.ParseError, "exceeds maximum"):
+                parser._DecompressLZ4PageData(b"bv41bv41bv41", 0)
+
+    def testMetadataValueHelpersWithUnsupportedValues(self):
+        """Tests the metadata value functions with unsupported values."""
+        parser = spotlight_storedb.SpotlightStoreDatabaseParser()
+
+        for value in (("text",), "text"):
+            with _OverrideAttribute(
+                parser, "_GetMetadataItemValue", _MakeConstantCallable(value)
+            ):
+                date_time = parser._GetDateTimeMetadataItemValue(None, "name")
+
+            self.assertIsNone(date_time)
+
+        value, bytes_read = parser._ReadMetadataAttributeStringValue(0x02, b"\x00")
+        self.assertIsNone(value)
+        self.assertEqual(bytes_read, 1)
+
+        with self.assertRaisesRegex(errors.ParseError, "Missing variable size"):
+            parser._ReadVariableSizeInteger(b"")
+
+        with self.assertRaisesRegex(errors.ParseError, "Truncated variable size"):
+            parser._ReadVariableSizeInteger(b"\x80")
+
+        record = struct.pack("<I", 1) + b"\x02"
+        with self.assertRaisesRegex(errors.ParseError, "Truncated record flags"):
+            parser._ReadRecordHeader(record, 0)
+
+    def testParseRecordWithUnsupportedAttributes(self):
+        """Tests the _ParseRecord function with unsupported attributes."""
+        parser = spotlight_storedb.SpotlightStoreDatabaseParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser._metadata_types = {
+            1: types.SimpleNamespace(
+                value_type=0x08, property_type=0x02, key_name="key"
+            )
+        }
+
+        # Identifier, flags, item identifier, parent identifier, updated time and
+        # metadata type index.
+        for type_index in (9, 1):
+            record_body = bytes([2, 0, 1, 1, 1, type_index, 0, 0])
+            record_data = struct.pack("<I", 4 + len(record_body)) + record_body
+
+            with _OverrideAttribute(
+                parser, "_ReadMetadataAttribute", _MakeConstantCallable((None, 0))
+            ):
+                parser._ParseRecord(parser_mediator, record_data, 0)
+
+        messages = [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
+        self.assertEqual(len(messages), 2)
+        self.assertIn("Missing metadata type for index: 9", messages[0])
+        self.assertIn("Unable to read metadata attribute for index: 1", messages[1])
+
+    def testReadPagesWithUnsupportedSizes(self):
+        """Tests reading property and record pages with unsupported sizes."""
+        parser = spotlight_storedb.SpotlightStoreDatabaseParser()
+
+        page = b"2pbd" + struct.pack("<4I", 4, 0, 0x00000041, 0)
+        with self.assertRaisesRegex(errors.ParseError, "page size"):
+            parser._ReadPropertyPage(io.BytesIO(page), 0, {})
+
+        compressor = zlib.compressobj()
+        large_data = compressor.compress(bytes(64 * 1024 * 1024 + 1))
+        large_data += compressor.flush()
+
+        for page_size, uncompressed_size, page_data, expected_message in (
+            (4, 0, b"", "Invalid record page size"),
+            (20, 64 * 1024 * 1024 + 1, b"", "exceeds maximum"),
+            (20, 10, b"", "Missing compressed page data"),
+            (22, 10, b"\x78\x00", "Unable to decompress zlib page data"),
+            (20 + len(large_data), 10, large_data, "Decompressed zlib page data"),
+        ):
+            page = b"2pbd" + struct.pack(
+                "<4I", page_size, 0, 0x00000009, uncompressed_size
+            )
+
+            with self.assertRaisesRegex(errors.ParseError, expected_message):
+                parser._ReadRecordPage(io.BytesIO(page + page_data), 0)
+
+    def testReadStreamsMapWithMissingFiles(self):
+        """Tests the _ReadStreamsMap function with missing files."""
+        parser = spotlight_storedb.SpotlightStoreDatabaseParser()
+        header_data = b"\x00PataD\x00\x00" + struct.pack("<12I", *([0] * 12))
+
+        with self.assertRaisesRegex(errors.ParseError, "Missing parent file entry"):
+            parser._ReadStreamsMap(None, 1)
+
+        files = []
+        for name in ("header", "offsets", "data"):
+            file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+            file_system_builder.AddDirectory("/store")
+            for filename, data in files:
+                file_system_builder.AddFile(filename, data)
+
+            parent_file_entry = file_system_builder.file_system.GetFileEntryByPath(
+                "/store"
+            )
+            with self.assertRaisesRegex(errors.ParseError, name):
+                parser._ReadStreamsMap(parent_file_entry, 1)
+
+            files.append(
+                (f"/store/dbStr-1.map.{name:s}", header_data if not files else b"")
+            )
+
+    def testParseFileEntryWithoutFileObjectAndWithAbort(self):
+        """Tests ParseFileEntry without a file object and with abort."""
+        parser = spotlight_storedb.SpotlightStoreDatabaseParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_entry = types.SimpleNamespace(
+            GetFileObject=lambda: None, GetParentFileEntry=lambda: None
+        )
+        parser.ParseFileEntry(parser_mediator, file_entry)
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
+
+        header = b"8tsd" + struct.pack(
+            "<17I", 0, 0, 0, 0, 0, 0, 0, 0, 0x1000, 36, 0x1000, 2, 2, 2, 2, 2, 0
+        )
+        good_map = (
+            b"1mbd" + struct.pack("<4I", 36, 1, 0, 0) + struct.pack("<QII", 0, 2, 0)
+        )
+        property_page = (
+            b"2pbd"
+            + struct.pack("<4I", 32, 0, 0x00000041, 0)
+            + struct.pack("<IQ", 0, 0)
+        )
+        data = b"".join(
+            page.ljust(0x1000, b"\x00")
+            for page in (header + bytes(512), good_map, property_page)
+        )
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/store.db", data)
+        file_entry = file_system_builder.file_system.GetFileEntryByPath("/store.db")
+
+        # Without abort the record page, which is a property page, is read.
+        parser.ParseFileEntry(parser_mediator, file_entry)
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+        parser_mediator.SignalAbort()
+        parser.ParseFileEntry(parser_mediator, file_entry)
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
 
 
 if __name__ == "__main__":

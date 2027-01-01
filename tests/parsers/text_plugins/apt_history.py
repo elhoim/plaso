@@ -209,6 +209,44 @@ class APTHistoryLogTextPluginTest(test_lib.TextPluginTestCase):
         self.assertEqual(event_data.command_line, "apt-get install unfinished")
         self.assertIsNone(event_data.end_time)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "Start-Date: 2019-07-10  16:38:08\n"
+            "Commandline: apt-get upgrade\n"
+            "End-Date: 2019-07-10  16:38:10\n"
+        )
+        invalid_text = (
+            "Start-Date: 2019-13-10  16:38:08\n"
+            "Commandline: apt-get upgrade\n"
+            "End-Date: 2019-07-10  16:38:10\n"
+        )
+        self._AssertRequiredFormat(
+            apt_history.APTHistoryLogTextPlugin, valid_text, invalid_text
+        )
+        self._AssertRequiredFormat(
+            apt_history.APTHistoryLogTextPlugin, valid_text, "Start-Date: bogus\n"
+        )
+
+    def testProcessWithoutEndDate(self):
+        """Tests parsing a record that is followed by another record."""
+        plugin = apt_history.APTHistoryLogTextPlugin()
+        text = (
+            "Start-Date: 2019-07-10  16:38:08\n"
+            "Commandline: apt-get update\n"
+            "Start-Date: 2019-07-11  16:38:08\n"
+            "Commandline: apt-get upgrade\n"
+            "End-Date: 2019-07-11  16:38:10\n"
+        )
+
+        storage_writer = self._ParseTextWithPlugin(plugin, text)
+
+        command_lines = [
+            event_data.command_line
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+        self.assertEqual(command_lines, ["apt-get update", "apt-get upgrade"])
+
 
 if __name__ == "__main__":
     unittest.main()

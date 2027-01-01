@@ -4,6 +4,7 @@
 import io
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import mediator as parsers_mediator
 from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import selinux
@@ -585,6 +586,26 @@ class SELinuxTextPluginTest(test_lib.TextPluginTestCase):
         # fields actually present in the record, not by the (much larger) argc
         # value.
         self.assertLessEqual(len(plugin.encoded_string_value_names), len(values))
+
+    def testCheckRequiredFormatWithInvalidTimestamp(self):
+        """Tests the handling of a date and time value that cannot be parsed."""
+
+        class _TestSELinuxTextPlugin(selinux.SELinuxTextPlugin):
+            """SELinux plugin of which parsing the date and time values fails."""
+
+            def _ParseTimeElements(self, time_elements_structure):
+                """Raises ParseError."""
+                raise errors.ParseError("invalid time elements")
+
+        text = "type=LOGIN msg=audit(1337845201.174:94983): pid=25443 uid=0\n"
+
+        plugin = selinux.SELinuxTextPlugin()
+        self.assertTrue(self._CheckRequiredFormat(plugin, text))
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseTimeElements(None)
+
+        plugin = _TestSELinuxTextPlugin()
+        self.assertFalse(self._CheckRequiredFormat(plugin, text))
 
 
 if __name__ == "__main__":

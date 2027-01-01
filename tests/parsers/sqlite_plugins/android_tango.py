@@ -11,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class AndroidTangoProfileTest(test_lib.SQLitePluginTestCase):
     """Tests for Tango on Android profile database plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Test the Process function on a Tango Android file."""
         plugin = android_tango.AndroidTangoProfilePlugin()
@@ -49,6 +51,33 @@ class AndroidTangoProfileTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetBase64RowValueWithUnsupportedValues(self):
+        """Tests the _GetBase64RowValue function with unsupported values."""
+        plugin = android_tango.AndroidTangoProfilePlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        for value, expected_result in (
+            (None, (None, False)),
+            ("a", (None, True)),
+            # Base64 of the bytes: 0xff 0x61.
+            ("/2E=", ("\\xffa", True)),
+            ("YWI=", ("ab", False)),
+        ):
+            row = test_lib.TestSQLiteRow({"name": value})
+
+            result = plugin._GetBase64RowValue(parser_mediator, 1, row, "name")
+
+            self.assertEqual(result, expected_result)
+
+        messages = [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
+        self.assertEqual(len(messages), 2)
+        self.assertTrue(messages[0].startswith("unable to base64 decode: name"))
+        self.assertTrue(messages[1].startswith("Unable to decode value: name as UTF-8"))
 
 
 class AndroidTangoTCTest(test_lib.SQLitePluginTestCase):

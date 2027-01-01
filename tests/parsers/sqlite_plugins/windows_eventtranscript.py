@@ -56,6 +56,40 @@ class EventTranscriptPluginTest(test_lib.SQLitePluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseEventTranscriptRowWithDamagedPayload(self):
+        """Tests the row parsing with a damaged JSON payload."""
+        plugin = windows_eventtranscript.EventTranscriptPlugin()
+        column_names = [
+            "compressed_payload_size",
+            "event_keywords",
+            "full_event_name",
+            "full_event_name_hash",
+            "friendly_logging_binary_name",
+            "is_core",
+            "logging_binary_name",
+            "producer_id",
+            "provider_group_id",
+            "sid",
+            "timestamp",
+        ]
+
+        for payload, number_of_extraction_warnings in (
+            ("[1]", 0),
+            ("{", 1),
+            ('{"name": "test", "data": 5}', 0),
+        ):
+            values = dict.fromkeys(column_names)
+            values["payload"] = payload
+
+            storage_writer = self._ParseRow(plugin.ParseEventTranscriptRow, values)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.assertIsNone(event_data.application_name)
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("extraction_warning"),
+                number_of_extraction_warnings,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

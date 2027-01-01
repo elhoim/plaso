@@ -11,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class AndroidWebViewCache(test_lib.SQLitePluginTestCase):
     """Tests for the Android WebViewCache database plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Test the Process function on a WebViewCache file."""
         plugin = android_webviewcache.AndroidWebViewCachePlugin()
@@ -83,6 +85,13 @@ class AndroidWebViewCache(test_lib.SQLitePluginTestCase):
         self.assertIsNone(
             plugin._ParseLastModifiedTime("Mon, 23 May 99999 10:00:00 GMT")
         )
+
+    def testParseLastModifiedWithUnsupportedValues(self):
+        """Tests the date and time parsing with unsupported values."""
+        plugin = android_webviewcache.AndroidWebViewCachePlugin()
+
+        self.assertIsNone(plugin._ParseLastModifiedTime(None))
+        self.assertIsNone(plugin._ParseLastModifiedTime("yesterday"))
 
 
 if __name__ == "__main__":

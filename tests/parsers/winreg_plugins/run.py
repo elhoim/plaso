@@ -219,6 +219,24 @@ class AutoRunsPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with values that are skipped."""
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            values=[
+                self._CreateStringValue("", "default.exe"),
+                self._CreateStringValue("Empty", ""),
+                self._CreateIntegerValue("Number", 1),
+                self._CreateStringValue("Sidebar", "sidebar.exe"),
+            ],
+        )
+        plugin = run.AutoRunsPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.entries, ["Sidebar: sidebar.exe"])
+
 
 if __name__ == "__main__":
     unittest.main()

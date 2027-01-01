@@ -4,6 +4,7 @@
 import io
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import mediator as parsers_mediator
 from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import xchatscrollback
@@ -13,6 +14,8 @@ from tests.parsers.text_plugins import test_lib
 
 class XChatScrollbackLogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the xchatscrollback log parser."""
+
+    # pylint: disable=protected-access
 
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
@@ -63,6 +66,14 @@ class XChatScrollbackLogTextPluginTest(test_lib.TextPluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseRawTextWithGrammarError(self):
+        """Tests the _ParseRawText function with a grammar that fails."""
+        plugin = xchatscrollback.XChatScrollbackLogTextPlugin()
+        plugin._MESSAGE = test_lib.TestFailingGrammar()
+
+        with self.assertRaisesRegex(errors.ParseError, "Unable to parse raw text"):
+            plugin._ParseRawText("text")
 
 
 if __name__ == "__main__":

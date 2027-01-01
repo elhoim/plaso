@@ -73,6 +73,14 @@ class SophosAVLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = "20100720 183814 File sample was successfully sent\n"
+        invalid_text = "20101320 183814 File sample was successfully sent\n"
+        self._AssertRequiredFormat(
+            sophos_av.SophosAVLogTextPlugin, valid_text, invalid_text
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

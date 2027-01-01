@@ -3,6 +3,7 @@
 
 import unittest
 
+from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import firefox_history
 
 from tests.parsers.sqlite_plugins import test_lib
@@ -10,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 
 class FirefoxHistoryPluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the Mozilla Firefox history database plugin."""
+
+    # pylint: disable=protected-access
 
     def testProcessPriorTo24(self):
         """Tests the Process function on a Firefox History database file."""
@@ -123,6 +126,48 @@ class FirefoxHistoryPluginTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 10)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetUrlWithoutResults(self):
+        """Tests the _GetUrl function without results."""
+        plugin = firefox_history.FirefoxHistoryPlugin()
+        cache = sqlite.SQLiteCache()
+        database = test_lib.TestSQLiteDatabase()
+
+        self.assertEqual(plugin._GetUrl(5, cache, database), "")
+        self.assertEqual(cache.GetResults("url"), {})
+
+    def testReverseHostname(self):
+        """Tests the _ReverseHostname function."""
+        plugin = firefox_history.FirefoxHistoryPlugin()
+
+        for reversed_hostname, expected_hostname in (
+            (None, ""),
+            ("", ""),
+            ("a", "a"),
+            ("moc.elgoog.www.", "www.google.com"),
+            ("tsohlacol", "localhost"),
+        ):
+            hostname = plugin._ReverseHostname(reversed_hostname)
+
+            self.assertEqual(hostname, expected_hostname)
+
+    def testGetUrlWithCacheThatStoresNothing(self):
+        """Tests the _GetUrl function with a cache that does not keep results."""
+
+        class _TestCache(sqlite.SQLiteCache):
+            """SQLite cache that does not keep query results."""
+
+            def CacheQueryResults(
+                self, sql_results, attribute_name, key_name, column_names
+            ):
+                """Discards the query results."""
+
+        plugin = firefox_history.FirefoxHistoryPlugin()
+        cache = _TestCache()
+        database = test_lib.TestSQLiteDatabase()
+
+        self.assertEqual(plugin._GetUrl(5, cache, database), "")
+        self.assertEqual(cache.GetResults("url"), {})
 
 
 if __name__ == "__main__":

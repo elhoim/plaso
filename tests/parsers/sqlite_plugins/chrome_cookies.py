@@ -11,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class Chrome17CookiesPluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the Google Chrome 17-65 cookie database plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Tests the Process function on a Chrome cookie database file."""
         plugin = chrome_cookies.Chrome17CookiePlugin()
@@ -51,6 +53,41 @@ class Chrome17CookiesPluginTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 45)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetDateTimeRowValueWithUnsupportedValues(self):
+        """Tests the _GetDateTimeRowValue function with unsupported values."""
+        plugin = chrome_cookies.Chrome17CookiePlugin()
+
+        self._AssertDateTimeRowValue(
+            plugin._GetDateTimeRowValue,
+            (None, "", True, 1.5),
+            "1601-01-01T00:10:00.000000+00:00",
+        )
+
+    def testParseCookieRowWithNonStringHostname(self):
+        """Tests the ParseCookieRow function with a hostname that is not a string."""
+        plugin = chrome_cookies.Chrome17CookiePlugin()
+        values = dict.fromkeys(
+            [
+                "creation_utc",
+                "expires_utc",
+                "httponly",
+                "last_access_utc",
+                "name",
+                "path",
+                "persistent",
+                "secure",
+                "value",
+            ]
+        )
+        values["host_key"] = 5
+        values["path"] = "/p"
+
+        storage_writer = self._ParseRow(plugin.ParseCookieRow, values)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.hostname, "")
+        self.assertEqual(event_data.url, "http:///p")
 
 
 class Chrome66CookiesPluginTest(test_lib.SQLitePluginTestCase):

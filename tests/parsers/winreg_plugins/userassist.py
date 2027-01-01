@@ -257,6 +257,24 @@ class UserAssistPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.assertEqual(event_data.value_name, "%WINDIR%\\System32\\cmd.exe")
 
+    def testProcessWithUnnamedValue(self):
+        """Tests the Process function with a value without a name."""
+        count_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Count", values=[self._CreateBinaryValue("", bytes(16))]
+        )
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\"
+            "Explorer\\UserAssist\\{75048700-EF1F-11D0-9888-006097DEACF9}",
+            subkeys=[count_key],
+            values=[self._CreateIntegerValue("Version", 3)],
+        )
+        plugin = userassist.UserAssistPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        self.assertEqual(self._GetWarningMessages(storage_writer), [])
+
 
 if __name__ == "__main__":
     unittest.main()

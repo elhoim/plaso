@@ -11,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class EdgeLoadStatisticsTest(test_lib.SQLitePluginTestCase):
     """Tests for edge load statistics database plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Test the Process function on a Edge Load Statistics file."""
         plugin_object = edge_load_statistics.EdgeLoadStatisticsPlugin()
@@ -38,6 +40,16 @@ class EdgeLoadStatisticsTest(test_lib.SQLitePluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetWebKitDateTimeRowValueWithUnsupportedValues(self):
+        """Tests the _GetWebKitDateTimeRowValue function with unsupported values."""
+        plugin = edge_load_statistics.EdgeLoadStatisticsPlugin()
+
+        self._AssertDateTimeRowValue(
+            plugin._GetWebKitDateTimeRowValue,
+            (None, "", True, 1.5),
+            "1601-01-01T00:10:00.000000+00:00",
+        )
 
 
 if __name__ == "__main__":

@@ -55,6 +55,36 @@ class ShutdownWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithDamagedShutdownTime(self):
+        """Tests the Process function with a damaged ShutdownTime value."""
+        plugin = shutdown.ShutdownWindowsRegistryPlugin()
+
+        for registry_value, expected_message in (
+            (
+                test_lib.TestUnreadableWinRegistryValue("ShutdownTime"),
+                "Unable to retrieve value data from value: ShutdownTime",
+            ),
+            (
+                self._CreateBinaryValue("ShutdownTime", b"\x01\x02"),
+                "unable to determine shutdown timestamp with error:",
+            ),
+        ):
+            registry_key = self._CreateRegistryKey(
+                "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Control\\Windows",
+                values=[registry_value],
+            )
+
+            storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.assertIsNone(event_data.last_shutdown_time)
+            self.assertEqual(event_data.value_name, "ShutdownTime")
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("recovery_warning"), 0
+            )
+            messages = self._GetWarningMessages(storage_writer)
+            self.assertTrue(messages[0].startswith(expected_message), messages[0])
+
 
 if __name__ == "__main__":
     unittest.main()

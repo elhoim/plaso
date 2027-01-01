@@ -39,6 +39,8 @@ class _TestAppCompatCacheVistaPlugin(
 class AppCompatCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
     """Tests for the AppCompatCache Windows Registry plugin."""
 
+    # pylint: disable=protected-access
+
     _TEST_DATA_XP = (
         b"\xef\xbe\xad\xde\x01\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00"
         b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
@@ -1767,6 +1769,30 @@ class AppCompatCacheWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         header = plugin._ParseHeader(plugin._FORMAT_TYPE_10, self._TEST_DATA_10_CREATOR)
         self.assertEqual(header.header_size, 0x34)
         self.assertEqual(header.number_of_cached_entries, 506)
+
+    def testCheckSignatureWithUnsupportedEntrySignature(self):
+        """Tests the _CheckSignature function with an unknown entry signature."""
+        plugin = appcompatcache.AppCompatCacheWindowsRegistryPlugin()
+
+        for header_signature, signature_offset in ((0x00000080, 128), (0x00000030, 48)):
+            value_data = bytearray(struct.pack("<I", header_signature))
+            value_data += bytes(signature_offset - 4) + b"XXXX"
+
+            self.assertIsNone(plugin._CheckSignature(bytes(value_data)))
+
+    def testProcessWithEmptyValue(self):
+        """Tests the Process function with an empty AppCompatCache value."""
+        registry_key = self._CreateRegistryKey(
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Control\\Session Manager\\"
+            "AppCompatCache",
+            values=[self._CreateBinaryValue("AppCompatCache", b"")],
+        )
+        plugin = appcompatcache.AppCompatCacheWindowsRegistryPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        self.assertEqual(self._GetWarningMessages(storage_writer), [])
 
 
 if __name__ == "__main__":

@@ -3,6 +3,8 @@
 
 import unittest
 
+from dfwinreg import fake as dfwinreg_fake
+
 from plaso.parsers.winreg_plugins import diagnosed_applications
 
 from tests.parsers.winreg_plugins import test_lib
@@ -52,6 +54,30 @@ class WindowsRegistryDiagnosedApplicationsPluginTest(test_lib.RegistryPluginTest
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithShortLastDetectionTime(self):
+        """Tests the Process function with a truncated LastDetectionTime value."""
+        subkey = dfwinreg_fake.FakeWinRegistryKey(
+            "notepad.exe",
+            values=[self._CreateBinaryValue("LastDetectionTime", b"\x01\x02\x03")],
+        )
+        registry_key = self._CreateRegistryKey(
+            "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\RADAR\\HeapLeakDetection\\"
+            "DiagnosedApplications",
+            subkeys=[subkey],
+        )
+        plugin = diagnosed_applications.DiagnosedApplicationsPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(
+            event_data,
+            {"last_detection_time": None, "process_name": "notepad.exe"},
+        )
+        messages = self._GetWarningMessages(storage_writer)
+        self.assertEqual(len(messages), 1)
+        self.assertIn("unable to parse LastDetectionTime in key", messages[0])
 
 
 if __name__ == "__main__":

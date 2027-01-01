@@ -136,6 +136,20 @@ class GoogleDriveSyncLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1400)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "2018-01-24 18:25:08,454 -0800 INFO pid=2590 7:MainThread      "
+            "logging_config.py:295 OS: Windows/6.1-SP1\n"
+        )
+        invalid_text = (
+            "2018-13-24 18:25:08,454 -0800 INFO pid=2590 7:MainThread      "
+            "logging_config.py:295 OS: Windows/6.1-SP1\n"
+        )
+        self._AssertRequiredFormat(
+            gdrive_synclog.GoogleDriveSyncLogTextPlugin, valid_text, invalid_text
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

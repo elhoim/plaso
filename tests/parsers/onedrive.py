@@ -5,6 +5,7 @@ import base64
 import json
 import struct
 import unittest
+import zlib
 
 import pycaes
 
@@ -386,6 +387,67 @@ class OneDriveTest(test_lib.ParserTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2700)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseObfuscatedStringMapWithUnsupportedFile(self):
+        """Tests the _ParseObfuscatedStringMap function with unsupported files."""
+        parser = onedrive.OneDriveLogFileParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        class _TestLargeFileEntry:
+            """File entry that exceeds the maximum file size."""
+
+            size = parser._MAXIMUM_FILE_SIZE + 1
+
+        result = parser._ParseObfuscatedStringMap(
+            _TestLargeFileEntry(), parser_mediator=parser_mediator
+        )
+        self.assertEqual(result, {})
+
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        # An unpaired UTF-16 surrogate.
+        file_system_builder.AddFile("/map.txt", b"\x00\xd8a\x00")
+        file_entry = file_system_builder.file_system.GetFileEntryByPath("/map.txt")
+
+        result = parser._ParseObfuscatedStringMap(
+            file_entry, parser_mediator=parser_mediator
+        )
+        self.assertEqual(result, {})
+
+        messages = [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
+        self.assertEqual(len(messages), 2)
+        self.assertIn("obfuscation map file size", messages[0])
+        self.assertTrue(
+            messages[1].startswith("Unable to decode OneDrive obfuscation map")
+        )
+
+    def testParseFileEntryWithOversizedDataBlock(self):
+        """Tests ParseFileEntry with a data block that decompresses too large."""
+        parser = onedrive.OneDriveLogFileParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # One byte more than the maximum decompressed size of 64 MiB.
+        compressor = zlib.compressobj(wbits=zlib.MAX_WBITS | 16)
+        compressed_data = compressor.compress(bytes(64 * 1024 * 1024 + 1))
+        compressed_data += compressor.flush()
+
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile(
+            "/test.odlgz", b"EBFGONED" + bytes(248) + compressed_data
+        )
+        file_entry = file_system_builder.file_system.GetFileEntryByPath("/test.odlgz")
+
+        parser.ParseFileEntry(parser_mediator, file_entry)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(
+            warning.message, "Decompressed OneDrive data block exceeds maximum size."
+        )
 
 
 if __name__ == "__main__":

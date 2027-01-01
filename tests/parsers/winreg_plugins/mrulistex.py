@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the MRUListEx Windows Registry plugin."""
 
+import struct
 import unittest
 
 from dfdatetime import filetime as dfdatetime_filetime
@@ -592,6 +593,48 @@ class TestMRUListExEdgeCases(test_lib.RegistryPluginTestCase):
             self.assertEqual(
                 storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 3
             )
+
+    def testShellItemParseErrors(self):
+        """Tests the MRUListEx plugins with damaged shell item data."""
+        # A shell item of which the size exceeds that of the data.
+        damaged_shell_item = b"\x10\x00\x00"
+        path_data = "file.txt\x00".encode("utf-16-le")
+
+        for plugin, value_data, expected_entry, expected_message in (
+            (
+                mrulistex.MRUListExShellItemListWindowsRegistryPlugin(),
+                damaged_shell_item,
+                "Index: 1 [MRU Value 0]: ",
+                "unable to parse shell item list for MRUListEx value: 0",
+            ),
+            (
+                mrulistex.MRUListExStringAndShellItemWindowsRegistryPlugin(),
+                path_data + damaged_shell_item,
+                "Index: 1 [MRU Value 0]: Path: file.txt",
+                "unable to parse shell item in MRUListEx value: 0",
+            ),
+            (
+                mrulistex.MRUListExStringAndShellItemListWindowsRegistryPlugin(),
+                path_data + damaged_shell_item,
+                "Index: 1 [MRU Value 0]: Path: file.txt",
+                "unable to parse shell item list in MRUListEx value: 0",
+            ),
+        ):
+            registry_key = self._CreateRegistryKey(
+                "HKEY_CURRENT_USER\\Software\\Test",
+                values=[
+                    self._CreateBinaryValue("MRUListEx", struct.pack("<2i", 0, -1)),
+                    self._CreateBinaryValue("0", value_data),
+                ],
+            )
+
+            storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.assertEqual(event_data.entries, [expected_entry])
+            messages = self._GetWarningMessages(storage_writer)
+            self.assertEqual(len(messages), 1)
+            self.assertTrue(messages[0].startswith(expected_message))
 
 
 if __name__ == "__main__":

@@ -812,6 +812,13 @@ class SyslogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.assertEqual(event_data.data_type, "syslog:run_parts:script_start")
 
+    def testPriorityToFacilityOutOfBounds(self):
+        """Tests the _PriorityToFacility function with an unknown facility."""
+        plugin = syslog.SyslogTextPlugin()
+
+        self.assertEqual(plugin._PriorityToFacility(0), "kernel message")
+        self.assertIsNone(plugin._PriorityToFacility(255))
+
 
 class TraditionalSyslogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the traditional syslog text parser plugin."""

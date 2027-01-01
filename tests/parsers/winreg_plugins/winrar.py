@@ -87,6 +87,24 @@ class WinRARHistoryPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with values that are skipped."""
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Software\\WinRAR\\ArcHistory",
+            values=[
+                self._CreateStringValue("bogus", "C:\\a.rar"),
+                self._CreateIntegerValue("0", 1),
+                self._CreateStringValue("1", ""),
+                self._CreateStringValue("2", "C:\\b.rar"),
+            ],
+        )
+        plugin = winrar.WinRARHistoryPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.entries, "2: C:\\b.rar")
+
 
 if __name__ == "__main__":
     unittest.main()

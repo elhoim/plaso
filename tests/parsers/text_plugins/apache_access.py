@@ -15,6 +15,8 @@ from tests.parsers.text_plugins import test_lib
 class ApacheAccessLogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for Apache access log text parser plugin."""
 
+    # pylint: disable=protected-access
+
     def _ParseLogLines(self, plugin, data):
         """Parses log lines with a plugin.
 
@@ -298,6 +300,30 @@ class ApacheAccessLogTextPluginTest(test_lib.TextPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            '10.0.0.1 - - [13/Jan/2016:19:31:16 +0000] "GET /a.php HTTP/1.1" 200 '
+            "494\n"
+        )
+        invalid_text = (
+            '10.0.0.1 - - [32/Jan/2016:19:31:16 +0000] "GET /a.php HTTP/1.1" 200 '
+            "494\n"
+        )
+        self._AssertRequiredFormat(
+            apache_access.ApacheAccessLogTextPlugin, valid_text, invalid_text
+        )
+
+    def testParseTimeElementsWithNegativeTimeZoneOffset(self):
+        """Tests the _ParseTimeElements function with a negative time zone offset."""
+        plugin = apache_access.ApacheAccessLogTextPlugin()
+
+        date_time = plugin._ParseTimeElements((17, "Jun", 2021, 12, 57, 26, "-", 2, 30))
+
+        self.assertEqual(
+            date_time.CopyToDateTimeStringISO8601(), "2021-06-17T12:57:26-02:30"
+        )
 
 
 if __name__ == "__main__":

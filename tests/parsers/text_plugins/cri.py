@@ -67,6 +67,26 @@ class CRILogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = "2016-10-06T00:17:09.669794202Z stdout P log content 1\n"
+        invalid_text = "2016-13-06T00:17:09.669794202Z stdout P log content 1\n"
+        self._AssertRequiredFormat(cri.CRITextPlugin, valid_text, invalid_text)
+
+    def testProcessWithInvalidDateAfterValidLine(self):
+        """Tests parsing a log line with an invalid date and time."""
+        plugin = cri.CRITextPlugin()
+
+        storage_writer = self._ParseTextWithPlugin(
+            plugin,
+            "2024-12-12T01:44:43.669794202Z stdout P a\n"
+            "2024-13-12T01:44:43.669794202Z stdout P b\n",
+        )
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertIn("Unable to parse date time: 2024-13-12", warning.message)
+
 
 if __name__ == "__main__":
     unittest.main()

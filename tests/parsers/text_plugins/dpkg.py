@@ -65,6 +65,12 @@ class DpkgTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = "2009-02-25 11:45:23 conffile /etc/X11/Xsession keep\n"
+        invalid_text = "2009-13-25 11:45:23 conffile /etc/X11/Xsession keep\n"
+        self._AssertRequiredFormat(dpkg.DpkgTextPlugin, valid_text, invalid_text)
+
 
 if __name__ == "__main__":
     unittest.main()

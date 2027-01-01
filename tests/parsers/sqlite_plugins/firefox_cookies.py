@@ -11,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class Firefox2CookiesPluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the Firefox cookie database schema version 2."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Tests the Process function."""
         plugin = firefox_cookies.FirefoxCookie2Plugin()
@@ -45,6 +47,41 @@ class Firefox2CookiesPluginTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 13)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetPosixTimeDateTimeRowValueWithUnsupportedValues(self):
+        """Tests the _GetPosixTimeDateTimeRowValue function with unsupported values."""
+        plugin = firefox_cookies.FirefoxCookie2Plugin()
+
+        self._AssertDateTimeRowValue(
+            plugin._GetPosixTimeDateTimeRowValue,
+            (None, "", True, 1.5),
+            "1989-01-05T10:40:00+00:00",
+        )
+
+    def testParseCookieRowWithNonStringHostname(self):
+        """Tests the ParseCookieRow function with a hostname that is not a string."""
+        plugin = firefox_cookies.FirefoxCookie2Plugin()
+        values = dict.fromkeys(
+            [
+                "creationTime",
+                "expiry",
+                "id",
+                "isHttpOnly",
+                "isSecure",
+                "lastAccessed",
+                "name",
+                "path",
+                "value",
+            ]
+        )
+        values["host"] = 5
+        values["path"] = "/p"
+
+        storage_writer = self._ParseRow(plugin.ParseCookieRow, values)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.hostname, "")
+        self.assertEqual(event_data.url, "http:///p")
 
 
 class Firefox10CookiesPluginTest(test_lib.SQLitePluginTestCase):

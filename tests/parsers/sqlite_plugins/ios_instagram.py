@@ -220,6 +220,34 @@ class IOSInstagramThreadsTest(test_lib.SQLitePluginTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 11
         )
 
+    def testParseMessagesRowWithUnsupportedContent(self):
+        """Tests the _ParseMessagesRow function with content of another type."""
+
+        class _TestDecoder:
+            """NSKeyedArchiver decoder that returns unsupported content."""
+
+            def IsEncoded(self, unused_object):
+                """Returns True."""
+                return True
+
+            def Decode(self, unused_object):
+                """Returns the decoded object."""
+                return {"IGDirectPublishedMessageContent*content": "bad"}
+
+        plugin = ios_instagram.IOSInstagramPlugin()
+        plugin._plist_decoder = _TestDecoder()
+        archive = plistlib.dumps({}, fmt=plistlib.PlistFormat.FMT_BINARY)
+
+        storage_writer = self._ParseRow(
+            plugin._ParseMessagesRow,
+            {"archive": archive, "message_id": "m1"},
+            cache=sqlite.SQLiteCache(),
+        )
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.message_body)
+        self.assertIsNone(event_data.sent_time)
+
 
 if __name__ == "__main__":
     unittest.main()

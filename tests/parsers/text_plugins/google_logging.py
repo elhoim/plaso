@@ -213,6 +213,15 @@ class GooglelogParserTest(test_lib.TextPluginTestCase):
             failing_date_plugin.CheckRequiredFormat(parser_mediator, text_reader)
         )
 
+    def testParseTimeElementsWithoutMicroseconds(self):
+        """Tests the _ParseTimeElements function without microseconds."""
+        plugin = google_logging.GoogleLogTextPlugin()
+        plugin._SetMonthAndYear(1, 2019)
+
+        date_time = plugin._ParseTimeElements((2, 3, 4, 5, 6))
+
+        self.assertEqual(date_time.CopyToDateTimeStringISO8601(), "2019-02-03T04:05:06")
+
 
 if __name__ == "__main__":
     unittest.main()

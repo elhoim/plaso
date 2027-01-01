@@ -3,6 +3,7 @@
 
 import unittest
 
+from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import gdrive
 
 from tests.parsers.sqlite_plugins import test_lib
@@ -10,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 
 class GoogleDrivePluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the Google Drive database plugin."""
+
+    # pylint: disable=protected-access
 
     def testProcess(self):
         """Tests the Process function on a Google Drive database file."""
@@ -74,6 +77,66 @@ class GoogleDrivePluginTest(test_lib.SQLitePluginTestCase):
 
         cloud_path = plugin.GetCloudPath("id1", cache, None)
         self.assertEqual(cloud_path, "/b/a/")
+
+    def testGetDateTimeRowValueWithUnsupportedValues(self):
+        """Tests the _GetDateTimeRowValue function with unsupported values."""
+        plugin = gdrive.GoogleDrivePlugin()
+
+        self._AssertDateTimeRowValue(
+            plugin._GetDateTimeRowValue,
+            (None, "", True, 1.5),
+            "1989-01-05T10:40:00+00:00",
+        )
+
+    def testGetPathsWithUnsupportedValues(self):
+        """Tests the GetLocalPath and GetCloudPath functions."""
+        plugin = gdrive.GoogleDrivePlugin()
+        cache = sqlite.SQLiteCache()
+        database = test_lib.TestSQLiteDatabase(
+            rows=[
+                test_lib.TestSQLiteRow(
+                    {
+                        "child_inode_number": 2,
+                        "parent_inode_number": None,
+                        "filename": 5,
+                        "resource_id": "file:2",
+                        "parent": None,
+                    }
+                )
+            ]
+        )
+
+        self.assertEqual(plugin.GetLocalPath(1, cache, database), "%local_sync_root%/")
+        self.assertEqual(plugin.GetLocalPath(2, cache, database), "%local_sync_root%/")
+        self.assertEqual(plugin.GetCloudPath("file:2", cache, database), "/")
+
+    def testParseCloudEntryRowWithoutFilename(self):
+        """Tests the ParseCloudEntryRow function without a filename."""
+        plugin = gdrive.GoogleDrivePlugin()
+        values = dict.fromkeys(
+            [
+                "created",
+                "doc_type",
+                "modified",
+                "parent_resource_id",
+                "resource_id",
+                "shared",
+                "size",
+                "url",
+            ]
+        )
+        values["filename"] = None
+        values["parent_resource_id"] = "folder:root"
+
+        storage_writer = self._ParseRow(
+            plugin.ParseCloudEntryRow,
+            values,
+            cache=sqlite.SQLiteCache(),
+            database=test_lib.TestSQLiteDatabase(),
+        )
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.path, "/")
 
 
 if __name__ == "__main__":
