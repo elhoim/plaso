@@ -452,8 +452,6 @@ class SQLiteStorageFile(sqlite_store.SQLiteAttributeContainerStore):
                     len(compressed_data),
                 )
 
-            self._CacheAttributeContainerByIndex(container, next_sequence_number - 1)
-
     def GetAttributeContainerByIndex(self, container_type, index):
         """Retrieves a specific attribute container.
 
