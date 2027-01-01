@@ -60,3 +60,21 @@ class JSONLPluginTestCase(test_lib.ParserTestCase):
         plugin.UpdateChainAndProcess(parser_mediator, file_object=file_object)
 
         return storage_writer
+
+    def _ParseRecordWithPlugin(self, plugin, json_dict):
+        """Parses a single JSON-L log record with a plugin.
+
+        Args:
+          plugin (JSONLPlugin): JSON-L log file plugin.
+          json_dict (dict[str, object]): JSON dictionary of the log record.
+
+        Returns:
+          FakeStorageWriter: storage writer.
+        """
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # pylint: disable=protected-access
+        plugin._ParseRecord(parser_mediator, json_dict)
+
+        return storage_writer

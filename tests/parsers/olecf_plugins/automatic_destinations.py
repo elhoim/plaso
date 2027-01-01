@@ -306,6 +306,49 @@ class TestAutomaticDestinationsOLECFPlugin(test_lib.OLECFPluginTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
         )
 
+    def testProcessWithAbort(self):
+        """Tests the Process and ParseDestList functions when parsing is aborted."""
+        plugin = automatic_destinations.AutomaticDestinationsOLECFPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+
+        v1_header = struct.pack("<IIIfIIII", 1, 1, 0, 0.0, 1, 0, 1, 0)
+        dest_list_item = _FakeOLECFItem("DestList", v1_header + b"\x00\x01")
+        plugin.ParseDestList(parser_mediator, dest_list_item)
+
+        # A DestList item with a truncated header, which is not read on abort.
+        root_item = _FakeOLECFItem(
+            "root", sub_items=[_FakeOLECFItem("DestList", b"\x01\x00")]
+        )
+        plugin.Process(parser_mediator, root_item=root_item)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+    def testProcessWithItemWithoutName(self):
+        """Tests the Process function with an item without a name."""
+        plugin = automatic_destinations.AutomaticDestinationsOLECFPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        root_item = _FakeOLECFItem(
+            "root", sub_items=[_FakeOLECFItem(None), _FakeOLECFItem("")]
+        )
+        plugin.Process(parser_mediator, root_item=root_item)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

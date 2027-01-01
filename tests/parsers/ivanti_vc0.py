@@ -376,6 +376,26 @@ class IvantiVC0ParserTest(test_lib.ParserTestCase):
         parser.Parse(parser_mediator, file_object)
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
+    def testReadRecordsWithOversizedRecord(self):
+        """Tests the _ReadRecords function with a record that is too large."""
+
+        class _TestIvantiVC0Parser(ivanti_vc0.IvantiVC0Parser):
+            """Ivanti VC0 parser with small chunk and record sizes."""
+
+            _CHUNK_SIZE = 4
+            _MAXIMUM_RECORD_SIZE = 6
+
+        parser = _TestIvantiVC0Parser()
+        header_data = b"\x00" * 8192
+        # A record of 14 bytes, in 4 chunks, followed by two records of 2 bytes.
+        data = b"".join([header_data, b"a" * 14, b"\x05bb\x05cc\x05"])
+        file_object = self._CreateFileObject("log.events.vc0", data)
+
+        # pylint: disable=protected-access
+        records = list(parser._ReadRecords(file_object, len(data)))
+
+        self.assertEqual(records, [(b"bb", 8207), (b"cc", 8210)])
+
 
 if __name__ == "__main__":
     unittest.main()

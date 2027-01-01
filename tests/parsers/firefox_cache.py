@@ -407,6 +407,25 @@ class FirefoxCacheParserTest(test_lib.ParserTestCase):
         _FailAfterFirstFirefoxCacheParser().ParseFileObject(parser_mediator, small_file)
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
+    def testParseFileObjectWithAbort(self):
+        """Tests the ParseFileObject function when parsing is aborted."""
+        test_file_entry = self._GetTestFileEntry(
+            ["firefox_cache", "firefox28", "_CACHE_001_"]
+        )
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=test_file_entry
+        )
+        parser_mediator.SignalAbort()
+
+        parser = firefox_cache.FirefoxCacheParser()
+        parser.ParseFileObject(parser_mediator, test_file_entry.GetFileObject())
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
 
 class FirefoxCache2ParserTest(test_lib.ParserTestCase):
     """Tests for the Firefox cache version 2 file parser."""

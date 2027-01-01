@@ -8,6 +8,7 @@ import bencode
 from dfvfs.helpers import fake_file_system_builder
 
 from plaso.parsers import bencode_parser
+from plaso.parsers.bencode_plugins import utorrent
 
 from tests.parsers.bencode_plugins import test_lib
 
@@ -177,6 +178,28 @@ class UTorrentPluginTest(test_lib.BencodePluginTestCase):
             "extraction_warning"
         )
         self.assertEqual(number_of_warnings, 0)
+
+    def testProcessWithAbort(self):
+        """Tests the Process function when parsing is aborted."""
+        bencode_file = bencode_parser.BencodeFile()
+        bencode_file.Open(
+            self._CreateFileObject(
+                "resume.dat",
+                bencode.bencode({"first.torrent": {"added_on": 1375541532}}),
+            )
+        )
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+
+        plugin = utorrent.UTorrentBencodePlugin()
+        plugin.Process(parser_mediator, bencode_file=bencode_file)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
 
 
 if __name__ == "__main__":

@@ -278,6 +278,65 @@ class GCPLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
             ["ADD user:alice@example.com with role roles/editor"],
         )
 
+    def testParseRecordWithUnsupportedListEntries(self):
+        """Tests _ParseRecord skips list entries that are not dictionaries."""
+        plugin = gcp_log.GCPLogJSONLPlugin()
+
+        storage_writer = self._ParseRecordWithPlugin(
+            plugin,
+            {
+                "protoPayload": {
+                    "authenticationInfo": {
+                        "serviceAccountDelegationInfo": [
+                            "unsupported",
+                            {"firstPartyPrincipal": "unsupported"},
+                            {"firstPartyPrincipal": {"principalEmail": "user@x.com"}},
+                        ]
+                    },
+                    "authorizationInfo": [
+                        "unsupported",
+                        {"permission": "compute.instances.create"},
+                    ],
+                    "request": {
+                        "@type": "type.googleapis.com/compute.instances.insert",
+                        "alloweds": ["unsupported", {"IPProtocol": "tcp"}],
+                        "denieds": ["unsupported", {"ports": ["53"]}],
+                        "disks": [
+                            "unsupported",
+                            {"initializeParams": "unsupported"},
+                            {"initializeParams": {"sourceImage": "image"}},
+                        ],
+                        "serviceAccounts": ["unsupported", {"email": "sa@x.com"}],
+                    },
+                    "serviceData": {
+                        "policyDelta": {
+                            "bindingDeltas": ["unsupported", {"action": "REMOVE"}]
+                        }
+                    },
+                    "serviceName": "compute.googleapis.com",
+                    "status": {
+                        "code": 7,
+                        "details": ["unsupported", {"reason": "denied"}],
+                    },
+                }
+            },
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.service_account_delegation, ["user@x.com"])
+        self.assertEqual(event_data.permissions, ["compute.instances.create"])
+        self.assertEqual(
+            event_data.firewall_rules, ["ALLOW: tcp all", "DENY: N/A ['53']"]
+        )
+        self.assertEqual(event_data.source_images, ["image"])
+        self.assertEqual(event_data.dcsa_emails, ["sa@x.com"])
+        self.assertEqual(event_data.policy_deltas, ["REMOVE N/A with role N/A"])
+        self.assertEqual(event_data.status_reasons, ["denied"])
+
 
 if __name__ == "__main__":
     unittest.main()

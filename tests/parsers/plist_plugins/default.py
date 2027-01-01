@@ -179,6 +179,19 @@ class TestDefaultPlist(test_lib.PlistPluginTestCase):
         ]
         self.assertEqual(keys, ["HistoryDates", "HistoryDates", "InnerDate"])
 
+    def testExtractDateTimeValuesWithDeeplyNestedLists(self):
+        """Tests the _ExtractDateTimeValues function with deeply nested lists."""
+        plugin = default.DefaultPlugin()
+        date_time = datetime.datetime(2020, 1, 1, 0, 0, 0)
+
+        value = date_time
+        for _ in range(14):
+            value = [value]
+
+        # pylint: disable=protected-access
+        self.assertEqual(list(plugin._ExtractDateTimeValues(value)), [date_time])
+        self.assertEqual(list(plugin._ExtractDateTimeValues([value])), [])
+
 
 if __name__ == "__main__":
     unittest.main()

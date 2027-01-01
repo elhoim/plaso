@@ -472,6 +472,50 @@ class ParsersManagerTest(shared_test_lib.BaseTestCase):
             manager.ParsersManager.DeregisterParser(TestParserWithPlugins)
             manager.ParsersManager.DeregisterParser(TestParser)
 
+    def testPluginExclusionFromIncludedPlugins(self):
+        """Tests excluding a plugin from a list of included plugins."""
+
+        class _OtherTestPlugin(TestPlugin):
+            """Second test plugin."""
+
+            NAME = "other_test_plugin"
+
+        TestParserWithPlugins.RegisterPlugins([TestPlugin, _OtherTestPlugin])
+        manager.ParsersManager.RegisterParser(TestParserWithPlugins)
+        try:
+            parsers = manager.ParsersManager.GetParserObjects(
+                parser_filter_expression=(
+                    "test_parser_with_plugins/test_plugin,"
+                    "test_parser_with_plugins/other_test_plugin,"
+                    "!test_parser_with_plugins/test_plugin"
+                )
+            )
+            enabled = parsers["test_parser_with_plugins"]._plugins_per_name
+            self.assertEqual(list(enabled.keys()), ["other_test_plugin"])
+
+        finally:
+            TestParserWithPlugins.DeregisterPlugin(_OtherTestPlugin)
+            TestParserWithPlugins.DeregisterPlugin(TestPlugin)
+            manager.ParsersManager.DeregisterParser(TestParserWithPlugins)
+
+    def testCheckFilterExpressionWithUnsupportedPlugin(self):
+        """Tests CheckFilterExpression with a plugin of a parser without plugins."""
+        manager.ParsersManager.RegisterParser(TestParser)
+        try:
+            known_elements, unknown_elements = (
+                manager.ParsersManager.CheckFilterExpression(
+                    "test_parser,test_parser/test_plugin"
+                )
+            )
+        finally:
+            manager.ParsersManager.DeregisterParser(TestParser)
+
+        self.assertEqual(known_elements, set(["test_parser"]))
+        self.assertEqual(unknown_elements, set(["test_parser/test_plugin"]))
+
+        with self.assertRaisesRegex(KeyError, "Parser class not set"):
+            manager.ParsersManager.DeregisterParser(TestParser)
+
 
 if __name__ == "__main__":
     unittest.main()

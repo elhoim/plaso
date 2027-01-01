@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the MacOS TimeMachine plist plugin."""
 
+import datetime
 import unittest
 
 from plaso.parsers.plist_plugins import time_machine
@@ -56,6 +57,53 @@ class MacOSTimeMachinePlistPluginTest(test_lib.PlistPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with unsupported values."""
+        plugin = time_machine.MacOSTimeMachinePlistPlugin()
+
+        storage_writer = self._ParsePlistWithPlugin(
+            plugin, "com.apple.TimeMachine.plist", {"Destinations": 1}
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
+        top_level = {
+            "Destinations": [
+                "unsupported",
+                {
+                    "BackupAlias": b"\x00",
+                    "SnapshotDates": [
+                        "unsupported",
+                        datetime.datetime(2020, 1, 1, 0, 0, 0),
+                    ],
+                },
+            ]
+        }
+        storage_writer = self._ParsePlistWithPlugin(
+            plugin, "com.apple.TimeMachine.plist", top_level
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.backup_alias)
+        self.assertEqual(
+            [
+                date_time.CopyToDateTimeStringISO8601()
+                for date_time in event_data.snapshot_times
+            ],
+            ["2020-01-01T00:00:00.000000+00:00"],
+        )
 
 
 if __name__ == "__main__":

@@ -47,6 +47,11 @@ class CookiePluginsManagerTest(unittest.TestCase):
             len(manager.CookiePluginsManager._plugin_classes), number_of_plugins
         )
 
+    def testDeregisterPluginThatIsNotRegistered(self):
+        """Tests the DeregisterPlugin function with a plugin that is not set."""
+        with self.assertRaisesRegex(KeyError, "Plugin class not set"):
+            manager.CookiePluginsManager.DeregisterPlugin(TestCookiePlugin)
+
 
 if __name__ == "__main__":
     unittest.main()

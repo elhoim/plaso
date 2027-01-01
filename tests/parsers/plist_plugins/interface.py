@@ -939,6 +939,64 @@ class NSKeyedArchiverDecoderTest(shared_test_lib.BaseTestCase):
                 }
             )
 
+    def testDecodeWithUnsupportedTypes(self):
+        """Tests decoding properties and references of unsupported types."""
+        # pylint: disable=protected-access
+        test_decoder = interface.NSKeyedArchiverDecoder()
+
+        objects_array = [
+            "$null",
+            self._CreateClassDefinition("NSArray"),
+            self._CreateClassDefinition("NSDictionary"),
+            "not a class definition",
+        ]
+        with self.assertRaisesRegex(RuntimeError, "Unsupported NS.objects type"):
+            test_decoder._DecodeNSArray(
+                {"$class": plistlib.UID(1), "NS.objects": "unsupported"},
+                objects_array,
+                [],
+            )
+
+        with self.assertRaisesRegex(RuntimeError, "Unsupported NS.keys or NS.objects"):
+            test_decoder._DecodeNSDictionary(
+                {"$class": plistlib.UID(2), "NS.keys": "a", "NS.objects": []},
+                objects_array,
+                [],
+            )
+
+        with self.assertRaisesRegex(RuntimeError, r"Missing NSObject.\$class.*UID: 3"):
+            test_decoder._DecodeNSObject({"$class": plistlib.UID(3)}, objects_array, [])
+
+        with self.assertRaisesRegex(RuntimeError, "Missing class with UID: 3"):
+            test_decoder._GetClassName({"$class": plistlib.UID(3)}, objects_array)
+
+        # A boolean must not match the cached object with UID 1.
+        test_decoder._decoded_object_cache[1] = "cached"
+        for plist_uid in ("1", True):
+            parent_objects = []
+            with self.assertRaisesRegex(RuntimeError, "Invalid plist UID"):
+                test_decoder._DecodeReferencedObject(
+                    plist_uid, objects_array, parent_objects
+                )
+            self.assertEqual(parent_objects, [])
+
+        for plist_uid in ("1", True, -1, 4):
+            with self.assertRaisesRegex(RuntimeError, "Invalid plist UID"):
+                test_decoder._GetReferencedObject(plist_uid, objects_array)
+
+    def testDecodeWithUnsupportedRootValues(self):
+        """Tests the Decode function with unsupported $objects and $top values."""
+        test_decoder = interface.NSKeyedArchiverDecoder()
+        root_item = {"$archiver": "NSKeyedArchiver", "$version": 100000}
+
+        self.assertEqual(test_decoder.Decode(root_item), {})
+
+        with self.assertRaisesRegex(RuntimeError, r"Unsupported \$objects type"):
+            test_decoder.Decode(dict(root_item, **{"$objects": "unsupported"}))
+
+        with self.assertRaisesRegex(RuntimeError, r"Unsupported \$top type"):
+            test_decoder.Decode(dict(root_item, **{"$top": ["unsupported"]}))
+
 
 class PlistPathFilterTest(shared_test_lib.BaseTestCase):
     """Tests for the plist path filter."""

@@ -45,6 +45,26 @@ class IOSWiFiKnownNetworksPlistPluginTest(test_lib.PlistPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedEntries(self):
+        """Tests the Process function skips entries of unsupported types."""
+        plugin = ios_wifi_known_networks.IOSWiFiKnownNetworksPlistPlugin()
+
+        top_level = {
+            "first": "unsupported",
+            "second": {"BSSList": 1},
+            "third": {"BSSList": ["unsupported", {"BSSID": "00:11:22:33:44:55"}]},
+        }
+        storage_writer = self._ParsePlistWithPlugin(
+            plugin, "com.apple.wifi.known-networks.plist", top_level
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.bssid, "00:11:22:33:44:55")
+
 
 if __name__ == "__main__":
     unittest.main()

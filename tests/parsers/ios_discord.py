@@ -166,6 +166,37 @@ class DiscordParserTest(test_lib.ParserTestCase):
         with self.assertRaises(errors.WrongParser):
             parser.ParseFileObject(parser_mediator, file_object)
 
+    def testParseFileObjectWithUnsupportedMessages(self):
+        """Tests the ParseFileObject function with unsupported message values."""
+        parser = ios_discord.IOSDiscordParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        message = {key: None for key in parser.REQUIRED_MESSAGE_KEYS}
+        message["author"] = "unsupported"
+        message["content"] = "hello"
+        data = json.dumps([message, "not a message"], separators=(",", ":")).encode(
+            "utf-8"
+        )
+
+        file_object = self._CreateFileObject("messages.json", data)
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.content, "hello")
+        self.assertIsNone(event_data.user_identifier)
+        self.assertIsNone(event_data.username)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,6 +5,7 @@ import io
 import unittest
 import zipfile
 
+from plaso.parsers.czip_plugins import interface
 from plaso.parsers.czip_plugins import oxml
 
 from tests.parsers.czip_plugins import test_lib
@@ -336,6 +337,82 @@ class OXMLTest(test_lib.CompoundZIPPluginTestCase):
         )
         property_files = plugin._ParseRelationshipsXMLFile(relationships_xml)
         self.assertEqual(property_files, ["docProps/core.xml"])
+
+    def testProcessWithMissingValues(self):
+        """Tests the Process function without a ZIP file or required paths."""
+
+        class _TestPlugin(interface.CompoundZIPPlugin):
+            """Compound ZIP plugin without required paths."""
+
+            def _ParseZIPFile(self, parser_mediator, zip_file):
+                """Does nothing."""
+
+        plugin = _TestPlugin()
+        self.assertFalse(plugin.CheckRequiredPaths(_FakeZipFile({})))
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        with self.assertRaisesRegex(ValueError, "Invalid ZIP file"):
+            plugin.Process(parser_mediator)
+
+    def testParsePropertiesXMLFileWithoutNamespace(self):
+        """Tests _ParsePropertiesXMLFile with an element without a namespace."""
+        plugin = oxml.OpenXMLPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        properties, corrupted = plugin._ParsePropertiesXMLFile(
+            parser_mediator, "<Properties><TotalTime>5</TotalTime></Properties>"
+        )
+
+        self.assertEqual(properties, {"total_time": 5})
+        self.assertFalse(corrupted)
+
+    def testParseZIPFileWithOversizedMembers(self):
+        """Tests _ParseZIPFile with XML members that exceed the maximum size."""
+
+        class _TestPlugin(oxml.OpenXMLPlugin):
+            """Open XML plugin with a small maximum XML file size."""
+
+            _MAXIMUM_XML_FILE_SIZE = 1024
+
+        relationships_data = self._RELATIONSHIPS_XML_DATA.encode("utf-8")
+        properties_data = b"<a><Pages>1</Pages></a>"
+
+        test_cases = [
+            # A properties file that exceeds the maximum size.
+            (
+                b" " * 1025,
+                properties_data,
+                "XML member: docProps/core.xml exceeds maximum size",
+            ),
+            # Properties files that only together exceed the maximum size.
+            (
+                properties_data + (b" " * 100),
+                properties_data.ljust(1024),
+                "Total XML properties size exceeds maximum size",
+            ),
+        ]
+        for core_data, app_data, expected_message in test_cases:
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+            fake_zip = _FakeZipFile(
+                {
+                    "_rels/.rels": relationships_data,
+                    "docProps/app.xml": app_data,
+                    "docProps/core.xml": core_data,
+                }
+            )
+            _TestPlugin()._ParseZIPFile(parser_mediator, fake_zip)
+
+            warning_messages = [
+                warning.message
+                for warning in storage_writer.GetAttributeContainers(
+                    "extraction_warning"
+                )
+            ]
+            self.assertEqual(len(warning_messages), 1)
+            self.assertIn(expected_message, warning_messages[0])
 
 
 if __name__ == "__main__":

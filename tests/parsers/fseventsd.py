@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for fseventsd file parser."""
 
+import os
 import struct
+import types
 import unittest
 
 from dfvfs.helpers import fake_file_system_builder
@@ -12,6 +14,7 @@ from dfvfs.resolver import resolver as path_spec_resolver
 from plaso.lib import errors
 from plaso.parsers import fseventsd
 
+from tests import test_lib as shared_test_lib
 from tests.parsers import test_lib
 
 
@@ -208,6 +211,93 @@ class FSEventsdParserTest(test_lib.ParserTestCase):
                 path_spec_resolver.Resolver.OpenFileEntry = original_open_file_entry
             else:
                 delattr(path_spec_resolver.Resolver, "OpenFileEntry")
+
+    def testParseFileObjectWithInvalidPageSizeAndAbort(self):
+        """Tests the ParseFileObject function with invalid page sizes and abort."""
+        parser = fseventsd.FseventsdParser()
+
+        record = b"dir/file\x00" + struct.pack("<QI", 1, 0x00000001)
+        page = b"1SLD\x00\x00\x00\x00" + struct.pack("<I", 12 + len(record)) + record
+        invalid_page = b"1SLD\x00\x00\x00\x00" + struct.pack("<I", 4)
+
+        test_cases = [
+            (
+                invalid_page + record,
+                0,
+                "Invalid page size: 4 in page header at offset: 0x00000000",
+            ),
+            (
+                page + invalid_page + record,
+                1,
+                f"Invalid page size: 4 in page header at offset: 0x{len(page):08x}",
+            ),
+        ]
+        for data, expected_number_of_event_data, expected_message in test_cases:
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+            file_object = self._CreateFileObject("fsevents", data)
+            parser.ParseFileObject(parser_mediator, file_object)
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, expected_number_of_event_data)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 1)
+
+            warning = storage_writer.GetAttributeContainerByIndex(
+                "extraction_warning", 0
+            )
+            self.assertEqual(warning.message, expected_message)
+
+        # Pages that only consist of a page header are supported.
+        empty_page = b"1SLD\x00\x00\x00\x00" + struct.pack("<I", 12)
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject("fsevents", empty_page * 2 + page)
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+        file_object = self._CreateFileObject("fsevents", page)
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
+    def testGetParentModificationTimeWithoutParentFileEntry(self):
+        """Tests _GetParentModificationTime with a parent that does not exist."""
+        parser = fseventsd.FseventsdParser()
+
+        with shared_test_lib.TempDirectory() as temporary_directory:
+            parent_path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS,
+                location=os.path.join(temporary_directory, "missing"),
+            )
+            file_entry = types.SimpleNamespace(
+                path_spec=types.SimpleNamespace(parent=parent_path_spec)
+            )
+
+            # pylint: disable=protected-access
+            modification_time = parser._GetParentModificationTime(file_entry)
+
+        self.assertIsNone(modification_time)
 
 
 if __name__ == "__main__":

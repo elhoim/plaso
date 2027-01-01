@@ -320,6 +320,96 @@ class JSONLParserTest(test_lib.ParserTestCase):
         finally:
             jsonl_parser.json.loads = original_loads
 
+    def testParseWithUnsupportedData(self):
+        """Tests the ParseFileObject function with unsupported data."""
+        parser = jsonl_parser.JSONLParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        test_cases = [
+            (b"\n\n", r"Not a JSON-L file\.$"),
+            (b"{}\n", "missing JSON"),
+        ]
+        for data, error_message in test_cases:
+            file_object = self._CreateFileObject("test.jsonl", data)
+            with self.assertRaisesRegex(errors.WrongParser, error_message):
+                parser.ParseFileObject(parser_mediator, file_object)
+
+    def testParseWithCodePageEncoding(self):
+        """Tests ParseFileObject with the code page of the mediator."""
+
+        class _TestJSONLParser(jsonl_parser.JSONLParser):
+            """JSON-L parser without an encoding."""
+
+            _ENCODING = None
+
+        parser = _TestJSONLParser()
+        parser._plugins_per_name = {}
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SetPreferredCodepage("cp1251")
+
+        # 0x98 is not defined in code page 1251.
+        file_object = self._CreateFileObject("test.jsonl", b'{"k": "\x98"}\n')
+        with self.assertRaisesRegex(errors.WrongParser, "encoding not supported"):
+            parser.ParseFileObject(parser_mediator, file_object)
+
+        # 0xff is defined in code page 1251 but is not valid UTF-8.
+        file_object = self._CreateFileObject("test.jsonl", b'{"k": "\xff"}\n')
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+    def testParseWithPluginProcessErrorAndAbort(self):
+        """Tests ParseFileObject with a plugin that fails to process and abort."""
+
+        class _TestPlugin:
+            """Plugin that fails to process a JSON-L file."""
+
+            NAME = "test"
+
+            def __init__(self):
+                """Initializes a plugin."""
+                self.number_of_calls = 0
+
+            def CheckRequiredFormat(self, unused_json_dict):
+                """Determines the format is supported."""
+                return True
+
+            def UpdateChainAndProcess(self, unused_parser_mediator, **unused_kwargs):
+                """Raises ValueError."""
+                self.number_of_calls += 1
+                raise ValueError("process failed")
+
+        plugin = _TestPlugin()
+        parser = jsonl_parser.JSONLParser()
+        parser._plugins_per_name = {"test": plugin}
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject("test.jsonl", b'{"key": 1}\n')
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(
+            warning.message,
+            "plugin: test unable to parse JSON-L file with error: process failed",
+        )
+
+        parser_mediator.SignalAbort()
+        file_object.seek(0)
+        parser.ParseFileObject(parser_mediator, file_object)
+        self.assertEqual(plugin.number_of_calls, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

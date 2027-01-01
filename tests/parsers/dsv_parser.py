@@ -395,6 +395,125 @@ class DSVParserTest(test_lib.ParserTestCase):
             )
             self.assertIsNone(result)
 
+    def testParseFileObjectWithEscapeCharacter(self):
+        """Tests the ParseFileObject function with an escape character."""
+
+        class _TestEscapeDSVParser(TestDSVParser):
+            """DSV parser with an escape character."""
+
+            ESCAPE_CHARACTER = "\\"
+
+        parser = _TestEscapeDSVParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject(
+            "escaped.csv", b"place,user,password\nbank,joe\\,smith,super\\,rich\n"
+        )
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        self.assertEqual(
+            parser.rows,
+            [{"place": "bank", "user": "joe,smith", "password": "super,rich"}],
+        )
+
+    def testMaximumLineLengthIsLimited(self):
+        """Tests that the maximum line length does not exceed the read buffer."""
+
+        class _TestLargeFieldDSVParser(TestDSVParser):
+            """DSV parser with a large field size limit."""
+
+            FIELD_SIZE_LIMIT = 16 * 1024 * 1024
+
+        expected_maximum_line_length = (16 * 1024 * 1024) - 1
+
+        parser = _TestLargeFieldDSVParser()
+        sample_data_size = parser._GetSampleDataSize()
+        self.assertEqual(parser._maximum_line_length, expected_maximum_line_length)
+        self.assertEqual(sample_data_size, parser._SAMPLE_DATA_SIZE)
+
+        parser = _TestLargeFieldDSVParser()
+        file_object = self._CreateFileObject("test.csv", b"header\nfirst\n")
+        line_reader = parser._CreateLineReader(file_object, encoding="utf-8")
+        self.assertEqual(parser._maximum_line_length, expected_maximum_line_length)
+        self.assertEqual(line_reader.readline(), "first\n")
+
+    def testParseFileObjectWithUnsupportedFile(self):
+        """Tests the ParseFileObject function with unsupported files."""
+
+        class _TestUnverifiedDSVParser(TestDSVParser):
+            """DSV parser that does not verify any row."""
+
+            def VerifyRow(self, parser_mediator, row):
+                """Determines the row is not supported."""
+                return False
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=self._GetTestFileEntry(["password.csv"])
+        )
+        data = b"place,user,password\nbank,joesmith,superrich\n"
+
+        parser = _TestUnverifiedDSVParser()
+        with self.assertRaisesRegex(errors.WrongParser, "Verification failed"):
+            parser.ParseFileObject(
+                parser_mediator, self._CreateFileObject("test.csv", data)
+            )
+        self.assertEqual(parser.rows, [])
+
+        parser = TestDSVParser()
+        with self.assertRaisesRegex(errors.WrongParser, "encoding does not match"):
+            parser.ParseFileObject(
+                parser_mediator,
+                self._CreateFileObject("test.csv", b"\xff\xfe" + data),
+            )
+        self.assertEqual(parser.rows, [])
+
+    def testParseFileObjectWithEmptyAndUnsupportedRows(self):
+        """Tests the ParseFileObject function with empty and unsupported rows."""
+        parser = TestDSVParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject(
+            "test.csv",
+            (
+                b"place,user,password\n"
+                b"bank,joesmith,superrich\n"
+                b",,\n"
+                b"shop,janesmith,secret\n"
+                b"mail\r,joesmith,superrich\n"
+                b"gym,joesmith,superrich\n"
+            ),
+        )
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        self.assertEqual([row["place"] for row in parser.rows], ["bank", "shop"])
+        self.assertEqual(parser.row_offsets, [20, 47])
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertTrue(warning.message.startswith("unable to parse line: 4 with"))
+
+    def testParseFileObjectWithAbort(self):
+        """Tests the ParseFileObject function when parsing is aborted."""
+        parser = TestDSVParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+
+        file_object = self._CreateFileObject(
+            "test.csv", b"place,user,password\nbank,a,b\nshop,c,d\n"
+        )
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        # Only the first row, which is used to check the format, is parsed.
+        self.assertEqual([row["place"] for row in parser.rows], ["bank"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -62,6 +62,29 @@ class _TestCustomDestinationsParser(custom_destinations.CustomDestinationsParser
 class CustomDestinationsParserTest(test_lib.ParserTestCase):
     """Tests for the .customDestinations-ms file parser."""
 
+    def _ParseData(self, parser, data):
+        """Parses custom destinations data.
+
+        Args:
+          parser (CustomDestinationsParser): custom destinations parser.
+          data (bytes): custom destinations data.
+
+        Returns:
+          FakeStorageWriter: storage writer.
+        """
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/test.customDestinations-ms", data)
+        file_entry = file_system_builder.file_system.GetFileEntryByPath(
+            "/test.customDestinations-ms"
+        )
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        parser.ParseFileObject(parser_mediator, file_entry.GetFileObject())
+
+        return storage_writer
+
     def testParse(self):
         """Tests the Parse function."""
         parser = custom_destinations.CustomDestinationsParser()
@@ -344,6 +367,80 @@ class CustomDestinationsParserTest(test_lib.ParserTestCase):
         self.assertEqual(result, 0)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+    def testParseFileObjectWithCorruptedSecondCategory(self):
+        """Tests ParseFileObject with a second category with an unsupported type."""
+        parser = custom_destinations.CustomDestinationsParser()
+
+        # File header with 2 categories, an empty category and a category type 5.
+        data = struct.pack("<III", 2, 2, 0) + struct.pack("<II", 2, 0)
+        data += b"\xab\xfb\xbf\xba" + struct.pack("<I", 5)
+        storage_writer = self._ParseData(parser, data)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertTrue(
+            warning.message.startswith(
+                "unable to parse category header at offset: 0x00000018"
+            )
+        )
+
+    def testParseFileObjectWithFooterInsteadOfEntry(self):
+        """Tests ParseFileObject with less entries than the category claims."""
+        parser = custom_destinations.CustomDestinationsParser()
+
+        # Category with 1 entry that directly contains the category footer.
+        data = struct.pack("<III", 2, 1, 0) + struct.pack("<II", 2, 1)
+        data += b"\xab\xfb\xbf\xba" + (b"\x00" * 12)
+        storage_writer = self._ParseData(parser, data)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+    def testParseFileObjectWithMissingFooterAfterEntry(self):
+        """Tests ParseFileObject with a missing footer after a LNK entry."""
+
+        class _TestLNKParser(custom_destinations.CustomDestinationsParser):
+            """Custom destinations parser that records the LNK files."""
+
+            def __init__(self):
+                """Initializes a parser."""
+                super().__init__()
+                self.lnk_files = []
+
+            def _ParseLNKFile(
+                self, parser_mediator, file_entry, file_offset, remaining_file_size
+            ):
+                """Records a LNK file."""
+                self.lnk_files.append((file_offset, remaining_file_size))
+                return remaining_file_size
+
+        parser = _TestLNKParser()
+
+        # pylint: disable=protected-access
+        data = struct.pack("<III", 2, 2, 0) + struct.pack("<II", 2, 1)
+        data += parser._LNK_GUID + (b"L" * 20)
+        storage_writer = self._ParseData(parser, data)
+
+        self.assertEqual(parser.lnk_files, [(36, 20)])
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertTrue(
+            warning.message.startswith(
+                "unable to parse category footer at offset: 0x00000038"
+            )
         )
 
 

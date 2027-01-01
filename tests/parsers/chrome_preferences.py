@@ -242,6 +242,43 @@ class ChromePreferencesParserTest(test_lib.ParserTestCase):
             storage_writer.GetNumberOfAttributeContainers("event_data"), before_count
         )
 
+    def testParseFileObjectWithUnsupportedContentSettings(self):
+        """Tests ParseFileObject with a permission that is not a dictionary."""
+        parser = chrome_preferences.ChromePreferencesParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer,
+            file_entry=types.SimpleNamespace(name="Preferences", path_spec=None),
+        )
+
+        preferences_data = json.dumps(
+            {
+                "browser": {},
+                "extensions": {"settings": {"extension": {}}},
+                "profile": {
+                    "content_settings": {
+                        "exceptions": {
+                            "geolocation": ["unsupported"],
+                            "notifications": {
+                                "https://example.com:443,*": {"last_used": 1600000000}
+                            },
+                        }
+                    }
+                },
+            }
+        ).encode("utf-8")
+
+        file_object = self._CreateFileObject("Preferences", preferences_data)
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertEqual(event_data.permission, "notifications")
+
 
 if __name__ == "__main__":
     unittest.main()

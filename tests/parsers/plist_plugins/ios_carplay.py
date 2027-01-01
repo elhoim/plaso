@@ -57,6 +57,22 @@ class IOSCarPlayPlistPluginTest(test_lib.PlistPluginTestCase):
             )
             self.assertIsNone(event_data.last_run_time)
 
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with values of unsupported types."""
+        plugin = ios_carplay.IOSCarPlayPlistPlugin()
+
+        for top_level in (
+            {"CARRecentAppHistory": ["unsupported"]},
+            {},
+        ):
+            storage_writer = self._ParsePlistWithPlugin(
+                plugin, "com.apple.CarPlayApp.plist", top_level
+            )
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,7 @@
 import codecs
 import io
 import struct
+import types
 import unittest
 
 from plaso.lib import errors
@@ -315,6 +316,185 @@ class MacKeychainParserTest(test_lib.ParserTestCase):
         """Tests the GetFormatSpecification function."""
         format_specification = macos_keychain.KeychainParser.GetFormatSpecification()
         self.assertIsNotNone(format_specification)
+
+    def testReadAttributeValueAtStartOfData(self):
+        """Tests the _ReadAttributeValue* functions with the first valid offset."""
+        parser = macos_keychain.KeychainParser()
+
+        # The offset is 1-based and relative to the start of the record.
+        blob_data = struct.pack(">I", 2) + b"ab"
+        value = parser._ReadAttributeValueBinaryData(blob_data, 0, 8, 9)
+        self.assertEqual(value, b"ab")
+
+        value = parser._ReadAttributeValueDateTime(b"20200102030405Z\x00", 0, 8, 9)
+        self.assertEqual(value, "20200102030405Z")
+
+        value = parser._ReadAttributeValueInteger(b"\x00\x00\x01\x02", 0, 8, 9)
+        self.assertEqual(value, 0x0102)
+
+        value = parser._ReadAttributeValueString(blob_data, 0, 8, 9)
+        self.assertEqual(value, "ab")
+
+    def testReadAttributeValueOffsetOutOfBounds(self):
+        """Tests the _ReadAttributeValue* functions with offsets out of bounds."""
+        parser = macos_keychain.KeychainParser()
+
+        read_functions_and_descriptions = [
+            (parser._ReadAttributeValueBinaryData, "Binary data"),
+            (parser._ReadAttributeValueDateTime, "Date time"),
+            (parser._ReadAttributeValueInteger, "Integer"),
+            (parser._ReadAttributeValueString, "String"),
+        ]
+        for read_function, description in read_functions_and_descriptions:
+            expected_message = f"{description:s} attribute value offset out of bounds"
+
+            # The offsets directly before and after the attribute values data.
+            for attribute_value_offset in (8, 13):
+                with self.assertRaisesRegex(errors.ParseError, expected_message):
+                    read_function(b"abcd", 0, 8, attribute_value_offset)
+
+    def testReadRecordsWithInvalidDataSize(self):
+        """Tests reading records with a record data size that is too small."""
+        parser = macos_keychain.KeychainParser()
+        record_data = struct.pack(">6I", 10, 1, 0, 0, 0, 0)
+
+        table = macos_keychain.KeychainDatabaseTable()
+        with self.assertRaisesRegex(errors.ParseError, "Invalid record data size: -14"):
+            parser._ReadRecord({1: table}, io.BytesIO(record_data), 0, 1)
+        self.assertEqual(table.records, [])
+
+        attribute_offsets = struct.pack(">6I", 0, 0, 0, 0, 0, 0)
+        with self.assertRaisesRegex(
+            errors.ParseError, "Invalid schema attributes data size: -38"
+        ):
+            parser._ReadRecordSchemaAttributes(
+                {}, io.BytesIO(record_data + attribute_offsets), 0
+            )
+
+    def testReadRecordSchemaAttributesWithoutName(self):
+        """Tests _ReadRecordSchemaAttributes without an attribute name value."""
+        parser = macos_keychain.KeychainParser()
+        schema_attributes_type = parser._RECORD_TYPE_CSSM_DL_DB_SCHEMA_ATTRIBUTES
+
+        # Record header and offsets of the relation identifier, attribute identifier
+        # and attribute data type values.
+        header_data = struct.pack(">6I", 60, 1, 0, 0, 0, 0)
+        offsets_data = struct.pack(">6I", 49, 53, 0, 0, 0, 57)
+
+        # The attribute identifier is used as the name, here "abcd".
+        values_data = struct.pack(">3I", 10, 0x61626364, 1)
+        tables = {
+            10: macos_keychain.KeychainDatabaseTable(),
+            schema_attributes_type: macos_keychain.KeychainDatabaseTable(),
+        }
+        parser._ReadRecordSchemaAttributes(
+            tables, io.BytesIO(header_data + offsets_data + values_data), 0
+        )
+        self.assertEqual(tables[10].columns[0].attribute_name, "abcd")
+
+        values_data = struct.pack(">3I", 10, 0xFFFFFFFF, 1)
+        with self.assertRaisesRegex(errors.ParseError, "attribute name as ASCII"):
+            parser._ReadRecordSchemaAttributes(
+                tables, io.BytesIO(header_data + offsets_data + values_data), 0
+            )
+        self.assertEqual(len(tables[10].columns), 1)
+
+    def testReadRecordSchemaInformationWithUnsupportedName(self):
+        """Tests _ReadRecordSchemaInformation with a name that is not ASCII."""
+        parser = macos_keychain.KeychainParser()
+
+        header_data = struct.pack(">6I", 48, 1, 0, 0, 0, 0)
+        offsets_data = struct.pack(">2I", 0x21, 0x25)
+        values_data = struct.pack(">2I", 10, 4) + b"\xff\xfe\xff\xfe"
+
+        tables = {}
+        with self.assertRaisesRegex(errors.ParseError, "relation name as ASCII"):
+            parser._ReadRecordSchemaInformation(
+                tables, io.BytesIO(header_data + offsets_data + values_data), 0
+            )
+        self.assertEqual(tables, {})
+
+    def testParseFileObjectWithInvalidTablesArray(self):
+        """Tests ParseFileObject with a tables array that cannot be read."""
+        parser = macos_keychain.KeychainParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # File header with a tables array offset beyond the end of the file.
+        header_data = b"kych" + struct.pack(">HHIII", 1, 0, 16, 1024, 0)
+        parser.ParseFileObject(parser_mediator, io.BytesIO(header_data))
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertTrue(
+            warning.message.startswith("Unable to parse keychain tables array")
+        )
+
+    def testParseFileObjectWithUnsupportedRecords(self):
+        """Tests ParseFileObject with unsupported password records and abort."""
+
+        class _TestKeychainParser(macos_keychain.KeychainParser):
+            """Keychain parser that returns password tables without keys."""
+
+            def _ReadFileHeader(self, file_object):
+                """Reads a file header."""
+                return types.SimpleNamespace(tables_array_offset=0)
+
+            def _ReadTablesArray(self, file_object, tables_array_offset):
+                """Reads the tables array."""
+                tables = {}
+                for record_type in (
+                    self._RECORD_TYPE_APPLICATION_PASSWORD,
+                    self._RECORD_TYPE_INTERNET_PASSWORD,
+                ):
+                    table = macos_keychain.KeychainDatabaseTable()
+                    table.records = [{}]
+                    tables[record_type] = table
+
+                return tables
+
+        parser = _TestKeychainParser()
+
+        for abort, expected_number_of_warnings in ((False, 2), (True, 0)):
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+            if abort:
+                parser_mediator.SignalAbort()
+
+            parser.ParseFileObject(parser_mediator, io.BytesIO(b""))
+
+            warning_messages = [
+                warning.message
+                for warning in storage_writer.GetAttributeContainers(
+                    "extraction_warning"
+                )
+            ]
+            self.assertEqual(len(warning_messages), expected_number_of_warnings)
+            if not abort:
+                self.assertIn("application password record", warning_messages[0])
+                self.assertIn("Internet password record", warning_messages[1])
+
+    def testParseInternetPasswordRecordWithoutProtocol(self):
+        """Tests _ParseInternetPasswordRecord without a protocol value."""
+        parser = macos_keychain.KeychainParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        record = {"_key_": b"ssgp1234", "srvr": b"example.com"}
+        parser._ParseInternetPasswordRecord(parser_mediator, record)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.protocol)
+        self.assertEqual(event_data.where, "example.com")
 
 
 if __name__ == "__main__":
