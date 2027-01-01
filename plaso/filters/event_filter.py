@@ -17,6 +17,39 @@ class EventObjectFilter:
         self._event_filter = None
         self._filter_expression = None
 
+    def CanMatch(self, data_type, serialized_data=None):
+        """Determines if events of specific event data can match the filter.
+
+        Args:
+          data_type (str): event data type.
+          serialized_data (Optional[bytes]): JSON serialized event data or None if
+              only the event data type should be checked.
+
+        Returns:
+          bool: False if no event of the event data matches the filter, True if
+              an event could match.
+        """
+        if not self._event_filter:
+            return True
+
+        return self._event_filter.CanMatch(data_type, serialized_data)
+
+    def CanMatchLabels(self, labels):
+        """Determines if events with specific event tag labels can match the filter.
+
+        Args:
+          labels (list[str]): labels of the event tag or None if the event has no
+              event tag.
+
+        Returns:
+          bool: False if no event with the labels matches the filter, True if an event
+              could match.
+        """
+        if not self._event_filter:
+            return True
+
+        return self._event_filter.CanMatchLabels(labels)
+
     def CompileFilter(self, filter_expression):
         """Compiles the filter expression.
 
@@ -33,6 +66,29 @@ class EventObjectFilter:
 
         self._event_filter = expression.Compile()
         self._filter_expression = filter_expression
+
+    def GetAlternatives(self):
+        """Retrieves the filters of which at least one matches if this filter matches.
+
+        Returns:
+          list[EventObjectFilter|Filter]: filters.
+        """
+        if not self._event_filter:
+            return [self]
+
+        return self._event_filter.GetAlternatives()
+
+    def GetTimestampDescriptions(self):
+        """Retrieves the timestamp descriptions of the events that can match.
+
+        Returns:
+          set[str]: descriptions of the meaning of the timestamp of the events that can
+              match the filter or None if the filter does not limit them.
+        """
+        if not self._event_filter:
+            return None
+
+        return self._event_filter.GetTimestampDescriptions()
 
     def GetTimestampRange(self):
         """Retrieves the range of the timestamps of the events that can match.
