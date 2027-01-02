@@ -78,5 +78,5 @@ class OpenSearchTimesketchOutputModule(shared_opensearch.SharedOpenSearchOutputM
 
 
 manager.OutputManager.RegisterOutput(
-    OpenSearchTimesketchOutputModule, disabled=shared_opensearch.opensearchpy is None
+    OpenSearchTimesketchOutputModule, disabled=not shared_opensearch.HAVE_OPENSEARCHPY
 )

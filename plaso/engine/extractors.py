@@ -12,8 +12,6 @@ from dfvfs.resolver import resolver as path_spec_resolver
 from plaso.engine import logger
 from plaso.lib import definitions
 from plaso.lib import errors
-from plaso.parsers import interface as parsers_interface
-from plaso.parsers import manager as parsers_manager
 
 
 class EventDataExtractor:
@@ -37,6 +35,8 @@ class EventDataExtractor:
               filters/parser_filter.py for details of the expression syntax.
         """
         super().__init__()
+        self._file_entry_parser_class = None
+        self._file_object_parser_class = None
         self._filestat_parser = None
         self._force_parser = force_parser
         self._format_scanner = None
@@ -102,6 +102,15 @@ class EventDataExtractor:
               denotes which parsers and plugins should be used. See
               filters/parser_filter.py for details of the expression syntax.
         """
+        # Import the parsers when they are used since the import is slow and
+        # image_export only uses the path specification extractor.
+        # pylint: disable=import-outside-toplevel
+        from plaso.parsers import interface as parsers_interface
+        from plaso.parsers import manager as parsers_manager
+
+        self._file_entry_parser_class = parsers_interface.FileEntryParser
+        self._file_object_parser_class = parsers_interface.FileObjectParser
+
         self._formats_with_signatures, non_sigscan_parser_names = (
             parsers_manager.ParsersManager.GetFormatsWithSignatures(
                 parser_filter_expression=parser_filter_expression
@@ -181,17 +190,16 @@ class EventDataExtractor:
           TypeError: if parser object is not a supported parser type.
         """
         if not isinstance(
-            parser,
-            (parsers_interface.FileEntryParser, parsers_interface.FileObjectParser),
+            parser, (self._file_entry_parser_class, self._file_object_parser_class)
         ):
             raise TypeError("Unsupported parser object type.")
 
         parser_mediator.ClearParserChain()
 
         try:
-            if isinstance(parser, parsers_interface.FileEntryParser):
+            if isinstance(parser, self._file_entry_parser_class):
                 parser.Parse(parser_mediator)
-            elif isinstance(parser, parsers_interface.FileObjectParser):
+            elif isinstance(parser, self._file_object_parser_class):
                 parser.Parse(parser_mediator, file_object)
             result = self._PARSE_RESULT_SUCCESS
 

@@ -300,7 +300,7 @@ class PstealToolTest(test_lib.CLIToolTestCase):
         Raises:
           SkipTest: if opensearch-py is missing.
         """
-        if shared_opensearch.opensearchpy is None:
+        if not shared_opensearch.HAVE_OPENSEARCHPY:
             raise unittest.SkipTest("missing opensearch-py")
 
         test_artifacts_path = self._GetTestFilePath(["artifacts"])

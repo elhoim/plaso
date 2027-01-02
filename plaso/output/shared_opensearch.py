@@ -1,5 +1,6 @@
 """Shared functionality for OpenSearch output modules."""
 
+import importlib.util
 import logging
 import math
 import os
@@ -11,18 +12,16 @@ from dfdatetime import posix_time as dfdatetime_posix_time
 
 from dfvfs.serializer import json_serializer
 
-try:
-    import opensearchpy
-except ImportError:
-    opensearchpy = None
-
 from plaso.lib import errors
 from plaso.output import formatting_helper
 from plaso.output import interface
 from plaso.output import logger
 
+# Note that opensearchpy is imported when it is used since the import is slow.
+HAVE_OPENSEARCHPY = importlib.util.find_spec("opensearchpy") is not None
+
 # Configure the OpenSearch logger.
-if opensearchpy:
+if HAVE_OPENSEARCHPY:
     opensearch_logger = logging.getLogger("opensearchpy.trace")
     opensearch_logger.setLevel(logging.WARNING)
 
@@ -205,7 +204,7 @@ class SharedOpenSearchFieldFormattingHelper(formatting_helper.FieldFormattingHel
 class SharedOpenSearchOutputModule(interface.OutputModule):
     """Shared functionality for an OpenSearch output module."""
 
-    # pylint: disable=abstract-method
+    # pylint: disable=abstract-method,import-outside-toplevel
 
     NAME = "opensearch_shared"
 
@@ -255,6 +254,8 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
           RuntimeError: if the OpenSearch version is not supported or the server
               cannot be reached.
         """
+        import opensearchpy
+
         opensearch_host = {"host": self._host, "port": self._port}
 
         if self._url_prefix:
@@ -285,6 +286,8 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
         Raises:
           RuntimeError: if the OpenSearch index cannot be created.
         """
+        import opensearchpy
+
         try:
             try:
                 # Try opensearch-py >= 2.5.0 calling convention.
@@ -310,6 +313,8 @@ class SharedOpenSearchOutputModule(interface.OutputModule):
             return
 
         inserted = False
+        import opensearchpy
+
         try:
             # pylint: disable=unexpected-keyword-arg
             bulk_arguments = {

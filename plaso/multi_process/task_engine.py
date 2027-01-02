@@ -9,14 +9,6 @@ from plaso.lib import definitions
 from plaso.multi_process import engine
 from plaso.storage import factory as storage_factory
 
-try:
-    # pylint: disable=ungrouped-imports
-    import redis
-    from plaso.storage.redis import redis_store
-except ModuleNotFoundError:
-    redis = None
-    redis_store = None
-
 
 class TaskMultiProcessEngine(engine.MultiProcessEngine):
     """Task-based multi-process engine base.
@@ -25,7 +17,7 @@ class TaskMultiProcessEngine(engine.MultiProcessEngine):
     * manage task storage used to store task results.
     """
 
-    # pylint: disable=abstract-method
+    # pylint: disable=abstract-method,import-outside-toplevel
 
     def __init__(self):
         """Initializes a task-based multi-process engine."""
@@ -174,6 +166,8 @@ class TaskMultiProcessEngine(engine.MultiProcessEngine):
           OSError: if the temporary path for the task storage does not exist.
         """
         if task_storage_format == definitions.STORAGE_FORMAT_REDIS:
+            import redis
+
             redis_hash_name = self._GetProcessedRedisHashName(session_identifier)
 
             try:
@@ -330,7 +324,11 @@ class TaskMultiProcessEngine(engine.MultiProcessEngine):
         Raises:
           OSError: if the temporary path for the SQLite task storage already exists.
         """
-        if task_storage_format == definitions.STORAGE_FORMAT_REDIS and redis_store:
+        if task_storage_format == definitions.STORAGE_FORMAT_REDIS:
+            # Import redis when it is used since the import is slow.
+            import redis
+            from plaso.storage.redis import redis_store
+
             url = redis_store.RedisAttributeContainerStore.DEFAULT_REDIS_URL
             self._redis_client = redis.from_url(url=url, socket_timeout=60)
             try:

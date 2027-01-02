@@ -3,8 +3,11 @@
 
 import contextlib
 import os
+import sys
 import types
 import unittest
+
+from unittest import mock
 
 from plaso.containers import sessions
 from plaso.containers import tasks
@@ -327,10 +330,12 @@ class TaskMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             )
         )
 
-        with (
-            _PatchAttribute(task_engine, "redis", fake_redis_module),
-            _PatchAttribute(task_engine, "redis_store", fake_redis_store),
-        ):
+        # Note that the task engine imports these modules when they are used.
+        fake_modules = {
+            "plaso.storage.redis": types.SimpleNamespace(redis_store=fake_redis_store),
+            "redis": fake_redis_module,
+        }
+        with mock.patch.dict(sys.modules, fake_modules):
             # Start Redis task storage.
             test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_REDIS)
             self.assertIs(test_engine._redis_client, fake_redis_client)
