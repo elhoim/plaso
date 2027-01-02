@@ -353,8 +353,15 @@ class PowerShellTranscriptLogTextPluginTest(test_lib.TextPluginTestCase):
 
     def testParseHeaderWithGrammarError(self):
         """Tests the _ParseHeader function with a grammar that fails."""
-        plugin = powershell_transcript.PowerShellTranscriptLogTextPlugin()
-        plugin._HEADER_GRAMMAR = test_lib.TestFailingGrammar()
+
+        class _TestPowerShellTranscriptLogTextPlugin(
+            powershell_transcript.PowerShellTranscriptLogTextPlugin
+        ):
+            """Text log file plugin with a grammar that fails."""
+
+            _HEADER_GRAMMAR = test_lib.TestFailingGrammar()
+
+        plugin = _TestPowerShellTranscriptLogTextPlugin()
         text_reader = text_parser.EncodedTextReader(io.BytesIO(b"text\n"))
         text_reader.ReadLines()
 
@@ -365,13 +372,20 @@ class PowerShellTranscriptLogTextPluginTest(test_lib.TextPluginTestCase):
 
     def testProcessWithMaximumCommandHistorySize(self):
         """Tests the Process function with a command history that is truncated."""
+
+        class _TestPowerShellTranscriptLogTextPlugin(
+            powershell_transcript.PowerShellTranscriptLogTextPlugin
+        ):
+            """Text log file plugin with a small maximum command history size."""
+
+            _MAXIMUM_COMMAND_HISTORY_SIZE = 5
+
         footer = "**********************\nWindows PowerShell transcript end\n"
         for commands, expected_commands in (
             ("abc\ndefg\nhij\n", "abc; de"),
             ("abcde\nf\ng\n", "abcde"),
         ):
-            plugin = powershell_transcript.PowerShellTranscriptLogTextPlugin()
-            plugin._MAXIMUM_COMMAND_HISTORY_SIZE = 5
+            plugin = _TestPowerShellTranscriptLogTextPlugin()
 
             storage_writer = self._ParseTextWithPlugin(
                 plugin, self._CreateTranscript(body=commands + footer)

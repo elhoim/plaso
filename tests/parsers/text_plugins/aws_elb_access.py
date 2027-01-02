@@ -132,7 +132,7 @@ class AWSELBTextPluginTest(test_lib.TextPluginTestCase):
             plugin = aws_elb_access.AWSELBTextPlugin()
             text = line_template.format(response_date, request_date)
 
-            result = self._CheckRequiredFormat(plugin, text)
+            result = self._CheckPluginRequiredFormat(plugin, text)
 
             self.assertEqual(result, expected_result)
 

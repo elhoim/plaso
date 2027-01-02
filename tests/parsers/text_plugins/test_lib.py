@@ -44,10 +44,10 @@ class TextPluginTestCase(test_lib.ParserTestCase):
           valid_text (str): text that has the required format.
           invalid_text (str): text that does not have the required format.
         """
-        self.assertTrue(self._CheckRequiredFormat(plugin_class(), valid_text))
-        self.assertFalse(self._CheckRequiredFormat(plugin_class(), invalid_text))
+        self.assertTrue(self._CheckPluginRequiredFormat(plugin_class(), valid_text))
+        self.assertFalse(self._CheckPluginRequiredFormat(plugin_class(), invalid_text))
 
-    def _CheckRequiredFormat(self, plugin, text):
+    def _CheckPluginRequiredFormat(self, plugin, text):
         """Checks if text has the required format of a text log plugin.
 
         Args:

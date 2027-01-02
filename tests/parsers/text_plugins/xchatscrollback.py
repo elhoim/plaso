@@ -69,8 +69,15 @@ class XChatScrollbackLogTextPluginTest(test_lib.TextPluginTestCase):
 
     def testParseRawTextWithGrammarError(self):
         """Tests the _ParseRawText function with a grammar that fails."""
-        plugin = xchatscrollback.XChatScrollbackLogTextPlugin()
-        plugin._MESSAGE = test_lib.TestFailingGrammar()
+
+        class _TestXChatScrollbackLogTextPlugin(
+            xchatscrollback.XChatScrollbackLogTextPlugin
+        ):
+            """Text log file plugin with a grammar that fails."""
+
+            _MESSAGE = test_lib.TestFailingGrammar()
+
+        plugin = _TestXChatScrollbackLogTextPlugin()
 
         with self.assertRaisesRegex(errors.ParseError, "Unable to parse raw text"):
             plugin._ParseRawText("text")

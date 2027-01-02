@@ -222,7 +222,7 @@ class TeamViewerConnectionsOutgoingLogTextPluginTest(test_lib.TextPluginTestCase
             teamviewer.TeamViewerConnectionsOutgoingLogTextPlugin(),
             teamviewer.TeamViewerConnectionsIncomingLogTextPlugin(),
         ):
-            self.assertFalse(self._CheckRequiredFormat(plugin, "bogus\n"))
+            self.assertFalse(self._CheckPluginRequiredFormat(plugin, "bogus\n"))
 
 
 if __name__ == "__main__":

@@ -131,8 +131,13 @@ class WinFirewallLogTextPluginTest(test_lib.TextPluginTestCase):
 
     def testParseHeaderAndTimeElementsWithErrors(self):
         """Tests the _ParseHeader and _ParseTimeElements functions with errors."""
-        plugin = winfirewall.WinFirewallLogTextPlugin()
-        plugin._HEADER_GRAMMAR = test_lib.TestFailingGrammar()
+
+        class _TestWinFirewallLogTextPlugin(winfirewall.WinFirewallLogTextPlugin):
+            """Text log file plugin with a grammar that fails."""
+
+            _HEADER_GRAMMAR = test_lib.TestFailingGrammar()
+
+        plugin = _TestWinFirewallLogTextPlugin()
         text_reader = text_parser.EncodedTextReader(io.BytesIO(b"text\n"))
         text_reader.ReadLines()
 

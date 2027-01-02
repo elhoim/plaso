@@ -217,10 +217,10 @@ class AtlassianBitbucketTextPluginTest(test_lib.TextPluginTestCase):
             "com.atlassian.bitbucket.internal.boot.log.BuildInfoLogger Starting\n"
         )
         plugin = atlassian_bitbucket.AtlassianBitbucketTextPlugin()
-        self.assertTrue(self._CheckRequiredFormat(plugin, f"{line:s}\n{line:s}"))
+        self.assertTrue(self._CheckPluginRequiredFormat(plugin, f"{line:s}\n{line:s}"))
 
         plugin = atlassian_bitbucket.AtlassianBitbucketTextPlugin()
-        self.assertFalse(self._CheckRequiredFormat(plugin, line))
+        self.assertFalse(self._CheckPluginRequiredFormat(plugin, line))
 
 
 if __name__ == "__main__":

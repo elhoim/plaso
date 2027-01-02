@@ -155,8 +155,13 @@ class SetupAPILogTextPluginTest(test_lib.TextPluginTestCase):
 
     def testParseHeaderWithGrammarError(self):
         """Tests the _ParseHeader function with a grammar that fails."""
-        plugin = setupapi.SetupAPILogTextPlugin()
-        plugin._HEADER_GRAMMAR = test_lib.TestFailingGrammar()
+
+        class _TestSetupAPILogTextPlugin(setupapi.SetupAPILogTextPlugin):
+            """Text log file plugin with a grammar that fails."""
+
+            _HEADER_GRAMMAR = test_lib.TestFailingGrammar()
+
+        plugin = _TestSetupAPILogTextPlugin()
         text_reader = text_parser.EncodedTextReader(io.BytesIO(b"text\n"))
         text_reader.ReadLines()
 

@@ -4731,7 +4731,15 @@ class UnifiedLoggingDamagedDataTest(shared_test_lib.BaseTestCase):
 
     def testBuildCatalogProcessInformationEntriesWithInvalidIndex(self):
         """Tests building the catalog lookup table with invalid UUID indexes."""
-        test_file = unified_logging.TraceV3File()
+
+        class _TestTraceV3File(unified_logging.TraceV3File):
+            """Tracev3 file without catalog sub system strings."""
+
+            def _GetCatalogSubSystemStringMap(self, catalog):
+                """Returns an empty map."""
+                return {}
+
+        test_file = _TestTraceV3File()
 
         for main_uuid_index, dsc_uuid_index, expected_message in (
             (0, -1, "Invalid main UUID index: 0"),
@@ -4745,7 +4753,6 @@ class UnifiedLoggingDamagedDataTest(shared_test_lib.BaseTestCase):
                 sub_system_strings=[],
                 uuids=[],
             )
-            test_file._GetCatalogSubSystemStringMap = lambda unused_catalog: {}
 
             with self.assertRaisesRegex(errors.ParseError, expected_message):
                 test_file._BuildCatalogProcessInformationEntries(catalog)

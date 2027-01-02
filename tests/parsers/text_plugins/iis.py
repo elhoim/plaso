@@ -696,9 +696,19 @@ class WinIISTextPluginTest(test_lib.TextPluginTestCase):
 
     def testReadRawLinesWithOversizedLines(self):
         """Tests the _ReadRawLines function with lines across read buffers."""
-        plugin = iis.WinIISTextPlugin()
-        plugin._MAXIMUM_LINE_SIZE = 6
-        plugin._READ_BUFFER_SIZE = 4
+
+        class _TestWinIISTextPlugin(iis.WinIISTextPlugin):
+            """IIS text log file plugin with small maximum line and buffer sizes."""
+
+            _MAXIMUM_LINE_SIZE = 6
+            _READ_BUFFER_SIZE = 4
+
+        class _TestLargeBufferWinIISTextPlugin(_TestWinIISTextPlugin):
+            """IIS text log file plugin with a buffer larger than the maximum line."""
+
+            _READ_BUFFER_SIZE = 16
+
+        plugin = _TestWinIISTextPlugin()
 
         for data, expected_lines in (
             (b"ab\r\ncd", [(0, b"ab"), (4, b"cd")]),
@@ -709,7 +719,7 @@ class WinIISTextPluginTest(test_lib.TextPluginTestCase):
 
             self.assertEqual(lines, expected_lines)
 
-        plugin._READ_BUFFER_SIZE = 16
+        plugin = _TestLargeBufferWinIISTextPlugin()
         lines = list(plugin._ReadRawLines(io.BytesIO(b"01234567\nab\n")))
 
         self.assertEqual(lines, [(0, None), (9, b"ab")])
@@ -720,8 +730,10 @@ class WinIISTextPluginTest(test_lib.TextPluginTestCase):
         header = "#Software: Microsoft Internet Information Services 7.5\n"
 
         # A byte-order mark that was decoded as 3 separate characters.
-        self.assertTrue(self._CheckRequiredFormat(plugin, f"\xef\xbb\xbf{header:s}"))
-        self.assertFalse(self._CheckRequiredFormat(plugin, "\xef\xbb\xbfbogus\n"))
+        self.assertTrue(
+            self._CheckPluginRequiredFormat(plugin, f"\xef\xbb\xbf{header:s}")
+        )
+        self.assertFalse(self._CheckPluginRequiredFormat(plugin, "\xef\xbb\xbfbogus\n"))
 
     def testParseRecord(self):
         """Tests that the _ParseRecord function produces no event data."""

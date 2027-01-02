@@ -600,12 +600,12 @@ class SELinuxTextPluginTest(test_lib.TextPluginTestCase):
         text = "type=LOGIN msg=audit(1337845201.174:94983): pid=25443 uid=0\n"
 
         plugin = selinux.SELinuxTextPlugin()
-        self.assertTrue(self._CheckRequiredFormat(plugin, text))
+        self.assertTrue(self._CheckPluginRequiredFormat(plugin, text))
         with self.assertRaises(errors.ParseError):
             plugin._ParseTimeElements(None)
 
         plugin = _TestSELinuxTextPlugin()
-        self.assertFalse(self._CheckRequiredFormat(plugin, text))
+        self.assertFalse(self._CheckPluginRequiredFormat(plugin, text))
 
 
 if __name__ == "__main__":
