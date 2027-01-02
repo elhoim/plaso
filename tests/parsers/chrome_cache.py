@@ -40,6 +40,27 @@ def _PatchAttribute(target, attribute_name, value):
             delattr(target, attribute_name)
 
 
+class ChromeCacheIndexFileParserTest(test_lib.ParserTestCase):
+    """Tests for the Chrome Cache index file parser."""
+
+    # pylint: disable=protected-access
+
+    def testParseIndexTable(self):
+        """Tests the _ParseIndexTable function."""
+        parser = chrome_cache.ChromeCacheIndexFileParser()
+
+        # The last 2 bytes are an incomplete cache address.
+        file_object = self._CreateFileObject(
+            "index",
+            b"\x00\x00\x00\x00\x01\x00\x01\xa0\x00\x00\x00\x00"
+            b"\x02\x00\x01\xa0\x03\x00\x01\xa0\x04\x00",
+        )
+        parser._ParseIndexTable(file_object)
+
+        cache_addresses = [cache_address.value for cache_address in parser.index_table]
+        self.assertEqual(cache_addresses, [0xA0010001, 0xA0010002, 0xA0010003])
+
+
 class ChromeCacheParserTest(test_lib.ParserTestCase):
     """Tests for the Chrome Cache files parser."""
 
@@ -128,19 +149,6 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
             index_parser.ParseFileObject(
                 parser_mediator, self._CreateFileObject("index", bad_index_version)
             )
-
-        # Error while mapping cache address in _ParseIndexTable.
-        def _RaiseParseError(*unused_args, **unused_kwargs):
-            raise errors.ParseError("bad address")
-
-        with _PatchAttribute(
-            index_parser, "_ReadStructureFromByteStream", _RaiseParseError
-        ):
-            with self.assertRaises(errors.ParseError):
-                # pylint: disable=protected-access
-                index_parser._ParseIndexTable(
-                    self._CreateFileObject("index", b"\x01\x00\x00\x00")
-                )
 
         data_parser = chrome_cache.ChromeCacheDataBlockFileParser()
 
