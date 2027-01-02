@@ -516,11 +516,6 @@ class TaskManager:
             if self._HasTasksPendingMerge():
                 return True
 
-            # There are no tasks processing or pending merge, but there may
-            # still be some waiting to be retried, so we check that.
-            if self._HasTasksPendingRetry():
-                return True
-
             # It is possible that a worker has processed a task and the foreman has
             # not been informed about it, since there is no feedback from the worker
             # when it pops a task from the queue.
@@ -540,11 +535,29 @@ class TaskManager:
             if self._tasks_queued:
                 return True
 
+            # There are no tasks queued, processing or pending merge, but there may
+            # still be some waiting to be retried, including the queued tasks that
+            # were abandoned above.
+            if self._HasTasksPendingRetry():
+                return True
+
             if self._tasks_merging:
                 return True
 
         # There are no tasks pending any work.
         return False
+
+    def IsAbandonedTask(self, task):
+        """Determines if a task was abandoned.
+
+        Args:
+          task (Task): task.
+
+        Returns:
+          bool: True if the task was abandoned.
+        """
+        with self._lock:
+            return task.identifier in self._tasks_abandoned
 
     def RemoveTask(self, task):
         """Removes an abandoned task.

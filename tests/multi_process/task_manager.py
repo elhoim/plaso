@@ -826,21 +826,40 @@ class TaskManagerTest(shared_test_lib.BaseTestCase):
 
         self.assertEqual(len(manager._tasks_queued), 1)
 
-        manager._latest_task_processing_time -= inactive_time
-
-        # Processing stops when the foreman never gets an update from a worker.
-        number_of_iterations = 0
-        while result and number_of_iterations < 10:
-            number_of_iterations += 1
-            manager.CreateRetryTask()
+        # The queued retry task is abandoned and retried as well. Processing stops when
+        # the foreman never gets an update from a worker.
+        number_of_retries = 1
+        while result and number_of_retries < 10:
+            manager._latest_task_processing_time -= inactive_time
             result = manager.HasPendingTasks()
 
+            next_retry_task = manager.CreateRetryTask()
+            self.assertEqual(result, next_retry_task is not None)
+
+            if next_retry_task:
+                retry_task = next_retry_task
+                number_of_retries += 1
+
         self.assertFalse(result)
-        self.assertEqual(number_of_iterations, 1)
-        self.assertEqual(manager._total_number_of_tasks, 2)
+        self.assertEqual(number_of_retries, manager._MAXIMUM_NUMBER_OF_RETRIES)
+        self.assertEqual(manager._total_number_of_tasks, number_of_retries + 1)
 
         result = manager.GetFailedTasks()
         self.assertEqual(result, [retry_task])
+
+    def testIsAbandonedTask(self):
+        """Tests the IsAbandonedTask function."""
+        manager = task_manager.TaskManager()
+
+        task = manager.CreateTask(self._TEST_SESSION_IDENTIFIER)
+        self.assertFalse(manager.IsAbandonedTask(task))
+
+        manager._AbandonQueuedTasks()
+        self.assertTrue(manager.IsAbandonedTask(task))
+
+        retry_task = manager.CreateRetryTask()
+        self.assertTrue(manager.IsAbandonedTask(task))
+        self.assertFalse(manager.IsAbandonedTask(retry_task))
 
     def testRemoveTask(self):
         """Tests the RemoveTask function."""

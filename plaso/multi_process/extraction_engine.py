@@ -1051,6 +1051,14 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
                 has_pending_tasks = self._task_manager.HasPendingTasks()
 
+                # A task that could not be scheduled can be abandoned in the meantime,
+                # in which case continue with a retry task or the next event source.
+                if task and self._task_manager.IsAbandonedTask(task):
+                    task = None
+
+                    if not event_source:
+                        event_source = event_source_heap.PopEventSource()
+
                 # Back off when there is no work to prevent the task scheduler loop
                 # from busy waiting for workers to finish their tasks.
                 if has_activity:
