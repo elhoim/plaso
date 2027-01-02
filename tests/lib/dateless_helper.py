@@ -200,6 +200,44 @@ class DateLessLogFormatHelperTest(shared_test_lib.BaseTestCase):
         date_less_log_helper = test_helper.GetDateLessLogHelper()
         self.assertIsNotNone(date_less_log_helper)
 
+    def testGetDatesFromFileEntryWithUnsetDates(self):
+        """Tests _GetDatesFromFileEntry skips unset and zero gzip dates."""
+
+        class _DateTime:
+            """Date and time value with a fixed date."""
+
+            timestamp = 0
+
+            def __init__(self, date):
+                """Initializes a date and time value.
+
+                Args:
+                  date (tuple[int, int, int]): year, month and day of month.
+                """
+                self._date = date
+
+            def GetDate(self):
+                """Retrieves the date.
+
+                Returns:
+                  tuple[int, int, int]: year, month and day of month.
+                """
+                return self._date
+
+        class _FileEntry:
+            """File entry of a gzip file."""
+
+            type_indicator = dfvfs_definitions.TYPE_INDICATOR_GZIP
+            change_time = _DateTime((None, None, None))
+            creation_time = _DateTime((2012, 7, 28))
+            modification_time = _DateTime((1970, 1, 1))
+
+        test_helper = dateless_helper.DateLessLogFormatHelper()
+
+        dates = test_helper._GetDatesFromFileEntry(_FileEntry())
+
+        self.assertEqual(dates, set([(2012, 7, 28)]))
+
 
 if __name__ == "__main__":
     unittest.main()

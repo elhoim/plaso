@@ -271,6 +271,21 @@ class ArtifactsTrieTest(unittest.TestCase):
         self.assertNotIn("etc_exact", matches)
         self.assertIn("etc_dir", matches)
 
+    def testGetMatchingArtifactsUnknownSeparator(self):
+        """Tests GetMatchingArtifacts with a separator that was not added."""
+        self.trie.AddPath("artifact1", "/path/to/file.txt", "/")
+
+        matches = self.trie.GetMatchingArtifacts("\\path\\to\\file.txt", "\\")
+
+        self.assertEqual(matches, [])
+
+    def testMatchesGlobPatternRecursive(self):
+        """Tests _MatchesGlobPattern with recursive glob patterns."""
+        # pylint: disable=protected-access
+        self.assertTrue(self.trie._MatchesGlobPattern("/a/**", "/a/b/c", "/"))
+        self.assertTrue(self.trie._MatchesGlobPattern("/**/**/c", "/a/b/c", "/"))
+        self.assertFalse(self.trie._MatchesGlobPattern("/**/**/x", "/a/b/c", "/"))
+
 
 if __name__ == "__main__":
     unittest.main()

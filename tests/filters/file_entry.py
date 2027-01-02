@@ -6,6 +6,7 @@ import unittest
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.path import fake_path_spec
 from dfvfs.resolver import resolver as path_spec_resolver
 
 from plaso.engine import artifacts_trie
@@ -14,6 +15,54 @@ from plaso.lib import specification
 
 from tests import test_lib as shared_test_lib
 from tests.cli import test_lib as cli_test_lib
+
+
+class _TestFailingFileObject:
+    """File-like object that cannot be read."""
+
+    def __getattr__(self, name):
+        """Retrieves a replacement for any file-like object function.
+
+        Args:
+          name (str): name of the function.
+
+        Returns:
+          function: function that raises OSError.
+        """
+
+        def _Fail(*unused_args, **unused_kwargs):
+            raise OSError("read failed")
+
+        return _Fail
+
+
+class _TestFileEntry:
+    """File entry with a configurable file-like object."""
+
+    def __init__(self, file_object):
+        """Initializes a file entry.
+
+        Args:
+          file_object (object): file-like object or None if not available.
+        """
+        self._file_object = file_object
+        self.path_spec = fake_path_spec.FakePathSpec(location="/unreadable")
+
+    def IsFile(self):
+        """Determines if the file entry is a file.
+
+        Returns:
+          bool: True to indicate the file entry is a file.
+        """
+        return True
+
+    def GetFileObject(self):
+        """Retrieves the file-like object.
+
+        Returns:
+          object: file-like object or None if not available.
+        """
+        return self._file_object
 
 
 class DateTimeFileEntryFilterTest(shared_test_lib.BaseTestCase):
@@ -391,6 +440,25 @@ class SignaturesFileEntryFilterTest(shared_test_lib.BaseTestCase):
         # Compare the output as list of lines which makes it easier to spot
         # differences.
         self.assertEqual(output.split(b"\n"), expected_output)
+
+    def testMatchesWithUnreadableFileEntry(self):
+        """Tests Matches with a file entry that cannot be read or scanned."""
+        specification_store = specification.FormatSpecificationStore()
+        format_specification = specification.FormatSpecification("regf")
+        format_specification.AddNewSignature(b"regf", offset=0)
+        specification_store.AddSpecification(format_specification)
+
+        test_filter = file_entry_filters.SignaturesFileEntryFilter(
+            specification_store, ["regf"]
+        )
+
+        self.assertFalse(test_filter.Matches(_TestFileEntry(None)))
+
+        file_entry = _TestFileEntry(_TestFailingFileObject())
+        with self.assertLogs("filters", level="ERROR") as log_context:
+            self.assertFalse(test_filter.Matches(file_entry))
+
+        self.assertIn("unable to scan file: /unreadable", log_context.output[0])
 
 
 class FileEntryFilterCollectionTest(shared_test_lib.BaseTestCase):

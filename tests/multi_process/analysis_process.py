@@ -492,6 +492,31 @@ class AnalysisProcessTest(test_lib.MultiProcessingTestCase):
             self.assertEqual(test_process._status, definitions.STATUS_INDICATOR_ABORTED)
             self.assertEqual(fake_queue.close_calls, [True])
 
+    def testMainWithQueueThatWasNotOpened(self):
+        """Tests _Main when closing the event queue raises RuntimeError."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            os.mkdir(os.path.join(temp_directory, "processed"))
+
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+
+            fake_queue = TestEventQueue(
+                items=[plaso_queue.QueueAbort()], close_error=RuntimeError()
+            )
+            test_process = analysis_process.AnalysisProcess(
+                fake_queue, TestAnalysisPlugin(), configuration, [], name="TestAnalysis"
+            )
+            test_process._pid = os.getpid()
+            setattr(test_process, "_FOREMAN_STATUS_WAIT", 0.001)
+
+            with self.assertLogs("multi_process", level="DEBUG") as log_context:
+                test_process._Main()
+
+        self.assertIn(
+            "Queue for TestAnalysis was not opened.", "\n".join(log_context.output)
+        )
+        self.assertEqual(fake_queue.close_calls, [False])
+
 
 if __name__ == "__main__":
     unittest.main()

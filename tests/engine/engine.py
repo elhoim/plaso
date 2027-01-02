@@ -474,6 +474,72 @@ class BaseEngineTest(shared_test_lib.BaseTestCase):
                     getattr(dfvfs_definitions, expected_name), expected_value
                 )
 
+    def testBuildCollectionFiltersWithRegistryArtifacts(self):
+        """Tests BuildCollectionFilters with Windows Registry artifacts."""
+        test_artifacts_path = shared_test_lib.GetTestFilePath(["artifacts"])
+        self._SkipIfPathNotExists(test_artifacts_path)
+
+        test_engine = TestEngine()
+        test_engine.BuildArtifactsRegistry(test_artifacts_path, None)
+
+        environment_variables = [
+            containers_artifacts.EnvironmentVariableArtifact(
+                case_sensitive=False, name="SystemRoot", value="C:\\Windows"
+            )
+        ]
+        test_engine.BuildCollectionFilters(
+            environment_variables,
+            [],
+            artifact_filter_names=["TestRegistryKey"],
+            enable_artifacts_map=True,
+        )
+
+        # The Windows Registry files are collected to process the Registry keys.
+        self.assertTrue(test_engine.GetCollectionIncludedFindSpecs())
+        self.assertIn("TestRegistryKey", test_engine._artifacts_trie.artifacts_paths)
+
+    def testBuildCollectionFiltersWithUnsupportedFilterFile(self):
+        """Tests BuildCollectionFilters with unsupported filter files."""
+        test_engine = TestEngine()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            path = os.path.join(temp_directory, "filter.yaml")
+
+            for file_data, expected_message in (
+                ("type: bogus\npaths:\n- /test\n", "with error:"),
+                (
+                    "type: include\npaths:\n- relative\n",
+                    "No valid file system find specifications",
+                ),
+            ):
+                with open(path, "w", encoding="utf-8") as file_object:
+                    file_object.write(file_data)
+
+                with self.assertRaisesRegex(errors.InvalidFilter, expected_message):
+                    test_engine.BuildCollectionFilters([], [], filter_file_path=path)
+
+                self.assertIsNone(test_engine._included_file_system_find_specs)
+
+    def testPreprocessSourceWithoutFileSystem(self):
+        """Tests PreprocessSource with a source without a file system."""
+        test_engine = engine.BaseEngine()
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        try:
+            with self.assertLogs("engine", level="ERROR") as log_context:
+                system_configurations = test_engine.PreprocessSource(
+                    [None], storage_writer
+                )
+
+        finally:
+            storage_writer.Close()
+
+        self.assertEqual(system_configurations, [])
+        self.assertIn(
+            "Missing source file system path specification", log_context.output[0]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

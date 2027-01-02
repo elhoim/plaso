@@ -1848,6 +1848,54 @@ Storage files are different.
         self.assertEqual(reader2.close_count, 1)
         self.assertEqual(len(log_context.output), 2)
 
+    def testGenerateReportAndPrintStorageInformationWithFailingClose(self):
+        """Tests that a failing close does not hide the original error."""
+        test_tool = pinfo_tool.PinfoTool()
+        test_tool._report_type = "file_hashes"
+
+        def _RaiseKeyboardInterrupt(unused_storage_reader):
+            raise KeyboardInterrupt()
+
+        for function_name, failing_function_name in (
+            ("GenerateReport", "_GenerateFileHashesReport"),
+            ("PrintStorageInformation", "_PrintStorageInformation"),
+        ):
+            failing_reader = _FailingReader()
+
+            setattr(test_tool, failing_function_name, _RaiseKeyboardInterrupt)
+            setattr(
+                test_tool,
+                "_GetStorageReader",
+                lambda unused_path, reader=failing_reader: reader,
+            )
+
+            with self.assertLogs("cli", level="ERROR") as log_context:
+                with self.assertRaises(KeyboardInterrupt):
+                    getattr(test_tool, function_name)()
+
+            self.assertEqual(failing_reader.close_count, 1)
+            self.assertIn("Unable to close storage reader", log_context.output[0])
+
+    def testParseOptionsWithUnwritableOutputFile(self):
+        """Tests ParseOptions with an output file that cannot be created."""
+        test_file_path = self._GetTestFilePath(["psort_test.plaso"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        test_tool = pinfo_tool.PinfoTool()
+
+        options = test_lib.TestOptions()
+        options.storage_file = test_file_path
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            options.write = os.path.join(temp_directory, "missing", "output.txt")
+
+            with self.assertRaisesRegex(
+                errors.BadConfigOption, "Unable to open output file"
+            ):
+                test_tool.ParseOptions(options)
+
+        self.assertIsNone(test_tool._output_file_object)
+
 
 if __name__ == "__main__":
     unittest.main()

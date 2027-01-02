@@ -172,6 +172,61 @@ class KnowledgeBaseTest(shared_test_lib.BaseTestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported time zone: Bogus"):
             knowledge_base_object.SetTimeZone("Bogus")
 
+    def testLanguageProperty(self):
+        """Tests the language property."""
+        knowledge_base_object = knowledge_base.KnowledgeBase()
+        self.assertEqual(knowledge_base_object.language, "en-US")
+
+        knowledge_base_object.SetValue("language", "de-CH")
+        self.assertEqual(knowledge_base_object.language, "de-CH")
+
+    def testGetSetValueWithInvalidIdentifier(self):
+        """Tests GetValue and SetValue with an identifier that is not a string."""
+        knowledge_base_object = knowledge_base.KnowledgeBase()
+
+        with self.assertRaises(TypeError):
+            knowledge_base_object.GetValue(1)
+
+        with self.assertRaises(TypeError):
+            knowledge_base_object.SetValue(1, "value")
+
+        self.assertEqual(knowledge_base_object._values, {})
+
+    def testReadSystemConfigurationArtifactWithUnsupportedValues(self):
+        """Tests ReadSystemConfigurationArtifact with unsupported values."""
+        knowledge_base_object = knowledge_base.KnowledgeBase()
+
+        knowledge_base_object.ReadSystemConfigurationArtifact(None)
+        self.assertEqual(knowledge_base_object.GetHostname(), "")
+
+        system_configuration = artifacts.SystemConfigurationArtifact(
+            code_page="bogus", time_zone="Bogus/Zone"
+        )
+
+        with self.assertLogs("engine", level="WARNING") as log_context:
+            knowledge_base_object.ReadSystemConfigurationArtifact(system_configuration)
+
+        log_output = "\n".join(log_context.output)
+        self.assertIn("Unsupported codepage: bogus", log_output)
+        self.assertIn("Unsupported time zone: Bogus/Zone", log_output)
+        self.assertEqual(knowledge_base_object.codepage, "cp1252")
+        self.assertEqual(knowledge_base_object.timezone.zone, "UTC")
+
+    def testSetEnvironmentVariable(self):
+        """Tests the SetEnvironmentVariable function."""
+        knowledge_base_object = knowledge_base.KnowledgeBase()
+
+        for value in ("C:\\Windows", "C:\\WinNT"):
+            environment_variable = artifacts.EnvironmentVariableArtifact(
+                case_sensitive=False, name="SystemRoot", value=value
+            )
+            knowledge_base_object.SetEnvironmentVariable(environment_variable)
+
+        environment_variable = knowledge_base_object.GetEnvironmentVariable(
+            "systemroot"
+        )
+        self.assertEqual(environment_variable.value, "C:\\WinNT")
+
 
 if __name__ == "__main__":
     unittest.main()

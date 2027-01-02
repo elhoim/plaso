@@ -106,6 +106,20 @@ Test argument parser.
             options.worker_memory_limit = -1
             workers.WorkersArgumentsHelper.ParseOptions(options, test_tool)
 
+    def testParseOptionsWithUnsupportedLimits(self):
+        """Tests ParseOptions with unsupported memory limit and timeout."""
+        for attribute_name, value, expected_message in (
+            ("worker_memory_limit", -1, "memory limit value cannot be less than 0"),
+            ("worker_timeout", 0.0, "timeout value must be larger than 0.0"),
+        ):
+            options = cli_test_lib.TestOptions()
+            setattr(options, attribute_name, value)
+
+            test_tool = tools.CLITool()
+
+            with self.assertRaisesRegex(errors.BadConfigOption, expected_message):
+                workers.WorkersArgumentsHelper.ParseOptions(options, test_tool)
+
 
 if __name__ == "__main__":
     unittest.main()

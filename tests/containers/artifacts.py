@@ -108,6 +108,28 @@ class OperatingSystemArtifactTest(shared_test_lib.BaseTestCase):
         attribute_names = sorted(attribute_container.GetAttributeNames())
         self.assertEqual(attribute_names, expected_attribute_names)
 
+    def testGetNameFromProductWithoutName(self):
+        """Tests _GetNameFromProduct with products that have no known name."""
+        for product in ("Windows Server", "Debian GNU/Linux", None):
+            attribute_container = artifacts.OperatingSystemArtifact(product=product)
+            self.assertIsNone(attribute_container._GetNameFromProduct())
+
+    def testIsEquivalentWithFamilyOnly(self):
+        """Tests the IsEquivalent function with a family but no version."""
+        winnt_container = artifacts.OperatingSystemArtifact(
+            family=definitions.OPERATING_SYSTEM_FAMILY_WINDOWS_NT
+        )
+        linux_container = artifacts.OperatingSystemArtifact(
+            family=definitions.OPERATING_SYSTEM_FAMILY_LINUX
+        )
+        winxp_container = artifacts.OperatingSystemArtifact(product="Windows XP")
+
+        self.assertTrue(winnt_container.IsEquivalent(winxp_container))
+        self.assertFalse(linux_container.IsEquivalent(winxp_container))
+
+        empty_container = artifacts.OperatingSystemArtifact()
+        self.assertFalse(empty_container.IsEquivalent(winnt_container))
+
 
 class PathArtifactTest(shared_test_lib.BaseTestCase):
     """Tests for the path artifact."""
@@ -169,6 +191,25 @@ class PathArtifactTest(shared_test_lib.BaseTestCase):
         self.assertTrue(attribute_container.ContainedIn("/etc/issue"))
         self.assertTrue(attribute_container.ContainedIn("/usr/local/etc/issue"))
         self.assertFalse(attribute_container.ContainedIn("/etc/issue.net"))
+
+    def testComparisonWithNonString(self):
+        """Tests the comparison functions with a value that is not a string."""
+        attribute_container = artifacts.PathArtifact(path="etc/issue")
+
+        self.assertFalse(attribute_container == 1)
+        self.assertTrue(attribute_container != 1)
+
+        with self.assertRaises(ValueError):
+            _ = attribute_container >= 1
+
+        with self.assertRaises(ValueError):
+            _ = attribute_container > 1
+
+        with self.assertRaises(ValueError):
+            _ = attribute_container <= 1
+
+        with self.assertRaises(ValueError):
+            _ = attribute_container < 1
 
 
 class SourceConfigurationArtifactTest(shared_test_lib.BaseTestCase):

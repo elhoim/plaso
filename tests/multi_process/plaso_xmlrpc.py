@@ -113,6 +113,57 @@ class XMLRPCServerAndClientTest(shared_test_lib.BaseTestCase):
                 result = client.CallFunction()
             self.assertIsNone(result)
 
+    def testOpenWithConnectionError(self):
+        """Tests Open when the server proxy raises a socket error."""
+
+        def _RaiseSocketError(*unused_args, **unused_kwargs):
+            raise socket.error("connection refused")
+
+        client = plaso_xmlrpc.XMLProcessStatusRPCClient()
+
+        original_server_proxy = plaso_xmlrpc.xmlrpclib.ServerProxy
+        plaso_xmlrpc.xmlrpclib.ServerProxy = _RaiseSocketError
+        try:
+            with self.assertLogs("multi_process", level="WARNING") as log_context:
+                result = client.Open("localhost", 1)
+
+        finally:
+            plaso_xmlrpc.xmlrpclib.ServerProxy = original_server_proxy
+
+        self.assertFalse(result)
+        self.assertIn("Unable to connect to RPC server", log_context.output[0])
+
+    def testStopJoinsRunningThread(self):
+        """Tests that Stop waits for the server thread to finish."""
+
+        class _Thread:
+            """Thread that records joining."""
+
+            def __init__(self):
+                """Initializes a thread."""
+                self.is_joined = False
+
+            def is_alive(self):  # pylint: disable=invalid-name
+                """Determines if the thread is alive.
+
+                Returns:
+                  bool: True to indicate the thread is alive.
+                """
+                return True
+
+            def join(self):  # pylint: disable=invalid-name
+                """Joins the thread."""
+                self.is_joined = True
+
+        thread = _Thread()
+        server = plaso_xmlrpc.XMLProcessStatusRPCServer(lambda: {})
+        server._rpc_thread = thread
+
+        server.Stop()
+
+        self.assertTrue(thread.is_joined)
+        self.assertIsNone(server._rpc_thread)
+
 
 if __name__ == "__main__":
     unittest.main()

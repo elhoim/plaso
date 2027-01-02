@@ -123,6 +123,26 @@ class JSONFieldFormattingHelperTest(test_lib.OutputModuleTestCase):
             "val",
         )
 
+    def testGetFormattedFieldWithStoredEventData(self):
+        """Tests that GetFormattedField caches values of stored event data."""
+        output_mediator = self._CreateOutputMediator()
+        formatting_helper = shared_json.JSONFieldFormattingHelper()
+
+        event = events.EventObject()
+        event_data = events.EventData(data_type="test:event")
+        event_data.SetIdentifier(
+            containers_interface.AttributeContainerIdentifier(
+                name="event_data", sequence_number=1
+            )
+        )
+
+        for filename in ("first", "second"):
+            event_data.filename = filename
+            field_value = formatting_helper.GetFormattedField(
+                output_mediator, "filename", event, event_data, None, None
+            )
+            self.assertEqual(field_value, "first")
+
 
 class SharedJSONOutputModuleTest(test_lib.OutputModuleTestCase):
     """Tests the shared functionality for JSON based output modules."""

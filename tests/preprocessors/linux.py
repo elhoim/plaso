@@ -14,6 +14,21 @@ from plaso.preprocessors import mediator
 from tests.preprocessors import test_lib
 
 
+class _TestFailingUserAccountMediator(mediator.PreprocessMediator):
+    """Preprocess mediator that raises KeyError when adding a user account."""
+
+    def AddUserAccount(self, user_account):
+        """Raises KeyError to simulate a duplicate user account.
+
+        Args:
+          user_account (UserAccountArtifact): user account artifact.
+
+        Raises:
+          KeyError: always.
+        """
+        raise KeyError(user_account.username)
+
+
 class LinuxHostnamePluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
     """Tests for the Linux hostname plugin."""
 
@@ -77,6 +92,19 @@ Debian GNU/Linux 5.0 \\n \\l
 
         system_product = test_mediator.GetValue("operating_system_product")
         self.assertEqual(system_product, "Debian GNU/Linux 5.0")
+
+    def testParseFileDataWithUnsupportedContent(self):
+        """Tests the _ParseFileData function with non default file content."""
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/etc/issue", b"Welcome to \\n\n")
+        mount_point = fake_path_spec.FakePathSpec(location="/")
+
+        plugin = linux.LinuxIssueFilePlugin()
+        test_mediator = self._RunPreprocessorPluginOnFileSystem(
+            file_system_builder.file_system, mount_point, None, plugin
+        )
+
+        self.assertIsNone(test_mediator.GetValue("operating_system_product"))
 
 
 class LinuxStandardBaseReleasePluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
@@ -592,6 +620,26 @@ class LinuxUserAccountsPluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
             "preprocessing_warning"
         )
         self.assertEqual(number_of_warnings, 1)
+
+    def testParseFileDataWithUserAccountKeyError(self):
+        """Tests _ParseFileData when adding a user account raises KeyError."""
+        # pylint: disable=protected-access
+        storage_writer = self._CreateTestStorageWriter()
+        test_mediator = _TestFailingUserAccountMediator(storage_writer)
+
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/etc/passwd", b"root:x:0:0:root:/root:/bin/bash\n")
+        file_entry = file_system_builder.file_system.GetFileEntryByPathSpec(
+            fake_path_spec.FakePathSpec(location="/etc/passwd")
+        )
+
+        plugin = linux.LinuxUserAccountsPlugin()
+        plugin._ParseFileData(test_mediator, file_entry.GetFileObject())
+
+        warning = storage_writer.GetAttributeContainerByIndex(
+            "preprocessing_warning", 0
+        )
+        self.assertIn("Unable to add user account", warning.message)
 
 
 if __name__ == "__main__":

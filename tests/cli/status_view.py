@@ -1107,6 +1107,17 @@ class StatusViewTest(test_lib.CLIToolTestCase):
         output = output_writer.ReadOutput()
         self.assertIn("Processing aborted - waiting for clean up.", output)
 
+    def testImportWithWin32Console(self):
+        """Tests that the Windows console module is used when available."""
+        win32api = types.ModuleType("win32api")
+        win32console = types.ModuleType("win32console")
+
+        status_view_copy = shared_test_lib.ImportModuleCopy(
+            status_view, {"win32api": win32api, "win32console": win32console}
+        )
+
+        self.assertIs(status_view_copy.win32console, win32console)
+
 
 if __name__ == "__main__":
     unittest.main()

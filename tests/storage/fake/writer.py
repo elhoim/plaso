@@ -8,6 +8,7 @@ from plaso.containers import event_sources
 from plaso.containers import events
 from plaso.lib import definitions
 from plaso.storage import time_range as storage_time_range
+from plaso.storage.fake import fake_store
 from plaso.storage.fake import writer as fake_writer
 
 from tests.containers import test_lib as containers_test_lib
@@ -367,6 +368,39 @@ class FakeStorageWriterTest(test_lib.StorageTestCase):
 
         with self.assertRaises(OSError):
             storage_writer.Close()
+
+    def testGetWrittenEventData(self):
+        """Tests the GetFirstWrittenEventData and GetNextWrittenEventData functions."""
+        storage_writer = fake_writer.FakeStorageWriter()
+
+        with self.assertRaises(OSError):
+            storage_writer.GetFirstWrittenEventData()
+
+        with self.assertRaises(OSError):
+            storage_writer.GetNextWrittenEventData()
+
+        storage_writer.Open()
+        try:
+            self.assertIsNone(storage_writer.GetFirstWrittenEventData())
+
+            event_data = events.EventData(data_type="test:event")
+            storage_writer.AddAttributeContainer(event_data)
+
+            # GetFirstWrittenEventData restarts from the first event data.
+            for _ in range(2):
+                written_event_data = storage_writer.GetFirstWrittenEventData()
+                self.assertEqual(written_event_data.data_type, "test:event")
+                self.assertIsNone(storage_writer.GetNextWrittenEventData())
+
+        finally:
+            storage_writer.Close()
+
+    def testGetSortedEventsOfClosedStore(self):
+        """Tests reading sorted events from a closed fake store."""
+        test_store = fake_store.FakeStore()
+
+        with self.assertRaisesRegex(OSError, "closed storage writer"):
+            list(test_store.GetSortedEvents())
 
 
 if __name__ == "__main__":

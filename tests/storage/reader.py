@@ -6,6 +6,7 @@ import unittest
 from acstore.containers import interface as containers_interface
 
 from plaso.containers import event_sources
+from plaso.containers import events
 from plaso.containers import sessions
 from plaso.storage import reader
 from plaso.storage import time_range as storage_time_range
@@ -272,6 +273,31 @@ class StorageReaderTest(test_lib.StorageTestCase):
         test_reader._store = fake_store.FakeStore()
 
         test_reader.SetStorageProfiler(None)
+
+    def testGetEventTagByEventIdentifierWithMultipleTags(self):
+        """Tests GetEventTagByEventIdentifier with more than 1 event tag."""
+        test_store = fake_store.FakeStore()
+        test_store.Open()
+
+        event_identifier = containers_interface.AttributeContainerIdentifier(
+            name="event", sequence_number=1
+        )
+        for label in ("first", "second"):
+            event_tag = events.EventTag()
+            event_tag.AddLabel(label)
+            event_tag.SetEventIdentifier(event_identifier)
+            test_store.AddAttributeContainer(event_tag)
+
+        with reader.StorageReader() as storage_reader:
+            storage_reader._store = test_store
+
+            with self.assertLogs("storage", level="WARNING") as log_context:
+                event_tag = storage_reader.GetEventTagByEventIdentifier(
+                    event_identifier
+                )
+
+        self.assertEqual(event_tag.labels, ["first"])
+        self.assertIn("More than 1 event tag returned.", log_context.output[0])
 
 
 if __name__ == "__main__":

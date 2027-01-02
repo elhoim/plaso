@@ -76,6 +76,24 @@ Test argument parser.
             options.storage_format = "bogus"
             storage_format.StorageFormatArgumentsHelper.ParseOptions(options, test_tool)
 
+    def testParseOptionsWithUnsupportedValues(self):
+        """Tests the ParseOptions function with unsupported values."""
+        for storage_format_value, task_storage_format, expected_message in (
+            ("", "sqlite", "Unable to determine storage format"),
+            ("sqlite", "", "Unable to determine task storage format"),
+            ("sqlite", "bogus", "Unsupported task storage format: bogus"),
+        ):
+            options = cli_test_lib.TestOptions()
+            options.storage_format = storage_format_value
+            options.task_storage_format = task_storage_format
+
+            test_tool = tools.CLITool()
+
+            with self.assertRaisesRegex(errors.BadConfigOption, expected_message):
+                storage_format.StorageFormatArgumentsHelper.ParseOptions(
+                    options, test_tool
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

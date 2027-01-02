@@ -125,6 +125,46 @@ class DynamicFieldFormattingHelperTest(test_lib.OutputModuleTestCase):
         )
         self.assertEqual(timestamp_description_string, "Metadata Modification Time")
 
+    def testFormatDateOutOfBounds(self):
+        """Tests _FormatDate with a date beyond year 9999 in a time zone."""
+        output_mediator = self._CreateOutputMediator()
+        output_mediator.SetTimeZone("Europe/Amsterdam")
+        formatting_helper = dynamic.DynamicFieldFormattingHelper()
+
+        event, event_data, event_data_stream = (
+            containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        )
+        event.date_time = None
+        # January 1, 10000 00:00:00
+        event.timestamp = 253402300800000000
+
+        with self.assertLogs("output", level="ERROR"):
+            date_string = formatting_helper._FormatDate(
+                output_mediator, event, event_data, event_data_stream
+            )
+
+        self.assertEqual(date_string, "0000-00-00")
+
+    def testFormatYaraMatch(self):
+        """Tests the _FormatYaraMatch function."""
+        output_mediator = self._CreateOutputMediator()
+        formatting_helper = dynamic.DynamicFieldFormattingHelper()
+
+        event, event_data, event_data_stream = (
+            containers_test_lib.CreateEventFromValues(self._TEST_EVENTS[0])
+        )
+        yara_match_string = formatting_helper._FormatYaraMatch(
+            output_mediator, event, event_data, event_data_stream
+        )
+        self.assertEqual(yara_match_string, "-")
+
+        event_data_stream.yara_match = ["rule1", "rule2"]
+
+        yara_match_string = formatting_helper._FormatYaraMatch(
+            output_mediator, event, event_data, event_data_stream
+        )
+        self.assertEqual(yara_match_string, "rule1; rule2")
+
 
 class DynamicOutputModuleTest(test_lib.OutputModuleTestCase):
     """Test the dynamic output module."""

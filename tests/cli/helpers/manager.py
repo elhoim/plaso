@@ -107,6 +107,17 @@ class HelperManagerTest(unittest.TestCase):
         manager.ArgumentHelperManager.DeregisterHelper(test_lib.TestHelper)
         manager.ArgumentHelperManager.DeregisterHelper(AnotherTestHelper)
 
+    def testDeregisterUnregisteredHelper(self):
+        """Tests DeregisterHelper with a helper that is not registered."""
+        number_of_helpers = len(manager.ArgumentHelperManager._helper_classes)
+
+        with self.assertRaisesRegex(KeyError, "Helper class not set for name"):
+            manager.ArgumentHelperManager.DeregisterHelper(AnotherTestHelper)
+
+        self.assertEqual(
+            len(manager.ArgumentHelperManager._helper_classes), number_of_helpers
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

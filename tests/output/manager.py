@@ -139,6 +139,20 @@ class OutputManagerTest(unittest.TestCase):
 
         manager.OutputManager.DeregisterOutput(TestOutput)
 
+    def testDeregisterUnregisteredOutput(self):
+        """Tests DeregisterOutput with an output that is not registered."""
+        # pylint: disable=protected-access
+        number_of_output_classes = len(manager.OutputManager._output_classes)
+
+        with self.assertRaisesRegex(
+            KeyError, "Output class not set for name: test_output"
+        ):
+            manager.OutputManager.DeregisterOutput(TestOutput)
+
+        self.assertEqual(
+            len(manager.OutputManager._output_classes), number_of_output_classes
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

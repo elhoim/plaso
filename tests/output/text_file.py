@@ -88,6 +88,24 @@ class TextFileOutputModuleTest(test_lib.OutputModuleTestCase):
 
         self.assertEqual(output, "x\\udab3\n")
 
+    def testOpenErrors(self):
+        """Tests the Open function without a path or with an existing file."""
+        output_module = text_file.TextFileOutputModule()
+
+        with self.assertRaisesRegex(ValueError, "Missing path"):
+            output_module.Open()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            path = os.path.join(temp_directory, "output.txt")
+            with open(path, "wb") as file_object:
+                file_object.write(b"existing")
+
+            with self.assertRaisesRegex(OSError, "already existing file"):
+                output_module.Open(path=path)
+
+            with open(path, "rb") as file_object:
+                self.assertEqual(file_object.read(), b"existing")
+
 
 class SortedTextFileOutputModuleTest(test_lib.OutputModuleTestCase):
     """Tests for the shared functionality for sorted text file output modules."""

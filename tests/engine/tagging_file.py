@@ -182,6 +182,32 @@ class TaggingFileTestCase(shared_test_lib.BaseTestCase):
         ]
         self.assertEqual(findings, expected_findings)
 
+    def testGetEventTaggingRulesInvalidFilter(self):
+        """Tests GetEventTaggingRules with a rule that cannot be compiled."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            path = os.path.join(temp_directory, "tagging.txt")
+            with open(path, "w", encoding="utf-8") as file_object:
+                file_object.write("test_label\n  data_type is\n")
+
+            test_file = tagging_file.TaggingFile(path)
+
+            with self.assertRaisesRegex(
+                errors.TaggingFileError,
+                "Unable to compile filter for label: test_label",
+            ):
+                test_file.GetEventTaggingRules()
+
+    def testValidateLastLabelWithoutRules(self):
+        """Tests the Validate function with a last label without rules."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            path = os.path.join(temp_directory, "tagging.txt")
+            with open(path, "w", encoding="utf-8") as file_object:
+                file_object.write("test_label")
+
+            findings = tagging_file.TaggingFile(path).Validate()
+
+        self.assertEqual(findings, [(1, "Label without rules: test_label")])
+
 
 if __name__ == "__main__":
     unittest.main()

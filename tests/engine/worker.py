@@ -217,6 +217,24 @@ class _FakeArchiveTypeScanner:
         return
 
 
+class _FailingArchiveTypeScanner:
+    """Fake pysigscan archive type scanner that fails to scan.
+
+    Attributes:
+      number_of_scans (int): number of times a scan was attempted.
+    """
+
+    def __init__(self):
+        """Initializes a failing archive type scanner."""
+        self.number_of_scans = 0
+
+    # pylint: disable=invalid-name
+    def scan_file_object(self, unused_scan_state, unused_file_object):
+        """Raises OSError."""
+        self.number_of_scans += 1
+        raise OSError("scan failed")
+
+
 class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
     """Tests for the event extraction worker."""
 
@@ -2216,6 +2234,34 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
                     hiberfil_entry, data_stream=_FakeDataStream("evil", False)
                 )
             )
+        finally:
+            storage_writer.Close()
+
+    def testProcessFileEntryDataStreamWithArchiveScanError(self):
+        """Tests _ProcessFileEntryDataStream when the archive scan fails."""
+        storage_writer = fake_writer.FakeStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        extraction_worker = worker.EventExtractionWorker(
+            parser_filter_expression="filestat"
+        )
+        extraction_worker._archive_types = ["iso9660"]
+        extraction_worker._archive_type_scanner = _FailingArchiveTypeScanner()
+
+        storage_writer.Open()
+        try:
+            file_entry = self._GetTestFileEntry(["syslog", "syslog"])
+            parser_mediator.SetFileEntry(file_entry)
+
+            extraction_worker._ProcessFileEntryDataStream(
+                parser_mediator, file_entry, file_entry.data_streams[0]
+            )
+
+            # The content of the data stream is extracted as a regular file.
+            self.assertEqual(extraction_worker._archive_type_scanner.number_of_scans, 1)
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("event_data_stream"), 1
+            )
+
         finally:
             storage_writer.Close()
 

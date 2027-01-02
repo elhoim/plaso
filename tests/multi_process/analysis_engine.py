@@ -1195,6 +1195,124 @@ class AnalysisEngineMultiProcessEngineTest(test_lib.MultiProcessingTestCase):
         finally:
             storage_writer.Close()
 
+    def testInternalAnalyzeEventsAbortWhileMerging(self):
+        """Tests that _AnalyzeEvents stops checking plugins after an abort."""
+        test_engine = analysis_engine.AnalysisMultiProcessEngine()
+        checked_plugin_names = []
+
+        def _CheckTaskReadyForMerge(unused_storage_format, task):
+            checked_plugin_names.append(task.identifier)
+            test_engine._abort = True
+            return False
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        try:
+            with (
+                _PatchAttribute(
+                    test_engine, "_CheckTaskReadyForMerge", _CheckTaskReadyForMerge
+                ),
+                _PatchAttribute(
+                    test_engine, "_IsAnalysisProcessAlive", lambda unused_name: True
+                ),
+            ):
+                test_engine._AnalyzeEvents(
+                    storage_writer, {"p1": object(), "p2": object()}
+                )
+
+        finally:
+            storage_writer.Close()
+
+        self.assertEqual(checked_plugin_names, ["p1"])
+
+    def testInternalAnalyzeEventsWithClosedEventQueue(self):
+        """Tests that _AnalyzeEvents merges results if the queue was closed."""
+
+        class _ClosedEventQueue(_FakeEventQueue):
+            """Event queue that was already closed."""
+
+            def Close(self, abort=False):
+                """Raises QueueAlreadyClosed.
+
+                Args:
+                  abort (Optional[bool]): True if the queue is closed due to an abort.
+
+                Raises:
+                  QueueAlreadyClosed: always.
+                """
+                super().Close(abort=abort)
+                raise errors.QueueAlreadyClosed()
+
+        event_queue = _ClosedEventQueue()
+        task_storage_reader = _FakeTaskStorageReader()
+
+        test_engine = analysis_engine.AnalysisMultiProcessEngine()
+        test_engine._event_queues = {"p1": event_queue}
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        try:
+            with (
+                _PatchAttribute(
+                    test_engine, "_CheckTaskReadyForMerge", lambda *unused_args: True
+                ),
+                _PatchAttribute(
+                    test_engine, "_PrepareMergeTaskStorage", lambda *unused_args: None
+                ),
+                _PatchAttribute(
+                    test_engine,
+                    "_GetMergeTaskStorage",
+                    lambda *unused_args: task_storage_reader,
+                ),
+                _PatchAttribute(
+                    test_engine, "_MergeAttributeContainers", lambda *unused_args: 0
+                ),
+                _PatchAttribute(
+                    test_engine, "_RemoveMergeTaskStorage", lambda *unused_args: None
+                ),
+            ):
+                test_engine._AnalyzeEvents(storage_writer, {"p1": object()})
+
+        finally:
+            storage_writer.Close()
+
+        self.assertEqual(event_queue.close_calls, [False])
+        self.assertTrue(task_storage_reader.closed)
+        self.assertEqual(test_engine._event_queues, {})
+
+    def testInternalStopAnalysisProcessesWithFullQueue(self):
+        """Tests _StopAnalysisProcesses when the abort cannot be queued."""
+
+        class _FullEventQueue(_FakeEventQueue):
+            """Event queue that is full."""
+
+            name = "full_queue"
+
+            def PushItem(self, item, block=True):
+                """Raises QueueFull.
+
+                Args:
+                  item (object): item.
+                  block (Optional[bool]): True if the push should block.
+
+                Raises:
+                  QueueFull: always.
+                """
+                raise errors.QueueFull()
+
+        event_queue = _FullEventQueue()
+        test_engine = _TestAnalysisMultiProcessEngine()
+        test_engine.stub_stop_analysis_processes = False
+        test_engine._event_queues = {"p1": event_queue}
+
+        with self.assertLogs("multi_process", level="WARNING") as log_context:
+            test_engine._StopAnalysisProcesses()
+
+        self.assertIn(
+            "Unable to push abort onto full queue: full_queue", log_context.output[0]
+        )
+        self.assertEqual(event_queue.close_calls, [False, True])
+
 
 if __name__ == "__main__":
     unittest.main()

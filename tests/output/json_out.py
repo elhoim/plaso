@@ -157,6 +157,22 @@ class JSONOutputTest(test_lib.OutputModuleTestCase):
         header = test_file_object.getvalue()
         self.assertEqual(header, "{")
 
+    def testWriteFieldValuesWithSeparator(self):
+        """Tests that WriteFieldValues separates successive events."""
+        test_file_object = io.StringIO()
+
+        output_mediator = self._CreateOutputMediator()
+        output_module = json_out.JSONOutputModule()
+        output_module._file_object = test_file_object
+
+        output_module.WriteFieldValues(output_mediator, {"name": "first"})
+        output_module.WriteFieldValues(output_mediator, {"name": "second"})
+
+        self.assertEqual(
+            test_file_object.getvalue(),
+            '"event_0": {"name": "first"}\n, "event_1": {"name": "second"}\n',
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

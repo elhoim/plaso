@@ -25,6 +25,7 @@ from plaso.cli import storage_media_tool
 from plaso.cli import tools
 from plaso.lib import errors
 
+from tests import test_lib as shared_test_lib
 from tests.cli import test_lib
 
 
@@ -1835,6 +1836,35 @@ Test argument parser.
             called_options.scan_mode, called_options.SCAN_MODE_SNAPSHOTS_ONLY
         )
         self.assertEqual(called_options.snapshots, ["none"])
+
+
+class StorageMediaToolImportTest(shared_test_lib.BaseTestCase):
+    """Tests for importing the storage media tool."""
+
+    def testImportWithoutCoreStorageHelper(self):
+        """Tests the import when there is no Core Storage analyzer helper."""
+        deregistered_type_indicators = []
+
+        def _DeregisterHelper(analyzer_helper):
+            deregistered_type_indicators.append(analyzer_helper.type_indicator)
+            raise KeyError("not registered")
+
+        analyzer_class = storage_media_tool.dfvfs_analyzer.Analyzer
+        original_deregister_helper = analyzer_class.__dict__["DeregisterHelper"]
+        analyzer_class.DeregisterHelper = _DeregisterHelper
+        try:
+            storage_media_tool_copy = shared_test_lib.ImportModuleCopy(
+                storage_media_tool, {}
+            )
+
+        finally:
+            analyzer_class.DeregisterHelper = original_deregister_helper
+
+        self.assertEqual(
+            deregistered_type_indicators,
+            [dfvfs_definitions.TYPE_INDICATOR_CS],
+        )
+        self.assertTrue(hasattr(storage_media_tool_copy, "StorageMediaTool"))
 
 
 if __name__ == "__main__":

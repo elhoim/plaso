@@ -1394,6 +1394,62 @@ class SQLiteStorageFileTest(test_lib.StorageTestCase):
             v2_test_store_ro.Open(path=v1_storage_path, read_only=True)
             v2_test_store_ro.Close()
 
+    def testCreateDateLessLogHelperTableWithExistingIndex(self):
+        """Tests that creating the date-less log helper index can fail."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            test_store = sqlite_file.SQLiteStorageFile()
+            test_store.Open(path=test_path, read_only=False)
+
+            try:
+                test_store._cursor.execute("CREATE TABLE other (id INTEGER)")
+                test_store._cursor.execute(
+                    "CREATE INDEX date_less_log_helper_per_stream ON other (id)"
+                )
+                with self.assertRaisesRegex(OSError, "Unable to query storage file"):
+                    test_store._CreateAttributeContainerTable("date_less_log_helper")
+
+            finally:
+                test_store.Close()
+
+    def testDeserializeAttributeContainerWithoutResult(self):
+        """Tests _DeserializeAttributeContainer when nothing is deserialized."""
+
+        class _EmptySerializer:
+            """Serializer that does not return an attribute container."""
+
+            def ReadSerialized(self, unused_serialized_string):
+                """Returns None."""
+                return None
+
+        test_store = sqlite_file.SQLiteStorageFile()
+        test_store._serializer = _EmptySerializer()
+
+        with self.assertRaisesRegex(
+            OSError, "Unable to read serialized attribute container: event_data"
+        ):
+            test_store._DeserializeAttributeContainer("event_data", b"{}")
+
+    def testWriteExistingEventDataWithoutIdentifier(self):
+        """Tests _WriteExistingAttributeContainer without an identifier."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            test_store = sqlite_file.SQLiteStorageFile()
+            test_store.Open(path=test_path, read_only=False)
+
+            try:
+                event_data = events.EventData()
+                event_data.SetIdentifier(
+                    containers_interface.AttributeContainerIdentifier(
+                        name="event", sequence_number=1
+                    )
+                )
+                with self.assertRaisesRegex(OSError, "Missing attribute container"):
+                    test_store._WriteExistingAttributeContainer(event_data)
+
+            finally:
+                test_store.Close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -57,6 +57,20 @@ class ProcessStatusTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             process_status.UpdateNumberOfEventTags(10, 1)
 
+    def testUpdateNumberOfEventDataWithSmallerValues(self):
+        """Tests UpdateNumberOfEventData with values smaller than before."""
+        status = processing_status.ProcessStatus()
+        status.UpdateNumberOfEventData(2, 2)
+
+        with self.assertRaisesRegex(ValueError, "consumed event data"):
+            status.UpdateNumberOfEventData(1, 2)
+
+        with self.assertRaisesRegex(ValueError, "produced event data"):
+            status.UpdateNumberOfEventData(2, 1)
+
+        self.assertEqual(status.number_of_consumed_event_data, 2)
+        self.assertEqual(status.number_of_produced_event_data, 2)
+
 
 class ProcessingStatusTest(unittest.TestCase):
     """Tests the processing status."""

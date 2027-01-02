@@ -1244,6 +1244,21 @@ class PathSpecExtractorTest(test_lib.EngineTestCase):
                 specs = list(test_extractor.ExtractPathSpecs(dummy_spec))
         self.assertEqual(specs, [])
 
+    def testExtractPathSpecsFromDirectorySkipsUnallocatedAndLinks(self):
+        """Tests that unallocated sub file entries and links are skipped."""
+        test_extractor = extractors.PathSpecExtractor()
+
+        unallocated_entry = _FakeFileEntry(name="deleted", is_allocated=False)
+        link_entry = _FakeFileEntry(name="link")
+        link_entry._is_link = True
+
+        root_entry = _FakeFileEntry(is_root=True)
+        root_entry._sub_file_entries = [unallocated_entry, link_entry]
+
+        path_specs = list(test_extractor._ExtractPathSpecsFromDirectory(root_entry))
+
+        self.assertEqual(path_specs, [])
+
 
 if __name__ == "__main__":
     unittest.main()

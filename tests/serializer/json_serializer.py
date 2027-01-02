@@ -677,6 +677,21 @@ class JSONAttributeContainerSerializerTest(JSONSerializerTestCase):
         deserialized_ps = serializer.ReadSerializedDict(path_spec_dict)
         self.assertEqual(deserialized_ps.comparable, path_spec.comparable)
 
+    def testConvertJSONToCollectionsCounterWithNestedValue(self):
+        """Tests _ConvertJSONToCollectionsCounter with a serialized value."""
+        serializer = json_serializer.JSONAttributeContainerSerializer
+
+        counter = serializer._ConvertJSONToCollectionsCounter(
+            {
+                "__type__": "collections.Counter",
+                "nested": {"__type__": "collections.Counter", "key": 2},
+                "total": 1,
+            }
+        )
+
+        self.assertEqual(counter["total"], 1)
+        self.assertEqual(counter["nested"], collections.Counter({"key": 2}))
+
 
 if __name__ == "__main__":
     unittest.main()

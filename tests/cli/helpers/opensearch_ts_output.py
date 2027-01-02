@@ -141,6 +141,28 @@ Test argument parser.
             options, output_module
         )
 
+    def testParseOptionsWithTimelineIdentifier(self):
+        """Tests the ParseOptions function with a timeline identifier."""
+        helper_class = opensearch_ts_output.OpenSearchTimesketchOutputArgumentsHelper
+
+        options = cli_test_lib.TestOptions()
+        options.opensearch_mappings = os.path.join(
+            shared_test_lib.DATA_PATH, "opensearch.mappings"
+        )
+        options.timeline_identifier = " 5 "
+
+        output_module = opensearch_ts.OpenSearchTimesketchOutputModule()
+        helper_class.ParseOptions(options, output_module)
+
+        self.assertEqual(output_module._timeline_identifier, 5)
+
+        options.timeline_identifier = "five"
+
+        with self.assertRaisesRegex(
+            errors.BadConfigOption, "timeline_identifier integer type required"
+        ):
+            helper_class.ParseOptions(options, output_module)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -92,6 +92,28 @@ Test argument parser.
                 options, analysis_plugin
             )
 
+    def testParseOptionsWithDataLocation(self):
+        """Tests ParseOptions with a tagging file in the data location."""
+        test_data_location = self._GetTestFilePath(["tagging_file"])
+        self._SkipIfPathNotExists(test_data_location)
+
+        options = cli_test_lib.TestOptions()
+        options.data_location = test_data_location
+        options.tagging_file = "valid.txt"
+
+        analysis_plugin = tagging.TaggingAnalysisPlugin()
+        tagging_analysis.TaggingAnalysisArgumentsHelper.ParseOptions(
+            options, analysis_plugin
+        )
+        self.assertTrue(analysis_plugin._tagging_rules)
+
+        options.tagging_file = "bogus.txt"
+
+        with self.assertRaisesRegex(errors.BadConfigOption, "No such tagging file"):
+            tagging_analysis.TaggingAnalysisArgumentsHelper.ParseOptions(
+                options, analysis_plugin
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

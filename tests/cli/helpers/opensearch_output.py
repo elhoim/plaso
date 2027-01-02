@@ -17,7 +17,7 @@ from tests.cli.helpers import test_lib
 class OpenSearchOutputArgumentsHelperTest(test_lib.OutputModuleArgumentsHelperTest):
     """Tests the OpenSearch output module CLI arguments helper."""
 
-    # pylint: disable=no-member
+    # pylint: disable=no-member,protected-access
 
     _PYTHON3_13_OR_LATER = sys.version_info[0:2] >= (3, 13)
 
@@ -155,6 +155,69 @@ Test argument parser.
                 opensearch_output.OpenSearchOutputArgumentsHelper.ParseOptions(
                     bad_options, output_module
                 )
+
+    def testParseOptionsWithPassword(self):
+        """Tests ParseOptions with a password option or password prompt."""
+        options = cli_test_lib.TestOptions()
+        options.data_location = shared_test_lib.DATA_PATH
+        options.opensearch_user = "admin"
+        options.opensearch_password = "secret"
+
+        output_module = opensearch.OpenSearchOutputModule()
+
+        with self.assertLogs("cli", level="WARNING") as log_context:
+            opensearch_output.OpenSearchOutputArgumentsHelper.ParseOptions(
+                options, output_module
+            )
+
+        self.assertIn("OpenSearch password via", log_context.output[0])
+        self.assertEqual(output_module._password, "secret")
+
+        prompts = []
+
+        def _GetPassword(prompt):
+            prompts.append(prompt)
+            return "prompted"
+
+        options.opensearch_password = None
+
+        original_getpass = opensearch_output.getpass.getpass
+        original_password = os.environ.pop("PLASO_OPENSEARCH_PASSWORD", None)
+        opensearch_output.getpass.getpass = _GetPassword
+        try:
+            opensearch_output.OpenSearchOutputArgumentsHelper.ParseOptions(
+                options, output_module
+            )
+        finally:
+            opensearch_output.getpass.getpass = original_getpass
+            if original_password is not None:
+                os.environ["PLASO_OPENSEARCH_PASSWORD"] = original_password
+
+        self.assertEqual(prompts, ["Enter your OpenSearch password: "])
+        self.assertEqual(output_module._password, "prompted")
+
+    def testParseOptionsWithMappingsPath(self):
+        """Tests ParseOptions with an output module that has a mappings path."""
+        options = cli_test_lib.TestOptions()
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+
+            class _MappingsPathOutputModule(opensearch.OpenSearchOutputModule):
+                """OpenSearch output module that has a mappings path."""
+
+                MAPPINGS_PATH = temp_directory
+
+            output_module = _MappingsPathOutputModule()
+
+            path = os.path.join(temp_directory, output_module.MAPPINGS_FILENAME)
+            with open(path, "w", encoding="utf-8") as file_object:
+                file_object.write('{"test": 1}')
+
+            opensearch_output.OpenSearchOutputArgumentsHelper.ParseOptions(
+                options, output_module
+            )
+
+        self.assertEqual(output_module._mappings, {"test": 1})
 
 
 if __name__ == "__main__":

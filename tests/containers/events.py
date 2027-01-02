@@ -10,6 +10,18 @@ from plaso.containers import events
 from tests import test_lib as shared_test_lib
 
 
+class _TestUndecodableString(str):
+    """String of which the string representation cannot be decoded."""
+
+    def __str__(self):
+        """Raises UnicodeDecodeError.
+
+        Raises:
+          UnicodeDecodeError: always.
+        """
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+
 class DateLessLogHelperTest(shared_test_lib.BaseTestCase):
     """Tests for the date-less log helper attribute container."""
 
@@ -106,6 +118,28 @@ class EventValuesHelperTest(shared_test_lib.BaseTestCase):
         with self.assertRaises(RuntimeError):
             events.CalculateEventValuesHash(event_data, None)
 
+    def testCalculateEventDataStreamHashAttributesErrors(self):
+        """Tests CalculateEventDataStreamHashAttributes with unsupported values."""
+        event_data_stream = events.EventDataStream()
+        event_data_stream.attribute = {"key": "value"}
+
+        with self.assertRaisesRegex(RuntimeError, "Unsupported attribute"):
+            events.CalculateEventDataStreamHashAttributes(event_data_stream)
+
+        event_data_stream.attribute = _TestUndecodableString("value")
+
+        with self.assertRaisesRegex(RuntimeError, "Failed to decode attribute"):
+            events.CalculateEventDataStreamHashAttributes(event_data_stream)
+
+    def testCalculateEventValuesHashWithUndecodableValue(self):
+        """Tests CalculateEventValuesHash with an undecodable value."""
+        event_data = events.EventData()
+        event_data.data_type = "test"
+        event_data.attribute = _TestUndecodableString("value")
+
+        with self.assertRaisesRegex(RuntimeError, "Failed to decode attribute"):
+            events.CalculateEventValuesHash(event_data, None)
+
 
 class EventDataTest(shared_test_lib.BaseTestCase):
     """Tests for the event data attribute container."""
@@ -151,6 +185,20 @@ class EventDataTest(shared_test_lib.BaseTestCase):
         attribute_container = events.EventData()
 
         attribute_container.SetEventDataStreamIdentifier(None)
+
+    def testGetAttributeValuesString(self):
+        """Tests the GetAttributeValuesString function."""
+        attribute_container = events.EventData(data_type="test")
+        attribute_container.integer = 10
+        attribute_container.empty = None
+        attribute_container.strings = ["a", "b"]
+
+        attribute_values_string = attribute_container.GetAttributeValuesString()
+
+        self.assertEqual(
+            attribute_values_string,
+            "data_type: test, integer: 10, strings: ['a', 'b']",
+        )
 
 
 class EventDataStreamTest(shared_test_lib.BaseTestCase):

@@ -145,6 +145,30 @@ class OpenSearchTimesketchOutputModuleTest(test_lib.OutputModuleTestCase):
 
         self.assertIsNotNone(output_module._client)
 
+    def testWriteFieldValuesAtFlushInterval(self):
+        """Tests that WriteFieldValues flushes at the flush interval."""
+        output_mediator = self._CreateOutputMediator()
+        output_module = TestOpenSearchTimesketchOutputModule()
+        output_module.SetFlushInterval(2)
+        output_module._Connect()
+
+        output_module.WriteFieldValues(output_mediator, {"message": "first"})
+        self.assertEqual(output_module._number_of_buffered_events, 1)
+
+        output_module.WriteFieldValues(output_mediator, {"message": "second"})
+        self.assertEqual(output_module._number_of_buffered_events, 0)
+        self.assertEqual(output_module._event_documents, [])
+
+    def testGetMissingArgumentsAndSetTimelineIdentifier(self):
+        """Tests the GetMissingArguments and SetTimelineIdentifier functions."""
+        output_module = TestOpenSearchTimesketchOutputModule()
+        self.assertEqual(output_module.GetMissingArguments(), ["timeline_identifier"])
+
+        output_module.SetTimelineIdentifier(5)
+
+        self.assertEqual(output_module._timeline_identifier, 5)
+        self.assertEqual(output_module.GetMissingArguments(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -89,6 +89,18 @@ class AnalysisPluginManagerTest(shared_test_lib.BaseTestCase):
         plugin_names = manager.AnalysisPluginManager.GetPluginNames()
         self.assertNotIn("test_plugin", plugin_names)
 
+    def testDeregisterUnregisteredPlugin(self):
+        """Tests DeregisterPlugin with a plugin that is not registered."""
+        # pylint: disable=protected-access
+        number_of_plugins = len(manager.AnalysisPluginManager._plugin_classes)
+
+        with self.assertRaisesRegex(KeyError, "Plugin class not set for name"):
+            manager.AnalysisPluginManager.DeregisterPlugin(TestAnalysisPlugin)
+
+        self.assertEqual(
+            len(manager.AnalysisPluginManager._plugin_classes), number_of_plugins
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

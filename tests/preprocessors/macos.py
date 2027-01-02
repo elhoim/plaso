@@ -24,6 +24,14 @@ class _TestFailingUserAccountMediator(mediator.PreprocessMediator):
         raise KeyError("dup")
 
 
+class _TestFileEntryWithoutFileObject:
+    """File entry that does not have a file-like object."""
+
+    def GetFileObject(self):
+        """Retrieves a file-like object, which is not available."""
+        return None
+
+
 class MacOSHostnamePluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
     """Tests for the MacOS hostname plugin."""
 
@@ -144,6 +152,23 @@ class MacOSKeyboardLayoutPluginTest(test_lib.ArtifactPreprocessorPluginTestCase)
             ["com.apple.keylayout.British"],
         )
         self.assertEqual(fresh_mediator.GetValue("keyboard_layout"), "British")
+
+    def testParsePlistKeyValueErrors(self):
+        """Tests the _ParsePlistKeyValue function with unsupported values."""
+        # pylint: disable=protected-access
+        plugin = macos.MacOSKeyboardLayoutPlugin()
+        test_mediator = mediator.PreprocessMediator(None)
+
+        for value, expected_message in (
+            ([], "empty keyboard layout value"),
+            (5, "unsupported value type"),
+        ):
+            with self.assertRaisesRegex(errors.PreProcessFail, expected_message):
+                plugin._ParsePlistKeyValue(
+                    test_mediator, "AppleCurrentKeyboardLayoutInputSourceID", value
+                )
+
+        self.assertIsNone(test_mediator.GetValue("keyboard_layout"))
 
 
 class MacOSSystemVersionPluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
@@ -359,6 +384,53 @@ class MacOSUserAccountsPluginTest(test_lib.ArtifactPreprocessorPluginTestCase):
         )
         self.assertTrue(
             any("Unable to add user account: alice" in msg for msg in warning_messages)
+        )
+
+    def testParseFileEntryEdgeCases(self):
+        """Tests _ParseFileEntry with unsupported file entries and values."""
+        # pylint: disable=protected-access
+        storage_writer = self._CreateTestStorageWriter()
+        test_mediator = mediator.PreprocessMediator(storage_writer)
+        plugin = macos.MacOSUserAccountsPlugin()
+
+        plugin._ParseFileEntry(test_mediator, _TestFileEntryWithoutFileObject())
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("preprocessing_warning"), 0
+        )
+
+        array_root_plist = (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            b'<plist version="1.0"><array/></plist>\n'
+        )
+        integer_name_plist = (
+            b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            b'<plist version="1.0"><dict>'
+            b"<key>name</key><array><integer>5</integer></array>"
+            b"<key>uid</key><array><string>501</string></array>"
+            b"</dict></plist>\n"
+        )
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/array.plist", array_root_plist)
+        file_system_builder.AddFile("/integer.plist", integer_name_plist)
+
+        for location, expected_message in (
+            ("/array.plist", "Unsupported plist root element type."),
+            ("/integer.plist", "Unsupported name or user identifier"),
+        ):
+            file_entry = file_system_builder.file_system.GetFileEntryByPathSpec(
+                fake_path_spec.FakePathSpec(location=location)
+            )
+            plugin._ParseFileEntry(test_mediator, file_entry)
+
+            warning = storage_writer.GetAttributeContainerByIndex(
+                "preprocessing_warning",
+                storage_writer.GetNumberOfAttributeContainers("preprocessing_warning")
+                - 1,
+            )
+            self.assertEqual(warning.message, expected_message)
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("user_account"), 0
         )
 
 

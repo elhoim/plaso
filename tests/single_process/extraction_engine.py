@@ -646,6 +646,34 @@ class SingleProcessEngineTest(shared_test_lib.BaseTestCase):
             self.assertTrue(processing_status.aborted)
             self.assertGreater(len(statuses), 0)
 
+    def testProcessEventDataWithKeyboardInterrupt(self):
+        """Tests _ProcessEventData when interrupted by the user."""
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        try:
+            storage_writer.AddAttributeContainer(events.EventData())
+
+            test_engine = extraction_engine.SingleProcessEngine()
+            test_engine._storage_writer = storage_writer
+
+            def _Interrupt():
+                raise KeyboardInterrupt()
+
+            test_engine._event_data_timeliner = TestEventDataTimeliner(
+                on_process_event_data=_Interrupt
+            )
+
+            test_engine._ProcessEventData()
+
+        finally:
+            storage_writer.Close()
+
+        self.assertTrue(test_engine._abort)
+        self.assertTrue(test_engine._processing_status.aborted)
+        self.assertEqual(test_engine._status, definitions.STATUS_INDICATOR_ABORTED)
+        self.assertEqual(test_engine._number_of_consumed_event_data, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

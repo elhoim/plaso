@@ -299,6 +299,15 @@ class PsortScriptTest(shared_test_lib.BaseTestCase):
             any("Unable to close tool" in msg for msg in log_context.output)
         )
 
+    def testRunAsScript(self):
+        """Tests that running the module as a script exits with an error."""
+        exit_code, error_output = shared_test_lib.RunModuleAsScript(
+            psort, ["--bogus-option"]
+        )
+
+        self.assertEqual(exit_code, 2)
+        self.assertIn("unrecognized arguments: --bogus-option", error_output)
+
 
 if __name__ == "__main__":
     unittest.main()

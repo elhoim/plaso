@@ -102,6 +102,46 @@ class WindowsEventLogMessageFormatterHelperTest(test_lib.EventFormatterTestCase)
         self.assertEqual(calls[0][2], 0)
         self.assertEqual(zero_values["message_string"], "Event zero: ok")
 
+    def testFormatStringValueWithoutParameter(self):
+        """Tests _FormatStringValue with no value and an invalid parameter."""
+        formatter_helper = winevt.WindowsEventLogMessageFormatterHelper()
+
+        string = formatter_helper._FormatStringValue(None, None, None, None)
+        self.assertEqual(string, "")
+
+        string = formatter_helper._FormatStringValue(None, None, None, "%%bogus")
+        self.assertEqual(string, "%%bogus")
+
+    def testFormatEventValuesWithMismatchingTemplate(self):
+        """Tests FormatEventValues with a template that misses strings."""
+
+        class _TemplateHelper:
+            """Returns a message template with more placeholders than strings."""
+
+            def GetMessageString(self, *unused_args):
+                """Returns a message template.
+
+                Returns:
+                  str: message template.
+                """
+                return "{0:s} and {1:s}"
+
+        formatter_helper = winevt.WindowsEventLogMessageFormatterHelper()
+        output_mediator = self._CreateOutputMediator()
+        output_mediator._winevt_resources_helper = _TemplateHelper()
+        output_mediator._winevt_resources_helper_lcid = output_mediator._DEFAULT_LCID
+
+        event_values = {
+            "message_identifier": 1,
+            "source_name": "TestSource",
+            "strings": ["first"],
+        }
+        with self.assertLogs("formatters", level="ERROR") as log_context:
+            formatter_helper.FormatEventValues(output_mediator, event_values)
+
+        self.assertIsNone(event_values["message_string"])
+        self.assertIn("Unable to format message: 0x00000001", log_context.output[0])
+
 
 if __name__ == "__main__":
     unittest.main()

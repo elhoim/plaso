@@ -580,6 +580,90 @@ class WinevtResourcesHelperTest(shared_test_lib.BaseTestCase):
         finally:
             storage_writer.Close()
 
+    def testClose(self):
+        """Tests the Close function."""
+        database_path = self._GetTestFilePath(["winevt-rc.db"])
+        self._SkipIfPathNotExists(database_path)
+
+        test_helper = winevt_rc.WinevtResourcesHelper(
+            None, shared_test_lib.TEST_DATA_PATH, 0x00000409
+        )
+        database_reader = test_helper._GetWinevtRcDatabaseReader()
+        self.assertIsNotNone(database_reader)
+
+        test_helper.Close()
+        self.assertIsNone(test_helper._winevt_database_reader)
+
+        # Closing a database reader that is already closed raises OSError.
+        with self.assertRaises(OSError):
+            database_reader.Close()
+
+    def testGetMessageStringsWithContainerIdentifier(self):
+        """Tests _GetMessageStrings with a message table identifier object."""
+        message_table = artifacts.WindowsEventLogMessageTableArtifact(
+            language_identifier=0x0409
+        )
+        message_table.SetMessageFileIdentifier(
+            containers_interface.AttributeContainerIdentifier(
+                name="windows_eventlog_message_file", sequence_number=1
+            )
+        )
+        message_table.SetIdentifier(
+            containers_interface.AttributeContainerIdentifier(
+                name="windows_eventlog_message_table", sequence_number=2
+            )
+        )
+        message_string = artifacts.WindowsEventLogMessageStringArtifact(
+            message_identifier=200, string="Event message"
+        )
+        message_string.SetMessageTableIdentifier(message_table.GetIdentifier())
+
+        storage_reader = _FakeStorageReader(
+            {
+                "windows_eventlog_message_table": [message_table],
+                "windows_eventlog_message_string": [message_string],
+            }
+        )
+        test_helper = winevt_rc.WinevtResourcesHelper(None, None, 0x0409)
+
+        message_strings = test_helper._GetMessageStrings(
+            storage_reader, ["windows_eventlog_message_file.1"], 200
+        )
+        self.assertEqual(message_strings, [message_string])
+
+    def testReadMessageStringWithoutMessageStrings(self):
+        """Tests reading message strings from a store that has none."""
+        provider = artifacts.WindowsEventLogProviderArtifact(
+            identifier="{11111111-1111-1111-1111-111111111111}",
+            log_source="TestSource",
+        )
+        storage_reader = _FakeStorageReader({"windows_eventlog_provider": [provider]})
+        test_helper = winevt_rc.WinevtResourcesHelper(None, None, 0x0409)
+
+        self.assertIsNone(
+            test_helper._ReadEventMessageString(
+                storage_reader, provider.identifier, "TestSource", 100, None
+            )
+        )
+        self.assertIsNone(
+            test_helper._ReadParameterMessageString(
+                storage_reader, provider.identifier, "TestSource", 100
+            )
+        )
+
+    def testReadWindowsEventLogMessageFilesWithoutPath(self):
+        """Tests _ReadWindowsEventLogMessageFiles with a file without a path."""
+        message_file = artifacts.WindowsEventLogMessageFileArtifact()
+        storage_reader = _FakeStorageReader(
+            {"windows_eventlog_message_file": [message_file]}
+        )
+        test_helper = winevt_rc.WinevtResourcesHelper(None, None, 0x0409)
+        test_helper._environment_variables = []
+
+        test_helper._ReadWindowsEventLogMessageFiles(storage_reader)
+
+        self.assertEqual(test_helper._windows_eventlog_message_files, {})
+
 
 if __name__ == "__main__":
     unittest.main()

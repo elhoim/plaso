@@ -758,6 +758,49 @@ class EventFilterExpressionParserTest(shared_test_lib.BaseTestCase):
         dt_filter = dt_expression.Compile()
         self.assertIsInstance(dt_filter, filters.LessThanOperator)
 
+    def testAddArgumentWithMultipleArguments(self):
+        """Tests _AddArgument of an expression that takes multiple arguments."""
+        parser = expression_parser.EventFilterExpressionParser()
+        parser._Reset()
+        parser._current_expression.number_of_args = 2
+
+        self.assertIsNone(parser._AddArgument(1))
+        self.assertEqual(parser._stack, [])
+        self.assertEqual(parser._current_expression.args, [1])
+
+    def testParseEmptyParenthesisAndExpression(self):
+        """Tests the Parse function with empty parenthesis and expressions."""
+        parser = expression_parser.EventFilterExpressionParser()
+
+        expression = parser.Parse("")
+        self.assertIsInstance(expression, expressions.IdentityExpression)
+
+        with self.assertRaisesRegex(errors.ParseError, "Unsupported event filter"):
+            parser.Parse("()")
+
+    def testSetDateTimeDecimalInteger(self):
+        """Tests the _SetDateTimeDecimalInteger function."""
+        parser = expression_parser.EventFilterExpressionParser()
+        parser._Reset()
+
+        parser._SetDateTimeDecimalInteger(string="10")
+        self.assertEqual(parser._datetime_value, 10)
+
+        with self.assertRaisesRegex(errors.ParseError, "bogus is not a valid integer"):
+            parser._SetDateTimeDecimalInteger(string="bogus")
+
+    def testStringFinishInAttributeState(self):
+        """Tests the _StringFinish function in the attribute state."""
+        parser = expression_parser.EventFilterExpressionParser()
+        parser._Reset()
+        parser._state = parser._STATE_ATTRIBUTE
+        parser._string = "filename"
+
+        next_state = parser._StringFinish()
+
+        self.assertEqual(next_state, parser._STATE_OPERATOR)
+        self.assertEqual(parser._current_expression.attribute, "filename")
+
 
 if __name__ == "__main__":
     unittest.main()
