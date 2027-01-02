@@ -24,6 +24,14 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
     # Maximum number of sub directories that are processed as part of a task,
     # instead of being produced as event sources that each require a task.
     _MAXIMUM_NUMBER_OF_LOCAL_DIRECTORIES = 128
+    # Types of file systems that are not cached, since these only consist of
+    # a root file entry and would remove the parent file system from the cache.
+    _TYPES_NOT_TO_CACHE = frozenset(
+        [
+            dfvfs_definitions.TYPE_INDICATOR_COMPRESSED_STREAM,
+            dfvfs_definitions.TYPE_INDICATOR_GZIP,
+        ]
+    )
 
     def __init__(
         self,
@@ -349,7 +357,7 @@ class ExtractionWorkerProcess(task_process.MultiProcessTaskProcess):
             if (
                 path_spec
                 and not path_spec.IsSystemLevel()
-                and path_spec.type_indicator != dfvfs_definitions.TYPE_INDICATOR_GZIP
+                and path_spec.type_indicator not in self._TYPES_NOT_TO_CACHE
             ):
                 file_system = file_entry.GetFileSystem()
                 self._CacheFileSystem(file_system)
