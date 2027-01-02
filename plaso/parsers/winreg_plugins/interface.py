@@ -5,6 +5,7 @@ import struct
 
 from dfdatetime import filetime as dfdatetime_filetime
 from dfdatetime import semantic_time as dfdatetime_semantic_time
+from dfwinreg import definitions as dfwinreg_definitions
 from dfwinreg import errors as dfwinreg_errors
 
 from plaso.containers import windows_events
@@ -19,6 +20,11 @@ class BaseWindowsRegistryKeyFilter:
     def key_paths(self):
         """list[str]: key paths defined by the filter."""
         return []
+
+    @property
+    def value_names(self):
+        """set[str]: lower case names of values a key must have to match."""
+        return frozenset()
 
     # pylint: disable=redundant-returns-doc
     @abc.abstractmethod
@@ -188,6 +194,11 @@ class WindowsRegistryKeyWithValuesFilter(BaseWindowsRegistryKeyFilter):
         super().__init__()
         self._value_names = frozenset(name.lower() for name in value_names)
 
+    @property
+    def value_names(self):
+        """set[str]: lower case names of values a key must have to match."""
+        return self._value_names
+
     def Match(self, registry_key):
         """Determines if a Windows Registry key matches the filter.
 
@@ -217,6 +228,16 @@ class WindowsRegistryPlugin(plugins.BasePlugin):
     # List of Windows Registry key filters (instances of BaseWindowsRegistryKeyFilter)
     # that should match for the plugin to parse the Windows Registry key or its values.
     FILTERS = frozenset()
+
+    _INTEGER_OR_STRING_VALUE_TYPES = frozenset(
+        [
+            dfwinreg_definitions.REG_DWORD,
+            dfwinreg_definitions.REG_DWORD_BIG_ENDIAN,
+            dfwinreg_definitions.REG_EXPAND_SZ,
+            dfwinreg_definitions.REG_QWORD,
+            dfwinreg_definitions.REG_SZ,
+        ]
+    )
 
     def _GetValueDataFromKey(self, registry_key, value_name):
         """Retrieves the value data from a Registry value.
@@ -283,9 +304,10 @@ class WindowsRegistryPlugin(plugins.BasePlugin):
         value_tuples = []
         for registry_value in registry_key.GetValues():
             value_name = registry_value.name or ""
-            if value_name.lower() in names_to_skip:
+            if names_to_skip and value_name.lower() in names_to_skip:
                 continue
 
+            data_type = registry_value.data_type
             data_type_string = registry_value.data_type_string
             value_data = None
             try:
@@ -295,14 +317,12 @@ class WindowsRegistryPlugin(plugins.BasePlugin):
                 else:
                     value_object = registry_value.GetDataAsObject()
 
-                    if registry_value.DataIsMultiString():
+                    if data_type in self._INTEGER_OR_STRING_VALUE_TYPES:
+                        value_string = str(value_object)
+
+                    elif data_type == dfwinreg_definitions.REG_MULTI_SZ:
                         value_string = ", ".join(value_object or [])
                         value_string = f"[{value_string:s}]"
-
-                    elif (
-                        registry_value.DataIsInteger() or registry_value.DataIsString()
-                    ):
-                        value_string = str(value_object)
 
                     elif parser_mediator.extract_winreg_binary_values:
                         value_string = value_data
