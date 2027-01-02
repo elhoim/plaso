@@ -45,6 +45,18 @@ class RecentlyUsedXBELParserTest(test_lib.ParserTestCase):
 
         return storage_writer
 
+    def testGetFormatSpecification(self):
+        """Tests the GetFormatSpecification function."""
+        parser = recently_used_xbel.RecentlyUsedXBELParser()
+
+        format_specification = parser.GetFormatSpecification()
+        self.assertIsNotNone(format_specification)
+        self.assertEqual(len(format_specification.signatures), 1)
+
+        signature = format_specification.signatures[0]
+        self.assertEqual(signature.offset, 0)
+        self.assertEqual(signature.pattern, b"<?xml")
+
     def testParse(self):
         """Tests the Parse function."""
         parser = recently_used_xbel.RecentlyUsedXBELParser()

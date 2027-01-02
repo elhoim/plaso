@@ -12,6 +12,7 @@ from dfdatetime import time_elements as dfdatetime_time_elements
 
 from plaso.containers import events
 from plaso.lib import errors
+from plaso.lib import specification
 from plaso.parsers import interface
 from plaso.parsers import manager
 
@@ -95,6 +96,17 @@ class RecentlyUsedXBELParser(interface.FileObjectParser):
             return None, True
 
         return date_time, False
+
+    @classmethod
+    def GetFormatSpecification(cls):
+        """Retrieves the format specification.
+
+        Returns:
+          FormatSpecification: format specification.
+        """
+        format_specification = specification.FormatSpecification(cls.NAME)
+        format_specification.AddNewSignature(b"<?xml", offset=0)
+        return format_specification
 
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a GTK recently used (recently-used.xbel) file-like object.
