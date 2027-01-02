@@ -30,6 +30,7 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 * Firefox Cache
 * Fish history file
 * Group database (/etc/group) file
+* GTK recently used (recently-used.xbel) file
 * iOS discord message
 * Ivanti Connect Secure (.vc0) log file
 * [Java WebStart IDX](https://forensics.wiki/java)
