@@ -246,6 +246,14 @@ plaso.parsers.mediator module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.mpenginedb module
+-------------------------------
+
+.. automodule:: plaso.parsers.mpenginedb
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.parsers.msiecf module
 ---------------------------
 
