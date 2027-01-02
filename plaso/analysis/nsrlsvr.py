@@ -51,16 +51,13 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
 
         hash_analyses = []
         try:
-            for digest in hashes:
-                try:
-                    response = self._QueryHash(nsrl_socket, digest)
-                except socket.error:
-                    # Stop reusing the socket after a transport or framing error
-                    # so delayed bytes cannot desynchronize later responses.
-                    break
-                if response is not None:
-                    hash_analysis = hash_tagging.HashAnalysis(digest, response)
-                    hash_analyses.append(hash_analysis)
+            for digest, response in self._QueryHashes(nsrl_socket, hashes):
+                hash_analysis = hash_tagging.HashAnalysis(digest, response)
+                hash_analyses.append(hash_analysis)
+        except socket.error:
+            # Stop reusing the socket after a transport or framing error
+            # so delayed bytes cannot desynchronize later responses.
+            pass
         finally:
             nsrl_socket.close()
 
@@ -103,67 +100,70 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
 
         return connected_socket
 
-    def _QueryHash(self, nsrl_socket, digest):
-        """Queries nsrlsvr for a specific hash.
+    def _QueryHashes(self, nsrl_socket, hashes):
+        """Queries nsrlsvr for specific hashes.
+
+        All queries are sent before the first response is read, so that a batch of
+        hashes does not need a network round trip per hash.
 
         Args:
           nsrl_socket (socket._socketobject): socket of connection to nsrlsvr.
-          digest (str): hash to look up.
+          hashes (list[str]): hashes to look up.
 
-        Returns:
-          bool: True if the hash was found, False if not or None if the digest
-              is invalid.
+        Yields:
+          tuple[str, bool]: hash and True if the hash was found or False if not.
+              Invalid hashes are skipped.
 
         Raises:
           socket.error: if the connection fails or returns an invalid response.
         """
-        if not digest or any(character.isspace() for character in digest):
-            logger.error(f"Invalid digest for nsrlsvr query: {digest!r}.")
-            return None
+        digests = []
+        queries = []
+        for digest in hashes:
+            if not digest or any(character.isspace() for character in digest):
+                logger.error(f"Invalid digest for nsrlsvr query: {digest!r}.")
+                continue
+
+            try:
+                queries.append(f"QUERY {digest:s}\n".encode("ascii"))
+            except UnicodeEncodeError:
+                logger.error(f"Unable to encode digest: {digest!s} to ASCII.")
+                continue
+
+            digests.append(digest)
+
+        data = b""
 
         try:
-            query = f"QUERY {digest:s}\n".encode("ascii")
-        except UnicodeEncodeError:
-            logger.error(f"Unable to encode digest: {digest!s} to ASCII.")
-            return None
+            nsrl_socket.sendall(b"".join(queries))
 
-        response_chunks = []
-        response_size = 0
+            for digest in digests:
+                while b"\n" not in data:
+                    if len(data) >= self._RECEIVE_BUFFER_SIZE:
+                        raise socket.error(
+                            "Response from nsrlsvr exceeded maximum buffer size."
+                        )
+                    chunk = nsrl_socket.recv(self._RECEIVE_BUFFER_SIZE)
+                    if not chunk:
+                        break
+                    data = b"".join([data, chunk])
 
-        try:
-            nsrl_socket.sendall(query)
-            while True:
-                chunk = nsrl_socket.recv(self._RECEIVE_BUFFER_SIZE)
-                if not chunk:
-                    break
-                response_chunks.append(chunk)
-                response_size += len(chunk)
-                if b"\n" in chunk:
-                    break
-                if response_size >= self._RECEIVE_BUFFER_SIZE:
-                    raise socket.error(
-                        "Response from nsrlsvr exceeded maximum buffer size."
-                    )
+                response, _, data = data.partition(b"\n")
+                if not response:
+                    raise socket.error("Empty response from nsrlsvr.")
+
+                # Strip end-of-line characters since they can differ per platform on
+                # which nsrlsvr is running.
+                response = response.strip()
+                # nsrlsvr returns "OK 1" if the hash was found or "OK 0" if not.
+                if response not in (b"OK 0", b"OK 1"):
+                    raise socket.error(f"Unexpected nsrlsvr response: {response!r}.")
+
+                yield digest, response == b"OK 1"
 
         except socket.error as exception:
             logger.error(f"Unable to query nsrlsvr with error: {exception!s}.")
             raise
-
-        response = b"".join(response_chunks)
-        if not response:
-            raise socket.error("Empty response from nsrlsvr.")
-
-        # Strip end-of-line characters since they can differ per platform on which
-        # nsrlsvr is running.
-        response = response.strip()
-        # nsrlsvr returns "OK 1" if the hash was found or "OK 0" if not.
-        if response == b"OK 1":
-            return True
-        if response == b"OK 0":
-            return False
-
-        logger.error(f"Unexpected nsrlsvr response: {response!r}.")
-        raise socket.error(f"Unexpected nsrlsvr response: {response!r}.")
 
     def SetLabel(self, label):
         """Sets the tagging label.
@@ -203,7 +203,8 @@ class NsrlsvrAnalysisPlugin(hash_tagging.HashTaggingAnalysisPlugin):
         response = None
         nsrl_socket = self._GetSocket()
         if nsrl_socket:
-            response = self._QueryHash(nsrl_socket, "d41d8cd98f00b204e9800998ecf8427e")
+            hashes = ["d41d8cd98f00b204e9800998ecf8427e"]
+            response = next(self._QueryHashes(nsrl_socket, hashes), None)
             nsrl_socket.close()
 
         return response is not None
