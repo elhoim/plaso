@@ -72,12 +72,6 @@ members:
 - name: path
   data_type: cstring
 ---
-name: directory_entry_header
-type: structure
-members:
-- name: type
-  data_type: uint8
----
 name: directory_entry_types
 type: enumeration
 description: Directory Entry types
