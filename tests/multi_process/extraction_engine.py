@@ -177,6 +177,43 @@ class _FakeSampleProfiler:
         self.samples.append(args)
 
 
+class TestFullTaskQueueExtractionMultiProcessEngine(
+    extraction_engine.ExtractionMultiProcessEngine
+):
+    """Extraction engine with a task queue that is always full."""
+
+    # Number of tasks that are not scheduled after which the task scheduler loop is
+    # aborted, so that the test fails instead of hangs when the loop does not stop.
+    _MAXIMUM_NUMBER_OF_SCHEDULE_ATTEMPTS = 100
+
+    def __init__(self):
+        """Initializes an extraction engine."""
+        super().__init__()
+        self.number_of_schedule_attempts = 0
+
+    def _ScheduleTask(self, task):
+        """Schedules a task.
+
+        Args:
+          task (Task): task.
+
+        Returns:
+          bool: False since the task was not scheduled.
+        """
+        # Simulate that no worker reported for longer than the task inactive time.
+        # pylint: disable=protected-access
+        self._task_manager._latest_task_processing_time = 0
+
+        self.number_of_schedule_attempts += 1
+        if (
+            self.number_of_schedule_attempts
+            >= self._MAXIMUM_NUMBER_OF_SCHEDULE_ATTEMPTS
+        ):
+            self._abort = True
+
+        return False
+
+
 class _FakeTaskQueue:
     """Fake task queue for testing."""
 
@@ -1210,6 +1247,28 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             test_engine._processing_status.error_path_specs, [failed_path_spec]
         )
 
+    def testInternalProcessEventSourcesWithAbandonedUnscheduledTask(self):
+        """Tests the _ProcessEventSources function with a task that is not scheduled."""
+        # pylint: disable=protected-access
+        test_engine = TestFullTaskQueueExtractionMultiProcessEngine()
+
+        file_names = ["syslog", "syslog.bz2", "syslog.gz"]
+        extraction_warnings = self._ProcessTestEventSources(test_engine, file_names)
+
+        # Every event source is retried and then reported.
+        self.assertFalse(test_engine._abort)
+        self.assertEqual(
+            test_engine.number_of_schedule_attempts,
+            3 * (test_engine._task_manager._MAXIMUM_NUMBER_OF_RETRIES + 1),
+        )
+        self.assertEqual(
+            sorted(
+                os.path.basename(warning.path_spec.location)
+                for warning in extraction_warnings
+            ),
+            file_names,
+        )
+
     def testInternalProcessEventSourcesWithoutPathSpecification(self):
         """Tests the _ProcessEventSources function without a path specification."""
         # pylint: disable=protected-access
@@ -1286,6 +1345,55 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         self.assertEqual(
             worker_status.status, definitions.STATUS_INDICATOR_NOT_RESPONDING
         )
+
+    def _ProcessTestEventSources(self, test_engine, file_names):
+        """Processes event sources of test files.
+
+        Args:
+          test_engine (ExtractionMultiProcessEngine): extraction engine.
+          file_names (list[str]): names of the test files.
+
+        Returns:
+          list[ExtractionWarning]: extraction warnings.
+        """
+        # pylint: disable=protected-access
+        session = sessions.Session()
+
+        test_engine._processing_configuration = configurations.ProcessingConfiguration()
+        test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_engine._storage_file_path = os.path.join(
+                temp_directory, "storage.plaso"
+            )
+            test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+            storage_writer = sqlite_writer.SQLiteStorageWriter()
+            storage_writer.Open(path=test_engine._storage_file_path)
+
+            try:
+                for file_name in file_names:
+                    path_spec = path_spec_factory.Factory.NewPathSpec(
+                        dfvfs_definitions.TYPE_INDICATOR_OS,
+                        location=self._GetTestFilePath([file_name]),
+                    )
+                    event_source = event_sources.EventSource(path_spec=path_spec)
+                    storage_writer.AddAttributeContainer(event_source)
+
+                test_engine._ProcessEventSources(storage_writer, session.identifier)
+
+                extraction_warnings = list(
+                    storage_writer.GetAttributeContainers("extraction_warning")
+                )
+
+            finally:
+                storage_writer.Close()
+
+            test_engine._StopTaskStorage(
+                definitions.STORAGE_FORMAT_SQLITE, session.identifier, abort=True
+            )
+
+        return extraction_warnings
 
     def _ProcessEventSourcesWithRepeatingError(
         self, test_engine, fail_add_container=False
