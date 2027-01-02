@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for the OLE Compound Files (OLECF) parser."""
 
+import io
+import types
 import unittest
 
 from plaso.containers import warnings
@@ -97,6 +99,118 @@ class OLECFParserTest(test_lib.ParserTestCase):
             "unable to open file with error: pyolecf_file_open_file_object: "
         )
         self.assertTrue(test_warning.message.startswith(expected_message))
+
+    def testParseWithFailingPluginsAndAbort(self):
+        """Tests the Parse function with plugins that fail and with abort."""
+
+        class _TestPlugin:
+            """OLECF plugin that fails."""
+
+            NAME = "test"
+            REQUIRED_ITEMS = frozenset()
+
+            def __init__(self):
+                """Initializes a plugin."""
+                self.number_of_calls = 0
+
+            def UpdateChainAndProcess(self, unused_parser_mediator, **unused_kwargs):
+                """Raises RuntimeError."""
+                self.number_of_calls += 1
+                raise RuntimeError("broken")
+
+        test_file_path = self._GetTestFilePath(["Document.doc"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        parser = olecf.OLECFParser()
+        plugin = _TestPlugin()
+        default_plugin = _TestPlugin()
+        parser._plugins_per_name = {"test": plugin}
+        parser._default_plugin = default_plugin
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=self._GetTestFileEntry(["Document.doc"])
+        )
+
+        with open(test_file_path, "rb") as file_object:
+            parser.ParseFileObject(parser_mediator, file_object)
+
+        messages = [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
+        self.assertEqual(
+            messages,
+            [
+                "plugin: test unable to parse OLECF file with error: broken",
+                "plugin: olecf_default unable to parse OLECF file with error: broken",
+            ],
+        )
+
+        parser_mediator.SignalAbort()
+        with open(test_file_path, "rb") as file_object:
+            parser.ParseFileObject(parser_mediator, file_object)
+
+        self.assertEqual(plugin.number_of_calls, 1)
+        self.assertEqual(default_plugin.number_of_calls, 1)
+
+    def testParseWithoutRootItem(self):
+        """Tests the ParseFileObject function on a file without a root item."""
+
+        class _TestOLECFFile:
+            """OLECF file without a root item."""
+
+            # pylint: disable=invalid-name
+
+            root_item = None
+            is_closed = False
+            instances = []
+
+            def __init__(self):
+                """Initializes a file."""
+                self.instances.append(self)
+
+            def close(self):
+                """Closes the file."""
+                self.is_closed = True
+
+            def open_file_object(self, unused_file_object):
+                """Opens the file."""
+
+            def set_ascii_codepage(self, unused_codepage):
+                """Sets the code page."""
+
+        class _TestPlugin:
+            """OLECF plugin that records if it was used."""
+
+            NAME = "test"
+            REQUIRED_ITEMS = frozenset()
+
+            number_of_calls = 0
+
+            def UpdateChainAndProcess(self, unused_parser_mediator, **unused_kwargs):
+                """Counts the calls."""
+                self.number_of_calls += 1
+
+        parser = olecf.OLECFParser()
+        plugin = _TestPlugin()
+        parser._plugins_per_name = {"test": plugin}
+        parser._default_plugin = plugin
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        original_pyolecf = olecf.pyolecf
+        olecf.pyolecf = types.SimpleNamespace(file=_TestOLECFFile)
+        try:
+            parser.ParseFileObject(parser_mediator, io.BytesIO())
+        finally:
+            olecf.pyolecf = original_pyolecf
+
+        self.assertEqual(plugin.number_of_calls, 0)
+        self.assertTrue(_TestOLECFFile.instances[0].is_closed)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
 
 
 if __name__ == "__main__":

@@ -65,6 +65,14 @@ class XChatLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = "**** BEGIN LOGGING AT Mon Dec 31 21:11:55 2011\n"
+        invalid_text = "**** BEGIN LOGGING AT Mon Dec 32 21:11:55 2011\n"
+        self._AssertRequiredFormat(
+            xchatlog.XChatLogTextPlugin, valid_text, invalid_text
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

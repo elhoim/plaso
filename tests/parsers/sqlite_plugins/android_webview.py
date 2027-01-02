@@ -47,6 +47,25 @@ class AndroidWebView(test_lib.SQLitePluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseRowWithNonStringDomain(self):
+        """Tests the ParseRow function with a domain that is not a string."""
+        plugin = android_webview.AndroidWebViewPlugin()
+        values = {
+            "_id": 1,
+            "domain": 5,
+            "expires": 0,
+            "name": "n",
+            "path": "/p",
+            "secure": 1,
+            "value": "v",
+        }
+
+        storage_writer = self._ParseRow(plugin.ParseCookieRow, values)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.hostname, "")
+        self.assertEqual(event_data.url, "https:///p")
+
 
 if __name__ == "__main__":
     unittest.main()

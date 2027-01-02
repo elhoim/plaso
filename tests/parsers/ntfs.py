@@ -9,7 +9,9 @@ import pyfsntfs
 
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
+from dfvfs.resolver import resolver as path_spec_resolver
 
+from plaso.lib import errors
 from plaso.parsers import ntfs
 
 from tests.parsers import test_lib
@@ -420,6 +422,8 @@ class NTFSMFTParserTest(test_lib.ParserTestCase):
 class NTFSUsnJrnlParser(test_lib.ParserTestCase):
     """Tests for NTFS $UsnJrnl metadata file parser."""
 
+    # pylint: disable=protected-access
+
     def testParseImage(self):
         """Tests the Parse function on a storage media image."""
         parser = ntfs.NTFSUsnJrnlParser()
@@ -532,6 +536,78 @@ class NTFSUsnJrnlParser(test_lib.ParserTestCase):
             "extraction_warning"
         )
         self.assertEqual(number_of_warnings, 4)
+
+    def testParseUSNChangeJournalWithAbortAndInvalidNameOffset(self):
+        """Tests the _ParseUSNChangeJournal function with abort and bad offsets."""
+        parser = ntfs.NTFSUsnJrnlParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # USN record version 2 with a name offset of 59, which is invalid.
+        usn_record_data = (
+            struct.pack("<IHHQQQQIIIIHH", 62, 2, 0, 1, 5, 10, 0, 0, 0, 0, 0, 2, 59)
+            + b"a\x00"
+        )
+        usn_records = iter([usn_record_data, b""])
+        usn_change_journal = types.SimpleNamespace(
+            read_usn_record=lambda: next(usn_records), get_offset=lambda: 62
+        )
+
+        parser._ParseUSNChangeJournal(parser_mediator, usn_change_journal)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(
+            warning.message, "invalid USN record name offset: 59 at offset: 0x00000000"
+        )
+
+        parser_mediator.SignalAbort()
+        usn_records = iter([usn_record_data, b""])
+
+        parser._ParseUSNChangeJournal(parser_mediator, usn_change_journal)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+    def testParseFileObjectWithUSNChangeJournalError(self):
+        """Tests ParseFileObject with a change journal that cannot be parsed."""
+
+        class _TestNTFSUsnJrnlParser(ntfs.NTFSUsnJrnlParser):
+            """NTFS change journal parser of which parsing the journal fails."""
+
+            def _ParseUSNChangeJournal(self, parser_mediator, usn_change_journal):
+                """Raises ParseError."""
+                raise errors.ParseError("damaged journal")
+
+        test_file_path = self._GetTestFilePath(["usnjrnl.qcow2"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+        qcow_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_QCOW, parent=os_path_spec
+        )
+        volume_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_TSK_PARTITION,
+            location="/p1",
+            part_index=2,
+            start_offset=0x00007E00,
+            parent=qcow_path_spec,
+        )
+        file_object = path_spec_resolver.Resolver.OpenFileObject(volume_path_spec)
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        _TestNTFSUsnJrnlParser().ParseFileObject(parser_mediator, file_object)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(
+            warning.message,
+            "unable to parse USN change journal with error: damaged journal",
+        )
 
 
 if __name__ == "__main__":

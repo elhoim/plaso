@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Tests for the Windows Restore Point (rp.log) file parser."""
 
+import io
+import struct
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import winrestore
 
 from tests.parsers import test_lib
@@ -57,6 +60,32 @@ class RestorePointLogParserTest(test_lib.ParserTestCase):
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
+    def testParseFileObjectWithTruncatedData(self):
+        """Tests the ParseFileObject function with truncated data."""
+        parser = winrestore.RestorePointLogParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        class _TestFileObject(io.BytesIO):
+            """File-like object that reports more data than it contains."""
+
+            def get_size(self):  # pylint: disable=invalid-name
+                """Retrieves the size of the file-like object."""
+                return len(self.getvalue()) + 8
+
+        with self.assertRaises(errors.WrongParser):
+            parser.ParseFileObject(parser_mediator, _TestFileObject(bytes(4)))
+
+        # A file header with an empty description and no footer.
+        data = struct.pack("<IIQ", 1, 2, 3) + b"\x00\x00"
+        parser.ParseFileObject(parser_mediator, _TestFileObject(data))
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertTrue(
+            warning.message.startswith("unable to parse file footer with error:")
         )
 
 

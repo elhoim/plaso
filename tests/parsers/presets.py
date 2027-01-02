@@ -255,6 +255,13 @@ class ParserPresetsManagerTest(shared_test_lib.BaseTestCase):
 
     # TODO add tests for ReadFromFile
 
+    def testReadOperatingSystemArtifactValuesWithoutValues(self):
+        """Tests the _ReadOperatingSystemArtifactValues function without values."""
+        test_manager = presets.ParserPresetsManager()
+
+        with self.assertRaises(errors.MalformedPresetError):
+            test_manager._ReadOperatingSystemArtifactValues({})
+
 
 if __name__ == "__main__":
     unittest.main()

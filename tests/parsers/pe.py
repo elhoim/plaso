@@ -7,6 +7,8 @@ import struct
 import types
 import unittest
 
+import pefile
+
 from dfvfs.lib import definitions as dfvfs_definitions
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver as path_spec_resolver
@@ -505,6 +507,124 @@ class PECOFFTest(test_lib.ParserTestCase):
         """Tests the GetFormatSpecification function."""
         format_specification = pe.PEParser.GetFormatSpecification()
         self.assertIsNotNone(format_specification)
+
+    def testParseMessageTableWithDamagedStrings(self):
+        """Tests the _ParseMessageTable function with damaged strings."""
+        parser = pe.PEParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        message_table = artifacts.WindowsEventLogMessageTableArtifact(
+            language_identifier=1033
+        )
+        # One entry for message 1, of which the string is at offset 16.
+        table_data = struct.pack("<IIII", 1, 1, 1, 16)
+
+        for string_data, expected_message in (
+            (b"\x08", "Unable to read message table string: 0x00000001"),
+            (struct.pack("<HH", 3, 0), "Invalid elements data size: -1"),
+        ):
+            with self.assertRaisesRegex(errors.ParseError, expected_message):
+                parser._ParseMessageTable(
+                    parser_mediator, message_table, table_data + string_data
+                )
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers(
+                "windows_eventlog_message_string"
+            ),
+            0,
+        )
+
+    def testParseResourcesWithUnreadableData(self):
+        """Tests parsing resources of which the data cannot be read."""
+
+        class _TestUnreadablePEObject(TestPEObject):
+            """PE object of which the resource data cannot be read."""
+
+            def get_data(self, rva, length):  # pylint: disable=invalid-name
+                """Raises PEFormatError."""
+                raise pefile.PEFormatError("test")
+
+        parser = pe.PEParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        message_file = artifacts.WindowsEventLogMessageFileArtifact()
+
+        entries = [
+            types.SimpleNamespace(
+                id=0x0409,
+                data=types.SimpleNamespace(
+                    struct=types.SimpleNamespace(OffsetToData=offset, Size=4)
+                ),
+            )
+            for offset in (None, 0)
+        ]
+        resource = types.SimpleNamespace(
+            directory=types.SimpleNamespace(
+                entries=[
+                    types.SimpleNamespace(
+                        directory=types.SimpleNamespace(entries=entries)
+                    )
+                ]
+            )
+        )
+
+        parser._ParseMessageTableResource(
+            parser_mediator, _TestUnreadablePEObject(), message_file, resource
+        )
+        parser._ParseWevtTemplateResource(
+            parser_mediator, _TestUnreadablePEObject(), message_file, resource
+        )
+
+        messages = [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
+        self.assertEqual(
+            messages,
+            [
+                "unable to read message table data with error: 'test'",
+                "unable to read WEVT_TEMPLATE data with error: 'test'",
+            ],
+        )
+
+    def testParseMessageTableWithEmptyString(self):
+        """Tests the _ParseMessageTable function with a string of size 0."""
+
+        class _TestPEParser(pe.PEParser):
+            """PE parser that reads message table strings of size 0."""
+
+            def _ReadStructureFromByteStream(
+                self, byte_stream, file_offset, data_type_map, context=None
+            ):
+                """Reads a structure from a byte stream."""
+                if data_type_map.name == "message_table_string":
+                    return types.SimpleNamespace(data=b"", data_size=0, flags=0)
+
+                return super()._ReadStructureFromByteStream(
+                    byte_stream, file_offset, data_type_map, context=context
+                )
+
+        parser = _TestPEParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        message_table = artifacts.WindowsEventLogMessageTableArtifact(
+            language_identifier=1033
+        )
+        # One entry for message 1, of which the string is at offset 16.
+        data = struct.pack("<IIII", 1, 1, 1, 16) + bytes(4)
+
+        with self.assertRaisesRegex(
+            errors.ParseError, "Invalid message table string size: 0 at offset: 16"
+        ):
+            parser._ParseMessageTable(parser_mediator, message_table, data)
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers(
+                "windows_eventlog_message_string"
+            ),
+            0,
+        )
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@
 import io
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import mediator as parsers_mediator
 from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import winfirewall
@@ -13,6 +14,8 @@ from tests.parsers.text_plugins import test_lib
 
 class WinFirewallLogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the Windows firewall log text parser plugin."""
+
+    # pylint: disable=protected-access
 
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
@@ -84,6 +87,65 @@ class WinFirewallLogTextPluginTest(test_lib.TextPluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 7)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithUnknownFieldAndComments(self):
+        """Tests the Process function with unknown fields and later comments."""
+        plugin = winfirewall.WinFirewallLogTextPlugin()
+        text = (
+            "#Version: 1.5\n"
+            "#Software: Microsoft Windows Firewall\n"
+            "#Time Format: UTC\n"
+            "#Fields: date  time action bogus\n"
+            "2005-04-11 08:05:57 DROP a\n"
+            "#Time Format: Local\n"
+            "#Fields: date time action\n"
+            "2005-04-11 08:05:58 OPEN\n"
+        )
+
+        storage_writer = self._ParseTextWithPlugin(plugin, text)
+
+        event_data_list = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertEqual(
+            [event_data.action for event_data in event_data_list], ["DROP", "OPEN"]
+        )
+        self.assertFalse(event_data_list[0].last_written_time.is_local_time)
+        self.assertTrue(event_data_list[1].last_written_time.is_local_time)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(
+            warning.message,
+            "missing definition for field: bogus defaulting to WORD_OR_BLANK",
+        )
+
+    def testProcessWithUnsupportedHeader(self):
+        """Tests the Process function with unsupported headers."""
+        for text in ("bogus\n", "bogus\n#Version: 1.5\n"):
+            plugin = winfirewall.WinFirewallLogTextPlugin()
+
+            storage_writer = self._ParseTextWithPlugin(plugin, text)
+
+            warning = storage_writer.GetAttributeContainerByIndex(
+                "extraction_warning", 0
+            )
+            self.assertIn("unable to parse header", warning.message)
+
+    def testParseHeaderAndTimeElementsWithErrors(self):
+        """Tests the _ParseHeader and _ParseTimeElements functions with errors."""
+
+        class _TestWinFirewallLogTextPlugin(winfirewall.WinFirewallLogTextPlugin):
+            """Text log file plugin with a grammar that fails."""
+
+            _HEADER_GRAMMAR = test_lib.TestFailingGrammar()
+
+        plugin = _TestWinFirewallLogTextPlugin()
+        text_reader = text_parser.EncodedTextReader(io.BytesIO(b"text\n"))
+        text_reader.ReadLines()
+
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseHeader(None, text_reader)
+
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseTimeElements({"date": (2005, 13, 1), "time": (1, 2, 3)})
 
 
 if __name__ == "__main__":

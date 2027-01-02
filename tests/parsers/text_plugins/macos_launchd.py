@@ -74,6 +74,20 @@ class MacOSLaunchdLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 36603)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "2023-06-08 14:51:38.987368 (restore-datapartition) <Notice>: Doing boot "
+            "task\n"
+        )
+        invalid_text = (
+            "2023-13-08 14:51:38.987368 (restore-datapartition) <Notice>: Doing boot "
+            "task\n"
+        )
+        self._AssertRequiredFormat(
+            macos_launchd.MacOSLaunchdLogTextPlugin, valid_text, invalid_text
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

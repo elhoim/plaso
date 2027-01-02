@@ -145,6 +145,22 @@ class SCCMTextPluginTest(test_lib.TextPluginTestCase):
             plugin._GetValueFromStructure(structure, "component"), "AppEnforce"
         )
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "<![LOG[    A user is logged on to the "
+            'system.]LOG]!><time="19:33:19.766-330" date="11-28-2014" '
+            'component="AppEnforce" context="" type="1" thread="8744" '
+            'file="appprovider.cpp:2083">\n'
+        )
+        invalid_text = (
+            "<![LOG[    A user is logged on to the "
+            'system.]LOG]!><time="19:33:19.766-330" date="13-28-2014" '
+            'component="AppEnforce" context="" type="1" thread="8744" '
+            'file="appprovider.cpp:2083">\n'
+        )
+        self._AssertRequiredFormat(sccm.SCCMTextPlugin, valid_text, invalid_text)
+
 
 if __name__ == "__main__":
     unittest.main()

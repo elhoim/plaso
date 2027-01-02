@@ -83,6 +83,35 @@ class WindowsPCADicParserTest(test_lib.ParserTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testVerifyRowWithUnsupportedRows(self):
+        """Tests the VerifyRow function with unsupported rows."""
+        parser = winpca.WindowsPCADicParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        for row in (
+            {"program": "C:\\a.exe"},
+            {"program": "C:\\a.exe", "datetime": "yesterday"},
+        ):
+            self.assertFalse(parser.VerifyRow(parser_mediator, row))
+
+    def testParseRowWithInvalidDateTime(self):
+        """Tests the ParseRow function with an invalid date and time."""
+        for parser in (winpca.WindowsPCADB0Parser(), winpca.WindowsPCADicParser()):
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+            row = dict.fromkeys(parser.COLUMNS, "value")
+
+            parser.ParseRow(parser_mediator, 0, row)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.assertIsNone(event_data.last_execution_time)
+            self.assertEqual(event_data.executable, "value")
+            warning = storage_writer.GetAttributeContainerByIndex(
+                "extraction_warning", 0
+            )
+            self.assertEqual(warning.message, "Unsupported date and time string: value")
+
 
 if __name__ == "__main__":
     unittest.main()

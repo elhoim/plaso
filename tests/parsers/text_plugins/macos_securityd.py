@@ -6,6 +6,7 @@ import unittest
 
 from dfvfs.helpers import fake_file_system_builder
 
+from plaso.lib import errors
 from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import macos_securityd
 
@@ -14,6 +15,8 @@ from tests.parsers.text_plugins import test_lib
 
 class MacOSSecuritydLogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests the MacOS security daemon (securityd) log file text parser plugin."""
+
+    # pylint: disable=protected-access
 
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
@@ -123,6 +126,31 @@ class MacOSSecuritydLogTextPluginTest(test_lib.TextPluginTestCase):
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 3)
         event_data_2 = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.assertEqual(event_data_2.message_body, "Repeated 5 times: first message")
+
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "Feb 26 19:11:56 secd[1] <Error> [user{} ]: "
+            "securityd_xpc_dictionary_handler EscrowSecurityAl[3273] DeviceInCircle\n"
+        )
+        invalid_text = (
+            "Feb 32 19:11:56 secd[1] <Error> [user{} ]: "
+            "securityd_xpc_dictionary_handler EscrowSecurityAl[3273] DeviceInCircle\n"
+        )
+        self._AssertRequiredFormat(
+            macos_securityd.MacOSSecuritydLogTextPlugin, valid_text, invalid_text
+        )
+
+    def testParseRecordRepeatedLineWithoutPreviousLine(self):
+        """Tests the _ParseRecord function with an orphaned repeated line."""
+        plugin = macos_securityd.MacOSSecuritydLogTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseRecord(parser_mediator, "repeated_log_line", {})
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
 
 if __name__ == "__main__":

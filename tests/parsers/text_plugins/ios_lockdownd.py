@@ -86,6 +86,20 @@ class IOSLockdowndLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 99)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "10/13/21 07:57:42.865446 pid=69 set_response_error: handle_get_value "
+            "MissingValue\n"
+        )
+        invalid_text = (
+            "13/13/21 07:57:42.865446 pid=69 set_response_error: handle_get_value "
+            "MissingValue\n"
+        )
+        self._AssertRequiredFormat(
+            ios_lockdownd.IOSLockdowndLogTextPlugin, valid_text, invalid_text
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

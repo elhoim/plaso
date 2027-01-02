@@ -3,6 +3,9 @@
 
 import unittest
 
+from dfwinreg import definitions as dfwinreg_definitions
+from dfwinreg import fake as dfwinreg_fake
+
 from plaso.parsers.winreg_plugins import msie_zones
 
 from tests.parsers.winreg_plugins import test_lib
@@ -391,6 +394,55 @@ class MSIEZoneSettingsPluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithoutSubkeys(self):
+        """Tests the Process function on a key without zone sub keys."""
+        key_path = (
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\"
+            "Internet Settings\\Zones"
+        )
+        registry_key = self._CreateRegistryKey(key_path)
+        plugin = msie_zones.MSIEZoneSettingsPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        self.assertEqual(
+            self._GetWarningMessages(storage_writer),
+            [f"Key: {key_path:s} missing subkeys."],
+        )
+
+    def testProcessWithDamagedSettings(self):
+        """Tests the Process function with unsupported and unreadable settings."""
+        zone_key = dfwinreg_fake.FakeWinRegistryKey(
+            "1",
+            values=[
+                self._CreateIntegerValue("1001", 3),
+                self._CreateBinaryValue("1004", b"\x01"),
+                # A string that cannot be decoded.
+                dfwinreg_fake.FakeWinRegistryValue(
+                    "1200", data=b"\x00", data_type=dfwinreg_definitions.REG_SZ
+                ),
+            ],
+        )
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\"
+            "Internet Settings\\Zones",
+            subkeys=[zone_key],
+        )
+        plugin = msie_zones.MSIEZoneSettingsPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertEqual(event_data.settings, [("1001", 3)])
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("recovery_warning"), 0
+        )
+        messages = " | ".join(self._GetWarningMessages(storage_writer))
+        self.assertIn("unable to extract MSIE zone setting: '1004'", messages)
+        self.assertIn("unsupported value data type: 'REG_BINARY'", messages)
+        self.assertIn("from value: 1200 in key", messages)
 
 
 if __name__ == "__main__":

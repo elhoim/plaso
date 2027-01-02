@@ -135,6 +135,8 @@ class TestSQLitePluginWithFailingRow(TestSQLitePlugin):
 class SQLiteInterfaceTest(test_lib.SQLitePluginTestCase):
     """Tests for the SQLite plugin interface."""
 
+    # pylint: disable=protected-access
+
     def testProcessWithWAL(self):
         """Tests the Process function on a database with WAL file."""
         plugin = TestSQLitePlugin()
@@ -454,6 +456,45 @@ class SQLiteInterfaceTest(test_lib.SQLitePluginTestCase):
 
         fresh_mediator = self._CreateParserMediator(storage_writer)
         missing_plugin.Process(fresh_mediator, cache=cache, database=row_db)
+
+    def testGetDateTimeStringRowValueWithInvalidString(self):
+        """Tests the _GetDateTimeStringRowValue function with invalid strings."""
+        plugin = TestSQLitePlugin()
+        row = _FakeRow({"time": "not a date"})
+
+        date_time = plugin._GetDateTimeStringRowValue(1, row, "time")
+
+        self.assertIsNone(date_time)
+
+    def testParseSQLiteDatabaseWithReadError(self):
+        """Tests the _ParseSQLiteDatabase function with rows that cannot be read."""
+
+        class _DamagedDatabase:
+            """Database of which reading the rows fails."""
+
+            def Query(self, query):  # pylint: disable=unused-argument
+                """Yields no rows and raises a database error."""
+                yield from ()
+                raise sqlite3.DatabaseError("database disk image is malformed")
+
+        plugin = TestSQLitePlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        plugin._ParseSQLiteDatabase(
+            parser_mediator,
+            _DamagedDatabase(),
+            "SELECT 1",
+            plugin.ParseMyTableRow,
+            sqlite.SQLiteCache(),
+        )
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(
+            warning.message,
+            "unable to read rows for query: SELECT 1 on database with error: "
+            "database disk image is malformed",
+        )
 
 
 if __name__ == "__main__":

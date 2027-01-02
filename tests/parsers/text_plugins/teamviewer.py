@@ -97,6 +97,14 @@ UserAccount:        SYSTEM"""
         self.CheckEventData(event_data, expected_event_values_single_line)
         self.assertTrue(event_data.recorded_time.is_local_time)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = "2024/02/16 06:05:19.349  2136       3688  0   Logger started.\n"
+        invalid_text = "2024/13/16 06:05:19.349  2136       3688  0   Logger started.\n"
+        self._AssertRequiredFormat(
+            teamviewer.TeamViewerApplicationLogTextPlugin, valid_text, invalid_text
+        )
+
 
 class TeamViewerConnectionsIncomingLogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the TeamViewer connections_incoming.txt log parser plugin."""
@@ -135,6 +143,24 @@ class TeamViewerConnectionsIncomingLogTextPluginTest(test_lib.TextPluginTestCase
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "1660360496\tTestUser\t16-02-2024 14:16:32\t16-02-2024 "
+            "14:18:36\tIEUser\tRemoteControl\t{b3a4df33-d027-44d5-b50f-4e61115494d4}\t"
+            "\n"
+        )
+        invalid_text = (
+            "1660360496\tTestUser\t16-02-2024 14:16:32\t16-13-2024 "
+            "14:18:36\tIEUser\tRemoteControl\t{b3a4df33-d027-44d5-b50f-4e61115494d4}\t"
+            "\n"
+        )
+        self._AssertRequiredFormat(
+            teamviewer.TeamViewerConnectionsIncomingLogTextPlugin,
+            valid_text,
+            invalid_text,
+        )
+
 
 class TeamViewerConnectionsOutgoingLogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the TeamViewer Connections.txt log file parser plugin."""
@@ -171,6 +197,32 @@ class TeamViewerConnectionsOutgoingLogTextPluginTest(test_lib.TextPluginTestCase
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "1660360496                      20-02-2024 13:10:33             "
+            "20-02-2024 13:11:52             IEUser                          "
+            "RemoteControl                   {b35110b2-7dc5-4bb9-8d54-ca80953f65f8}\n"
+        )
+        invalid_text = (
+            "1660360496                      20-02-2024 13:10:33             "
+            "20-13-2024 13:11:52             IEUser                          "
+            "RemoteControl                   {b35110b2-7dc5-4bb9-8d54-ca80953f65f8}\n"
+        )
+        self._AssertRequiredFormat(
+            teamviewer.TeamViewerConnectionsOutgoingLogTextPlugin,
+            valid_text,
+            invalid_text,
+        )
+
+    def testCheckRequiredFormatWithUnsupportedLine(self):
+        """Tests the CheckRequiredFormat function of the connections plugins."""
+        for plugin in (
+            teamviewer.TeamViewerConnectionsOutgoingLogTextPlugin(),
+            teamviewer.TeamViewerConnectionsIncomingLogTextPlugin(),
+        ):
+            self.assertFalse(self._CheckPluginRequiredFormat(plugin, "bogus\n"))
 
 
 if __name__ == "__main__":

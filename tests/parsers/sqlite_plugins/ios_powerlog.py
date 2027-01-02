@@ -11,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class IOSPowerlogApplicationUsagePluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the SQLite parser plugin for iOS powerlog database files."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Test the Process function on a PLSQL file."""
         plugin = ios_powerlog.IOSPowerlogApplicationUsagePlugin()
@@ -40,6 +42,16 @@ class IOSPowerlogApplicationUsagePluginTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetDateTimeRowValueWithUnsupportedValues(self):
+        """Tests the _GetDateTimeRowValue function with unsupported values."""
+        plugin = ios_powerlog.IOSPowerlogApplicationUsagePlugin()
+
+        self._AssertDateTimeRowValue(
+            plugin._GetDateTimeRowValue,
+            (None, "", True, float("nan")),
+            "1989-01-05T10:40:00+00:00",
+        )
 
 
 if __name__ == "__main__":

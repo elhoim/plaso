@@ -11,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class MacOSTCCPluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the MacOS TCC plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Tests the Process function on a MacOS TCC file."""
         plugin = macos_tcc.MacOSTCCPlugin()
@@ -43,6 +45,16 @@ class MacOSTCCPluginTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetDateTimeRowValueWithUnsupportedValues(self):
+        """Tests the _GetDateTimeRowValue function with unsupported values."""
+        plugin = macos_tcc.MacOSTCCPlugin()
+
+        self._AssertDateTimeRowValue(
+            plugin._GetDateTimeRowValue,
+            (None, "", True, 1.5),
+            "1989-01-05T10:40:00+00:00",
+        )
 
 
 if __name__ == "__main__":

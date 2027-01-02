@@ -13,6 +13,20 @@ class SymantecAccessProtectionUnitTest(test_lib.ParserTestCase):
 
     # pylint: disable=protected-access
 
+    def _CreateRow(self, **values):
+        """Creates a row of a log file.
+
+        Args:
+          values (dict[str, str]): values of specific columns.
+
+        Returns:
+          dict[str, str]: fields of the row.
+        """
+        row = dict.fromkeys(symantec.SymantecParser.COLUMNS, "")
+        row.update({"category": "1", "event_code": "1", "timestamp": "200A13080122"})
+        row.update(values)
+        return row
+
     def testParse(self):
         """Tests the Parse function."""
         parser = symantec.SymantecParser()
@@ -104,6 +118,44 @@ class SymantecAccessProtectionUnitTest(test_lib.ParserTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testVerifyRow(self):
+        """Tests the VerifyRow function."""
+        parser = symantec.SymantecParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        for values, expected_result in (
+            ({}, True),
+            ({"timestamp": "ZZ0A13080122"}, False),
+            ({"event_code": "x"}, False),
+            ({"event_code": "0"}, False),
+            ({"event_code": "78"}, False),
+            ({"category": "x"}, False),
+            ({"category": "0"}, False),
+            ({"category": "5"}, False),
+        ):
+            result = parser.VerifyRow(parser_mediator, self._CreateRow(**values))
+
+            self.assertEqual(result, expected_result, values)
+
+    def testParseRowWithInvalidTimestamp(self):
+        """Tests the ParseRow function with an invalid timestamp."""
+        parser = symantec.SymantecParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        parser.ParseRow(
+            parser_mediator, 0, self._CreateRow(timestamp="ZZ0A13080122", username="u")
+        )
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.last_written_time)
+        self.assertEqual(event_data.username, "u")
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertTrue(
+            warning.message.startswith("unable to parse timestamp: ZZ0A13080122")
+        )
 
 
 if __name__ == "__main__":

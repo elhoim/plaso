@@ -4637,6 +4637,242 @@ class UUIDTextFileTest(shared_test_lib.BaseTestCase):
         test_file.Close()
 
 
+class UnifiedLoggingDamagedDataTest(shared_test_lib.BaseTestCase):
+    """Tests the handling of damaged or unsupported Unified Logging data."""
+
+    # pylint: disable=protected-access
+
+    def testFormatValueWithUnsupportedCharacter(self):
+        """Tests FormatValue with a value that is not a character."""
+        format_string_operator = unified_logging.FormatStringOperator(specifier="c")
+
+        for decoder in (
+            unified_logging.SignpostDescriptionAttributeFormatStringDecoder(),
+            unified_logging.SignpostTelemetryNumberFormatStringDecoder(),
+        ):
+            formatted_value = decoder.FormatValue(
+                b"\xff\xff\xff\x7f", format_string_operator=format_string_operator
+            )
+
+            self.assertIn("<decode: unsupported value>", formatted_value)
+
+    def testFormatValueWithUnsupportedSignedFormatString(self):
+        """Tests FormatValue with a format string that cannot format integers."""
+
+        class _TestFormatStringOperator(unified_logging.FormatStringOperator):
+            """Format string operator with a string format for integers."""
+
+            def GetPythonFormatString(self):
+                """Retrieves the Python format string."""
+                return "{0:s}"
+
+        format_string_operator = _TestFormatStringOperator(specifier="d")
+
+        for decoder in (
+            unified_logging.SignpostDescriptionAttributeFormatStringDecoder(),
+            unified_logging.SignpostTelemetryNumberFormatStringDecoder(),
+        ):
+            formatted_value = decoder.FormatValue(
+                b"\x01\x00\x00\x00", format_string_operator=format_string_operator
+            )
+
+            self.assertIn("<decode: unsupported value>", formatted_value)
+
+    def testOpenWithoutFileObject(self):
+        """Tests the Open function with a file entry without a file object."""
+        file_entry = types.SimpleNamespace(GetFileObject=lambda: None)
+        test_file = unified_logging.DSCFile()
+
+        with self.assertRaisesRegex(errors.ParseError, "Unable to open file"):
+            test_file.Open(file_entry)
+
+        self.assertIsNone(test_file._file_object)
+
+    def testReadDSCFileWithInvalidUUIDIndex(self):
+        """Tests reading a DSC file with a range with an invalid UUID index."""
+
+        class _TestDSCFile(unified_logging.DSCFile):
+            """DSC file with a range that refers to a missing UUID."""
+
+            def _ReadFileHeader(self, file_object):
+                """Returns a file header."""
+                return types.SimpleNamespace(
+                    major_format_version=2, number_of_ranges=1, number_of_uuids=0
+                )
+
+            def _ReadRangeDescriptors(self, *unused_arguments):
+                """Returns a range."""
+                return [types.SimpleNamespace(uuid_index=0)]
+
+            def _ReadUUIDDescriptors(self, *unused_arguments):
+                """Returns no UUIDs."""
+                return []
+
+        test_file = _TestDSCFile()
+
+        with self.assertRaisesRegex(errors.ParseError, "Invalid DSC UUID index: 0"):
+            test_file.ReadFileObject(io.BytesIO())
+
+    def testReadTimesyncRecordsWithInvalidRecordSize(self):
+        """Tests reading a timesync record with an invalid size."""
+
+        class _TestTimesyncDatabaseFile(unified_logging.TimesyncDatabaseFile):
+            """Timesync database file with an empty record."""
+
+            def _ReadRecord(self, file_object, file_offset):
+                """Returns a record of size 0."""
+                return types.SimpleNamespace(record_size=0), 0
+
+        test_file = _TestTimesyncDatabaseFile()
+        test_file._file_entry = types.SimpleNamespace(size=16)
+
+        with self.assertRaisesRegex(errors.ParseError, "Invalid timesync record size"):
+            list(test_file.ReadRecords())
+
+    def testBuildCatalogProcessInformationEntriesWithInvalidIndex(self):
+        """Tests building the catalog lookup table with invalid UUID indexes."""
+
+        class _TestTraceV3File(unified_logging.TraceV3File):
+            """Tracev3 file without catalog sub system strings."""
+
+            def _GetCatalogSubSystemStringMap(self, catalog):
+                """Returns an empty map."""
+                return {}
+
+        test_file = _TestTraceV3File()
+
+        for main_uuid_index, dsc_uuid_index, expected_message in (
+            (0, -1, "Invalid main UUID index: 0"),
+            (-1, 0, "Invalid DSC UUID index: 0"),
+        ):
+            entry = types.SimpleNamespace(
+                dsc_uuid_index=dsc_uuid_index, main_uuid_index=main_uuid_index
+            )
+            catalog = types.SimpleNamespace(
+                process_information_entries=[entry],
+                sub_system_strings=[],
+                uuids=[],
+            )
+
+            with self.assertRaisesRegex(errors.ParseError, expected_message):
+                test_file._BuildCatalogProcessInformationEntries(catalog)
+
+    def testGetImageValuesWithInvalidUUIDIndex(self):
+        """Tests the _GetImageValues function with an invalid UUID index."""
+        test_file = unified_logging.TraceV3File()
+        test_file._catalog = types.SimpleNamespace(uuids=[])
+        uuid_entry = types.SimpleNamespace(
+            load_address_lower=0, load_address_upper=0, size=16, uuid_index=1
+        )
+        process_information_entry = types.SimpleNamespace(uuid_entries=[uuid_entry])
+        tracepoint = types.SimpleNamespace(flags=0x0008)
+        data_object = types.SimpleNamespace(
+            load_address_lower=8, load_address_upper=None
+        )
+
+        with self.assertRaisesRegex(errors.ParseError, "Invalid catalog UUID index"):
+            test_file._GetImageValues(
+                process_information_entry, tracepoint, data_object, 0, False
+            )
+
+    def testReadChunkSetWithDamagedData(self):
+        """Tests the _ReadChunkSet function with damaged LZ4 data."""
+        test_file = unified_logging.TraceV3File()
+
+        for chunk_data, expected_message in (
+            (
+                b"bv41" + struct.pack("<II", 64 * 1024 * 1024 + 1, 4) + bytes(4),
+                "exceeds maximum",
+            ),
+            (
+                b"bv41" + struct.pack("<II", 16, 4) + b"\xff\xff\xff\xff",
+                "Unable to decompress LZ4 chunk",
+            ),
+        ):
+            chunk_header = types.SimpleNamespace(chunk_data_size=len(chunk_data))
+
+            with self.assertRaisesRegex(errors.ParseError, expected_message):
+                list(
+                    test_file._ReadChunkSet(io.BytesIO(chunk_data), 0, chunk_header, {})
+                )
+
+    def testReadDataWithUnsupportedValues(self):
+        """Tests reading tracepoint and chunk data with unsupported values."""
+        test_file = unified_logging.TraceV3File()
+
+        # 1 frame with identifier index 0 and no identifiers.
+        backtrace_data = struct.pack("<HBBBBIB", 1, 0, 0, 1, 0, 0x10, 0)
+        with self.assertRaisesRegex(errors.ParseError, "Invalid backtrace identifier"):
+            test_file._ReadBacktraceData(0x1000, backtrace_data, 0)
+
+        test_file._catalog_process_information_entries = {
+            "1@2": types.SimpleNamespace()
+        }
+        chunk_data = struct.pack("<QIBBHHHHBBQ", 1, 2, 0, 0, 0, 1000, 0, 0, 0, 0, 0)
+        with self.assertRaisesRegex(errors.ParseError, "Firehose public data size"):
+            list(test_file._ReadFirehoseChunkData(chunk_data, 0, {}))
+
+        trace = types.SimpleNamespace(number_of_values=3)
+        with self.assertRaisesRegex(errors.ParseError, "Number of trace values: 3"):
+            test_file._ReadFirehoseTracepointTraceValuesData(trace, b"abc", None)
+
+    def testReadStateDumpChunkDataWithInvalidDecoderName(self):
+        """Tests reading a statedump with a decoder name that is not UTF-8."""
+
+        class _TestTraceV3File(unified_logging.TraceV3File):
+            """Trace v3 file that reads a statedump with an invalid name."""
+
+            def _ReadStructureFromByteStream(self, *unused_args, **unused_kwargs):
+                """Returns a statedump chunk."""
+                return types.SimpleNamespace(
+                    decoder_type=b"\x00",
+                    library=b"\xff\x00",
+                    proc_id_lower=2,
+                    proc_id_upper=1,
+                    state_data_type=0x03,
+                )
+
+        test_file = _TestTraceV3File()
+        test_file._catalog_process_information_entries = {
+            "1@2": types.SimpleNamespace()
+        }
+
+        with self.assertRaisesRegex(errors.ParseError, "statedump decoder name"):
+            list(test_file._ReadStateDumpChunkData(b"", 0))
+
+    def testReadTimesyncRecordsWithInvalidTimebase(self):
+        """Tests reading timesync records with a timebase denominator of 0."""
+        boot_record = types.SimpleNamespace(
+            boot_identifier="boot", timebase_denominator=0
+        )
+
+        class _TestTraceV3File(unified_logging.TraceV3File):
+            """Trace v3 file with a single timesync record."""
+
+            def _OpenTimesyncDatabaseFile(self, file_entry):
+                """Returns a timesync database file."""
+                return types.SimpleNamespace(
+                    Close=lambda: None, ReadRecords=lambda: [boot_record]
+                )
+
+        directory = types.SimpleNamespace(
+            sub_file_entries=[types.SimpleNamespace(name="1.timesync")]
+        )
+        test_file = _TestTraceV3File(
+            file_system=types.SimpleNamespace(
+                GetFileEntryByPathSpec=lambda path_spec: directory
+            )
+        )
+        test_file._file_entry = types.SimpleNamespace(
+            path_spec=types.SimpleNamespace(parent=None),
+            type_indicator=dfvfs_definitions.TYPE_INDICATOR_OS,
+        )
+        test_file._timesync_path = "/timesync"
+
+        with self.assertRaisesRegex(errors.ParseError, "timebase denominator: 0"):
+            test_file._ReadTimesyncRecords("boot")
+
+
 class UnifiedLoggingParserTest(test_lib.ParserTestCase):
     """Tests for the Apple Unified Logging (AUL) tracev3 file parser."""
 
@@ -4659,6 +4895,19 @@ class UnifiedLoggingParserTest(test_lib.ParserTestCase):
             parent=test_path_spec,
             volume_index=0,
         )
+
+    def _OpenTraceV3FileEntry(self):
+        """Opens the Persist tracev3 file entry of the test image.
+
+        Returns:
+          dfvfs.FileEntry: file entry.
+        """
+        test_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_APFS,
+            location="/private/var/db/Diagnostics/Persist/0000000000000001.tracev3",
+            parent=self._parent_path_spec,
+        )
+        return path_spec_resolver.Resolver.OpenFileEntry(test_path_spec)
 
     def testParseWithPersistTraceV3(self):
         """Tests the Parse function with a Persist tracev3 file."""
@@ -4838,6 +5087,44 @@ class UnifiedLoggingParserTest(test_lib.ParserTestCase):
 
         with self.assertRaises(errors.WrongParser):
             parser.ParseFileEntry(parser_mediator, file_entry)
+
+    def testParseFileEntryWithAbort(self):
+        """Tests the ParseFileEntry function with abort."""
+        parser = unified_logging.UnifiedLoggingParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+
+        parser.ParseFileEntry(parser_mediator, self._OpenTraceV3FileEntry())
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+    def testParseFileEntryWithDamagedData(self):
+        """Tests the ParseFileEntry function with damaged data."""
+        file_object = self._OpenTraceV3FileEntry().GetFileObject()
+        # The header chunk of a valid file, which has a data size of 208 bytes.
+        header_data = file_object.read(224)
+        parser = unified_logging.UnifiedLoggingParser()
+
+        def _CreateFileEntry(data):
+            file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+            file_system_builder.AddFile("/test.tracev3", data)
+            return file_system_builder.file_system.GetFileEntryByPath("/test.tracev3")
+
+        # A chunk with an unsupported chunk tag after the header chunk.
+        data = header_data + struct.pack("<IIQ", 0xFFFF, 0, 0)
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        parser.ParseFileEntry(parser_mediator, _CreateFileEntry(data))
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertIn("Unsupported chunk tag: 0xffff", warning.message)
+
+        # A header chunk with a timebase denominator of 0.
+        data = header_data[:20] + bytes(4) + header_data[24:]
+        with self.assertRaisesRegex(errors.WrongParser, "timebase denominator: 0"):
+            parser.ParseFileEntry(parser_mediator, _CreateFileEntry(data))
 
 
 @contextlib.contextmanager

@@ -1,5 +1,9 @@
 """Text parser plugin related functions and classes for testing."""
 
+import io
+
+import pyparsing
+
 from plaso.containers import events
 from plaso.parsers import mediator as parsers_mediator
 from plaso.parsers import text_parser
@@ -7,8 +11,79 @@ from plaso.parsers import text_parser
 from tests.parsers import test_lib
 
 
+class TestFailingGrammar:
+    """Grammar for testing, of which parsing or scanning a string fails."""
+
+    # pylint: disable=invalid-name
+
+    def parse_string(self, unused_string):
+        """Parses a string.
+
+        Raises:
+          ParseException: always.
+        """
+        raise pyparsing.ParseException("test")
+
+    def scan_string(self, unused_string, **unused_kwargs):
+        """Scans a string.
+
+        Raises:
+          ParseException: always.
+        """
+        raise pyparsing.ParseException("test")
+
+
 class TextPluginTestCase(test_lib.ParserTestCase):
     """Text parser plugin test case."""
+
+    def _AssertRequiredFormat(self, plugin_class, valid_text, invalid_text):
+        """Asserts a text log plugin only accepts the valid text.
+
+        Args:
+          plugin_class (type): class of the text log file plugin.
+          valid_text (str): text that has the required format.
+          invalid_text (str): text that does not have the required format.
+        """
+        self.assertTrue(self._CheckPluginRequiredFormat(plugin_class(), valid_text))
+        self.assertFalse(self._CheckPluginRequiredFormat(plugin_class(), invalid_text))
+
+    def _CheckPluginRequiredFormat(self, plugin, text):
+        """Checks if text has the required format of a text log plugin.
+
+        Args:
+          plugin (TextPlugin): text log file plugin.
+          text (str): text of the log file.
+
+        Returns:
+          bool: result of CheckRequiredFormat of the plugin.
+        """
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        encoding = plugin.ENCODING or "utf-8"
+        file_object = io.BytesIO(text.encode(encoding))
+        text_reader = text_parser.EncodedTextReader(file_object, encoding=encoding)
+        text_reader.ReadLines()
+
+        return plugin.CheckRequiredFormat(parser_mediator, text_reader)
+
+    def _ParseTextWithPlugin(self, plugin, text):
+        """Parses text with a text log plugin.
+
+        Args:
+          plugin (TextPlugin): text log file plugin.
+          text (str): text of the log file.
+
+        Returns:
+          FakeStorageWriter: storage writer.
+        """
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = io.BytesIO(text.encode(plugin.ENCODING or "utf-8"))
+        plugin.UpdateChainAndProcess(parser_mediator, file_object=file_object)
+
+        return storage_writer
 
     def _ParseTextFileWithPlugin(self, path_segments, plugin):
         """Parses a file as a text log file and returns an event generator.

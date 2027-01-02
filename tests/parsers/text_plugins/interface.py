@@ -1181,6 +1181,74 @@ class TextPluginTest(test_lib.ParserTestCase):
             ),
         )
 
+    def testSkipLinesUntilMatchAtEndOfTextAndAbort(self):
+        """Tests the _SkipLinesUntilMatch function without lines and with abort."""
+        plugin = _ResyncTestTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        text_reader = text_parser.EncodedTextReader(io.BytesIO(b""))
+        self.assertTrue(plugin._SkipLinesUntilMatch(parser_mediator, text_reader))
+
+        parser_mediator.SignalAbort()
+        text_reader = text_parser.EncodedTextReader(io.BytesIO(b"bogus\n"))
+        self.assertTrue(plugin._SkipLinesUntilMatch(parser_mediator, text_reader))
+        self.assertEqual(text_reader.lines, "")
+
+    def testScoreTextWithUnterminatedAndEmptyMatches(self):
+        """Tests the ScoreText function with unterminated and empty matches."""
+        plugin = _ResyncTestTextPlugin()
+
+        self.assertEqual(plugin.ScoreText("bogus"), (0, 1, 0))
+
+        class _TestEmptyMatchPlugin(_ResyncTestTextPlugin):
+            """Text plugin of which every match is empty."""
+
+            def _ParseString(self, string):
+                """Returns an empty match."""
+                return "record", None, 0, 0
+
+        plugin = _TestEmptyMatchPlugin()
+
+        self.assertEqual(plugin.ScoreText("first\nsecond"), (0, 0, 0))
+
+    def testTruncateContinuation(self):
+        """Tests the _TruncateContinuation function."""
+
+        class _TestContinuationPlugin(interface.TextPluginWithLineContinuation):
+            """Text plugin with a small maximum continuation size."""
+
+            _MAXIMUM_CONTINUATION_SIZE = 5
+
+            _LINE_STRUCTURES = [("line", pyparsing.rest_of_line())]
+
+            def _ParseRecord(self, parser_mediator, key, structure):
+                """Parses a pyparsing structure."""
+                return
+
+            def CheckRequiredFormat(self, parser_mediator, text_reader):
+                """Checks the required format."""
+                return True
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        for strings, expected_results in (
+            (["abc", "defg", "h"], ["abc", "de", ""]),
+            (["abcde", "f", "g"], ["abcde", "", ""]),
+        ):
+            plugin = _TestContinuationPlugin()
+            plugin._parser_mediator = parser_mediator
+
+            results = [plugin._TruncateContinuation(string) for string in strings]
+
+            self.assertEqual(results, expected_results)
+
+        # One warning for each of the two plugins.
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

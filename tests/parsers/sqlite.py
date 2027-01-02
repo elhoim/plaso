@@ -3,6 +3,7 @@
 
 import io
 import os
+import shutil
 import sqlite3
 import stat
 import sys
@@ -444,6 +445,27 @@ class SQLiteDatabaseTest(test_lib.ParserTestCase):
             finally:
                 database.Close()
 
+    def testCloseWithRemoveDirectoryError(self):
+        """Tests the Close function when removing the temporary directory fails."""
+
+        def _FailingRemoveTree(unused_path):
+            """Raises OSError to simulate a removal failure."""
+            raise OSError("permission denied")
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            database = sqlite.SQLiteDatabase("test.db")
+            database._temp_db_directory = temporary_directory
+
+            original_rmtree = shutil.rmtree
+            shutil.rmtree = _FailingRemoveTree
+            try:
+                database.Close()
+            finally:
+                shutil.rmtree = original_rmtree
+
+            self.assertTrue(os.path.exists(temporary_directory))
+            self.assertFalse(database._temp_db_directory)
+
 
 class SQLiteParserTest(test_lib.ParserTestCase):
     """Tests for the SQLite database parser."""
@@ -657,6 +679,62 @@ class SQLiteParserTest(test_lib.ParserTestCase):
             parser.Parse(parser_mediator)
 
             self.assertEqual(os.listdir(temporary_directory), [])
+
+    def testParseFileEntryWithoutFileObject(self):
+        """Tests ParseFileEntry on a file entry without a file object."""
+        parser = sqlite.SQLiteParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_entry = _TestFileEntry(name="test.db")
+        parser_mediator.SetFileEntry(file_entry)
+
+        parser.ParseFileEntry(parser_mediator, file_entry)
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
+
+    def testParseFileEntryWithAbort(self):
+        """Tests ParseFileEntry with abort before and while parsing."""
+        test_file_entry = self._GetTestFileEntry(["wal_database.db"])
+
+        class _TestAbortingPlugin(_TestSQLitePlugin):
+            """Plugin that signals abort on a configured call."""
+
+            def __init__(self, abort_on_call=None):
+                """Initializes a plugin."""
+                super().__init__()
+                self._abort_on_call = abort_on_call
+                self.number_of_calls = 0
+
+            def UpdateChainAndProcess(self, parser_mediator, cache=None, database=None):
+                """Counts the calls and signals abort."""
+                self.number_of_calls += 1
+                if self.number_of_calls == self._abort_on_call:
+                    parser_mediator.SignalAbort()
+
+        # The database and its WAL are parsed, hence the plugins are called twice.
+        for abort_on_call, expected_calls, number_of_wal_streams in (
+            (1, (1, 0), 0),
+            (2, (2, 1), 1),
+        ):
+            parser = sqlite.SQLiteParser()
+            first_plugin = _TestAbortingPlugin(abort_on_call=abort_on_call)
+            second_plugin = _TestAbortingPlugin()
+            parser._plugins_per_name = {"1": first_plugin, "2": second_plugin}
+
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(
+                storage_writer, file_entry=test_file_entry
+            )
+            parser.ParseFileEntry(parser_mediator, test_file_entry)
+
+            calls = (first_plugin.number_of_calls, second_plugin.number_of_calls)
+            self.assertEqual(calls, expected_calls)
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("event_data_stream"),
+                number_of_wal_streams,
+            )
 
 
 if __name__ == "__main__":

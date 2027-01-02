@@ -4,6 +4,7 @@
 import io
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import mediator as parsers_mediator
 from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import skydrivelog
@@ -70,9 +71,25 @@ class SkyDriveLog1TextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "08-01-2013 21:22:28.999 global.cpp:626!logVersionInfo (DETAIL): "
+            "17.0.2011.0627 (Ship)\n"
+        )
+        invalid_text = (
+            "13-01-2013 21:22:28.999 global.cpp:626!logVersionInfo (DETAIL): "
+            "17.0.2011.0627 (Ship)\n"
+        )
+        self._AssertRequiredFormat(
+            skydrivelog.SkyDriveLog1TextPlugin, valid_text, invalid_text
+        )
+
 
 class SkyDriveLog2TextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the SkyDrive version 2 log files text parser plugin."""
+
+    # pylint: disable=protected-access
 
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
@@ -213,6 +230,35 @@ class SkyDriveLog2TextPluginTest(test_lib.TextPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "######Logging started. Version=17.0.2011.0627 "
+            "StartSystemTime:2013-07-25-160323.291 "
+            "StartLocalTime:2013-07-25-180323.291 PID=0x8f4 TID=0x718 ContinuedFrom=\n"
+        )
+        invalid_text = (
+            "######Logging started. Version=17.0.2011.0627 "
+            "StartSystemTime:2013-13-25-160323.291 "
+            "StartLocalTime:2013-07-25-180323.291 PID=0x8f4 TID=0x718 ContinuedFrom=\n"
+        )
+        self._AssertRequiredFormat(
+            skydrivelog.SkyDriveLog2TextPlugin, valid_text, invalid_text
+        )
+
+    def testParseTimeElementsWithInvalidValues(self):
+        """Tests the date and time element parsing with invalid values."""
+        plugin = skydrivelog.SkyDriveLog1TextPlugin()
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseTimeElementsVersion1((2013, 13, 1, 21, 22, 28, 999))
+
+        plugin = skydrivelog.SkyDriveLog2TextPlugin()
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseHeaderTimeElements((2013, 13, 1, 21, 22, 28, 999))
+
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseTimeElementsVersion2((13, 1, 13, 21, 22, 28, 999))
 
 
 if __name__ == "__main__":

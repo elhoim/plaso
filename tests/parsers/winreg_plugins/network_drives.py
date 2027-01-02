@@ -211,6 +211,24 @@ class NetworkDrivesPluginTest(test_lib.RegistryPluginTestCase):
         self.assertEqual(event_data.server_name, "fileserver")
         self.assertEqual(event_data.share_name, "\\Project#1\\Docs")
 
+    def testProcessWithUnnamedSubkey(self):
+        """Tests the Process function with a sub key without a name."""
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Network",
+            subkeys=[
+                dfwinreg_fake.FakeWinRegistryKey(""),
+                dfwinreg_fake.FakeWinRegistryKey("Z"),
+            ],
+        )
+        plugin = network_drives.NetworkDrivesPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data_list = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertEqual(
+            [event_data.drive_letter for event_data in event_data_list], ["Z"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

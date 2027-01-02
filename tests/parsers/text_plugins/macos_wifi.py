@@ -6,6 +6,7 @@ import unittest
 from dfvfs.helpers import fake_file_system_builder
 
 from plaso.containers import events
+from plaso.lib import errors
 from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import macos_wifi
 
@@ -14,6 +15,8 @@ from tests.parsers.text_plugins import test_lib
 
 class MacOSWiFiLogTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the MacOS MacOS Wi-Fi log (wifi.log) files text parser plugin."""
+
+    # pylint: disable=protected-access
 
     def _ParseDataWithPlugin(self, data, plugin):
         """Parses data as a text log file.
@@ -393,6 +396,51 @@ class MacOSWiFiLogTextPluginTest(test_lib.TextPluginTestCase):
                 "text": text,
             }
             self.CheckEventData(event_data, expected_values)
+
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "Thu Nov 14 20:36:37.222 <airportd[88]> airportdProcessDLILEvent: en0 "
+            "attached (up)\n"
+        )
+        invalid_text = (
+            "Thu Nov 32 20:36:37.222 <airportd[88]> airportdProcessDLILEvent: en0 "
+            "attached (up)\n"
+        )
+        self._AssertRequiredFormat(
+            macos_wifi.MacOSWiFiLogTextPlugin, valid_text, invalid_text
+        )
+
+    def testGetAction(self):
+        """Tests the _GetAction function."""
+        plugin = macos_wifi.MacOSWiFiLogTextPlugin()
+
+        for function, text, expected_action in (
+            ("_doAutoJoin", "", None),
+            ("airportdProcessDLILEvent", "  ", None),
+            ("_doAutoJoin", "Bailing", "Wi-Fi connected to SSID: Unknown"),
+            (
+                "_processSystemPSKAssoc",
+                "[ssid=, bssid=, security=, rssi=1]",
+                "New wifi configured. BSSID: Unknown, SSID: Unknown, "
+                "Security: Unknown.",
+            ),
+            ("other", "some text", "some text"),
+        ):
+            action = plugin._GetAction(function, text)
+
+            self.assertEqual(action, expected_action)
+
+    def testParseRecordContinuationWithoutLogLine(self):
+        """Tests the _ParseRecord function with an orphaned continuation line."""
+        plugin = macos_wifi.MacOSWiFiLogTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseRecord(parser_mediator, "_line_continuation", "text")
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
 
 if __name__ == "__main__":

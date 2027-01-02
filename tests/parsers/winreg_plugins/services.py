@@ -261,6 +261,22 @@ class ServicesRegistryPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithoutStartValue(self):
+        """Tests the Process function on a key without a Start value."""
+        registry_key = self._CreateRegistryKey(
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Services\\TestDriver",
+            values=[self._CreateIntegerValue("Type", 1)],
+        )
+        plugin = services.ServicesPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        self.assertEqual(
+            self._GetWarningMessages(storage_writer),
+            ["missing values: Start and Type."],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

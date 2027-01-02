@@ -134,6 +134,34 @@ class MacOSAppFirewallTextPluginTest(test_lib.TextPluginTestCase):
         key, _, _, _ = plugin._ParseString(long_line)
         self.assertEqual(key, "repeated_log_line")
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "Nov  2 04:07:35 DarkTemplar-2.local socketfilterfw[112] <Error>: "
+            "Logging: creating /var/log/appfirewall.log\n"
+        )
+        invalid_text = (
+            "Nov 32 04:07:35 DarkTemplar-2.local socketfilterfw[112] <Error>: "
+            "Logging: creating /var/log/appfirewall.log\n"
+        )
+        self._AssertRequiredFormat(
+            macos_appfirewall.MacOSAppFirewallTextPlugin, valid_text, invalid_text
+        )
+
+    def testParseRecordRepeatedLineWithoutPreviousLine(self):
+        """Tests the _ParseRecord function with an orphaned repeated line."""
+        plugin = macos_appfirewall.MacOSAppFirewallTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        plugin._ParseRecord(parser_mediator, "repeated_log_line", {})
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(
+            warning.message, "repeated log line without a preceding log line"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

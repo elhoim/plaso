@@ -3,6 +3,7 @@
 
 import unittest
 
+from plaso.parsers import sqlite
 from plaso.parsers.sqlite_plugins import chrome_history
 
 from tests.parsers.sqlite_plugins import test_lib
@@ -72,6 +73,8 @@ class GoogleChrome8HistoryPluginTest(test_lib.SQLitePluginTestCase):
 
 class GoogleChrome27HistoryPluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the Google Chrome 27 history SQLite database plugin."""
+
+    # pylint: disable=protected-access
 
     def testProcess57(self):
         """Tests the Process function on a Google Chrome 57 History database."""
@@ -283,6 +286,33 @@ class GoogleChrome27HistoryPluginTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetDateTimeRowValuesWithUnsupportedValues(self):
+        """Tests the date and time row value functions with unsupported values."""
+        plugin = chrome_history.GoogleChrome27HistoryPlugin()
+
+        for value in (None, "", True, 1.5):
+            row = test_lib.TestSQLiteRow({"timestamp": value})
+
+            self.assertIsNone(plugin._GetPosixDateTimeRowValue(1, row, "timestamp"))
+            self.assertIsNone(plugin._GetWebKitDateTimeRowValue(1, row, "timestamp"))
+
+    def testGetUrlAndVisitSource(self):
+        """Tests the _GetUrl and _GetVisitSource functions without results."""
+        plugin = chrome_history.GoogleChrome27HistoryPlugin()
+        cache = sqlite.SQLiteCache()
+        database = test_lib.TestSQLiteDatabase(tables=["visit_source"])
+
+        self.assertEqual(plugin._GetUrl(5, cache, database), "")
+        self.assertIsNone(plugin._GetVisitSource(5, cache, database))
+        self.assertEqual(cache.GetResults("sync"), {})
+
+        # Databases without a visit_source table.
+        cache = sqlite.SQLiteCache()
+        database = test_lib.TestSQLiteDatabase()
+
+        self.assertIsNone(plugin._GetVisitSource(5, cache, database))
+        self.assertEqual(cache.GetResults("sync"), {})
 
 
 if __name__ == "__main__":

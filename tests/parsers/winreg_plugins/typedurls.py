@@ -108,6 +108,23 @@ class TypedURLsPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with values that are skipped."""
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Internet Explorer\\TypedURLs",
+            values=[
+                self._CreateStringValue("bogus", "http://a.example.com"),
+                self._CreateIntegerValue("url1", 1),
+                self._CreateStringValue("url2", ""),
+            ],
+        )
+        plugin = typedurls.TypedURLsPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.entries)
+
 
 if __name__ == "__main__":
     unittest.main()

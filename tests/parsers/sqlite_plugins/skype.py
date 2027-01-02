@@ -184,6 +184,31 @@ class SkypePluginTest(test_lib.SQLitePluginTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
 
+    def testParseCallWithUnsupportedGUID(self):
+        """Tests the ParseCall function with unsupported GUID values."""
+        plugin = skype.SkypePlugin()
+
+        for guid, expected_call in (
+            (5, "Unknown [5]"),
+            (None, "Unknown [no GUID]"),
+            ("nodash", "Unknown [nodash]"),
+        ):
+            values = {
+                "accept_call": None,
+                "call_duration": 1,
+                "guid": guid,
+                "id": 1,
+                "is_incoming": 0,
+                "try_call": None,
+                "videostatus": 0,
+            }
+
+            storage_writer = self._ParseRow(plugin.ParseCall, values)
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.assertEqual(event_data.src_call, expected_call)
+            self.assertEqual(event_data.dst_call, expected_call)
+
 
 if __name__ == "__main__":
     unittest.main()

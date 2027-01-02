@@ -11,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class MacOSApplicationUsagePluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the MacOS application usage activity database plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Tests the Process function."""
         plugin = macos_appusage.MacOSApplicationUsagePlugin()
@@ -43,6 +45,16 @@ class MacOSApplicationUsagePluginTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetDateTimeRowValueWithUnsupportedValues(self):
+        """Tests the _GetDateTimeRowValue function with unsupported values."""
+        plugin = macos_appusage.MacOSApplicationUsagePlugin()
+
+        self._AssertDateTimeRowValue(
+            plugin._GetDateTimeRowValue,
+            (None, "", True, 1.5),
+            "1989-01-05T10:40:00+00:00",
+        )
 
 
 if __name__ == "__main__":

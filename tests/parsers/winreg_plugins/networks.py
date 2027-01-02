@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Networks Windows Registry plugin."""
 
+import struct
 import unittest
 
 from dfdatetime import filetime as dfdatetime_filetime
@@ -255,6 +256,79 @@ class NetworksWindowsRegistryPluginTest(test_lib.RegistryPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithDamagedValues(self):
+        """Tests the Process function with damaged and absent values."""
+        # A SYSTEMTIME with month 13.
+        invalid_systemtime = struct.pack("<8H", 2020, 13, 1, 1, 1, 1, 1, 0)
+        signature_keys = [
+            dfwinreg_fake.FakeWinRegistryKey("NoGuid"),
+            dfwinreg_fake.FakeWinRegistryKey(
+                "NoGatewayMac",
+                values=[self._CreateStringValue("ProfileGuid", "{A}")],
+            ),
+        ]
+        category_key = dfwinreg_fake.FakeWinRegistryKey(
+            "Unmanaged", subkeys=signature_keys
+        )
+        profile_keys = [
+            dfwinreg_fake.FakeWinRegistryKey("{C}"),
+            dfwinreg_fake.FakeWinRegistryKey(
+                "{A}",
+                values=[
+                    self._CreateBinaryValue("DateCreated", b"\x01\x02"),
+                    self._CreateBinaryValue("DateLastConnected", invalid_systemtime),
+                ],
+            ),
+            dfwinreg_fake.FakeWinRegistryKey(
+                "{B}",
+                values=[
+                    self._CreateBinaryValue("DateCreated", b""),
+                    self._CreateBinaryValue("DateLastConnected", bytes(16)),
+                ],
+            ),
+        ]
+        registry_key = self._CreateRegistryKey(
+            "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\"
+            "NetworkList",
+            subkeys=[
+                dfwinreg_fake.FakeWinRegistryKey("Profiles", subkeys=profile_keys),
+                dfwinreg_fake.FakeWinRegistryKey("Signatures", subkeys=[category_key]),
+            ],
+        )
+        plugin = networks.NetworksWindowsRegistryPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data_list = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertEqual(len(event_data_list), 3)
+        for event_data in event_data_list:
+            self.assertIsNone(event_data.creation_time)
+            self.assertIsNone(event_data.last_connected_time)
+            self.assertIsNone(event_data.default_gateway_mac_address)
+
+        messages = self._GetWarningMessages(storage_writer)
+        self.assertEqual(len(messages), 2)
+        self.assertTrue(
+            messages[0].startswith("Unable to parse SYSTEMTIME in value: DateCreated")
+        )
+        self.assertIn(
+            "Invalid SYSTEMTIME value: (2020, 13, 1, 1, 1, 1, 1, 0) in value: "
+            "DateLastConnected",
+            messages[1],
+        )
+
+    def testProcessWithoutProfiles(self):
+        """Tests the Process function on a key without a Profiles sub key."""
+        registry_key = self._CreateRegistryKey(
+            "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\"
+            "NetworkList"
+        )
+        plugin = networks.NetworksWindowsRegistryPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
 
 if __name__ == "__main__":

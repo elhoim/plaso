@@ -12,6 +12,8 @@ from tests.parsers import test_lib
 class SIMATICTest(test_lib.ParserTestCase):
     """Tests for the SIMATIC S7 logs parser."""
 
+    # pylint: disable=protected-access
+
     def testParse(self):
         """Tests the Parse function."""
         parser = wincc.SIMATICLogParser()
@@ -83,6 +85,41 @@ class SIMATICTest(test_lib.ParserTestCase):
             "extraction_warning"
         )
         self.assertEqual(number_of_warnings, 2)
+
+    def testParseValuesWithUnsupportedValues(self):
+        """Tests the _ParseValues function with unsupported values."""
+        parser = wincc.SIMATICLogParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        for line_number, values in (
+            (0, ["only one value"]),
+            (0, ["date", "bogus"]),
+            (1, ["date", "bogus"]),
+            (2, ["date", "bogus"]),
+        ):
+            with self.assertRaises(errors.WrongParser):
+                parser._ParseValues(parser_mediator, line_number, values)
+
+        parser._ParseValues(parser_mediator, 3, ["only one value"])
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(warning.message, "Expected at least two values on line 3")
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+    def testParseFileObjectWithIncompleteHeader(self):
+        """Tests the ParseFileObject function with an incomplete header."""
+        parser = wincc.SIMATICLogParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        data = b"2019-05-27 10:05:43,405 INFO     Log starting ...\r\n"
+
+        with self.assertRaisesRegex(errors.WrongParser, "Incomplete"):
+            parser.ParseFileObject(
+                parser_mediator, self._CreateFileObject("simatic.log", data)
+            )
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
 
 class WinCCSyslogTest(test_lib.ParserTestCase):

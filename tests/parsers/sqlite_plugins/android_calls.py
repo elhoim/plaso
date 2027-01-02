@@ -11,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class AndroidCallSQLitePluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the Android Call History database plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Test the Process function on an Android contacts2.db file."""
         plugin = android_calls.AndroidCallPlugin()
@@ -42,6 +44,19 @@ class AndroidCallSQLitePluginTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetEndTimeValueWithUnsupportedValues(self):
+        """Tests the _GetEndTimeValue function with unsupported values."""
+        plugin = android_calls.AndroidCallPlugin()
+
+        for date, duration in ((None, 1), (True, 1), (0, 1), (1000, None)):
+            row = test_lib.TestSQLiteRow({"date": date, "duration": duration})
+
+            self.assertIsNone(plugin._GetEndTimeValue(1, row))
+
+        row = test_lib.TestSQLiteRow({"date": 1000, "duration": 2})
+        date_time = plugin._GetEndTimeValue(1, row)
+        self.assertEqual(date_time.timestamp, 3000)
 
 
 if __name__ == "__main__":

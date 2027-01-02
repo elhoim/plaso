@@ -181,6 +181,51 @@ class BootExecutePluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedAndMultiStringValues(self):
+        """Tests the Process function with other BootExecute value types."""
+        plugin = lfu.BootExecutePlugin()
+        key_path = (
+            "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Session Manager"
+        )
+
+        registry_key = self._CreateRegistryKey(
+            key_path,
+            values=[
+                dfwinreg_fake.FakeWinRegistryValue(
+                    "BootExecute",
+                    data="first\x00second\x00\x00".encode("utf-16-le"),
+                    data_type=dfwinreg_definitions.REG_MULTI_SZ,
+                )
+            ],
+        )
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.value, "first, second")
+
+        registry_key = self._CreateRegistryKey(
+            key_path, values=[self._CreateStringValue("BootExecute", "autocheck")]
+        )
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.value, "autocheck")
+
+        registry_key = self._CreateRegistryKey(
+            key_path, values=[self._CreateIntegerValue("BootExecute", 1)]
+        )
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        for event_data in storage_writer.GetAttributeContainers("event_data"):
+            self.assertNotEqual(event_data.data_type, "windows:registry:boot_execute")
+        self.assertEqual(
+            self._GetWarningMessages(storage_writer),
+            [
+                f"Key: {key_path:s}, value: BootExecute: unsupported value data type: "
+                "REG_DWORD_LE."
+            ],
+        )
+
 
 class BootVerificationPluginTest(test_lib.RegistryPluginTestCase):
     """Tests for the LFU BootVerification Windows Registry plugin."""

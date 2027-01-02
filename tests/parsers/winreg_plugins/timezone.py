@@ -208,6 +208,25 @@ class WinRegTimezonePluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testExtractEventsWithoutKeyOrValues(self):
+        """Tests the ExtractEvents function without a key and without values."""
+        plugin = timezone.WinRegTimezonePlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        plugin.ExtractEvents(parser_mediator, None)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+
+        registry_key = self._CreateRegistryKey(
+            "HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Control\\TimeZoneInformation",
+            values=[self._CreateStringValue("StandardName", "CET")],
+        )
+        plugin.ExtractEvents(parser_mediator, registry_key)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.configuration, "StandardName: CET")
+
 
 if __name__ == "__main__":
     unittest.main()

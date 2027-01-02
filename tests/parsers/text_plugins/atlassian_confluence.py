@@ -4,6 +4,7 @@
 import io
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import mediator as parsers_mediator
 from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import atlassian_confluence
@@ -13,6 +14,8 @@ from tests.parsers.text_plugins import test_lib
 
 class AtlassianConfluenceTest(test_lib.TextPluginTestCase):
     """Tests for the Atlassian Confluence application log parser."""
+
+    # pylint: disable=protected-access
 
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
@@ -71,6 +74,33 @@ class AtlassianConfluenceTest(test_lib.TextPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "2022-07-12 01:08:59,489 INFO [Catalina-utility-1] "
+            "[confluence.cluster.hazelcast.HazelcastClusterManager] startCluster "
+            "Starting the cluster.\n"
+        )
+        invalid_text = (
+            "2022-13-12 01:08:59,489 INFO [Catalina-utility-1] "
+            "[confluence.cluster.hazelcast.HazelcastClusterManager] startCluster "
+            "Starting the cluster.\n"
+        )
+        self._AssertRequiredFormat(
+            atlassian_confluence.AtlassianConfluenceTextPlugin, valid_text, invalid_text
+        )
+
+    def testParseRecordWithUnknownStructure(self):
+        """Tests the _ParseRecord function with an unknown structure."""
+        plugin = atlassian_confluence.AtlassianConfluenceTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseRecord(parser_mediator, "bogus", {})
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
 
 if __name__ == "__main__":

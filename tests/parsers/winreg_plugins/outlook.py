@@ -97,6 +97,27 @@ class MSOutlook2013SearchMRUPluginTest(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with values that are skipped."""
+        registry_key = self._CreateRegistryKey(
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Office\\15.0\\Outlook\\Search",
+            values=[
+                self._CreateIntegerValue("", 1),
+                self._CreateStringValue("String", "text"),
+                # A 32-bit integer value with truncated data.
+                dfwinreg_fake.FakeWinRegistryValue(
+                    "Short", data=b"\x01", data_type=dfwinreg_definitions.REG_DWORD
+                ),
+                self._CreateIntegerValue("C:\\mail.ost", 0x2AF),
+            ],
+        )
+        plugin = outlook.OutlookSearchMRUPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.entries, "C:\\mail.ost: 0x000002af")
+
 
 # TODO: The catalog for Office 2013 (15.0) contains binary values not
 # dword values. Check if Office 2007 and 2010 have the same. Re-enable the

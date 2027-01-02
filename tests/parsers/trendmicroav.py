@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Trend Micro AV Log parser."""
 
+import csv
 import unittest
 
 from plaso.lib import errors
@@ -29,6 +30,8 @@ class _TestOfficeScanWebReputationParser(trendmicroav.OfficeScanWebReputationPar
 
 class TrendMicroUnitTest(test_lib.ParserTestCase):
     """Tests for the Trend Micro AV Log parser."""
+
+    # pylint: disable=protected-access
 
     def testParse(self):
         """Tests the Parse function."""
@@ -229,6 +232,21 @@ class TrendMicroUnitTest(test_lib.ParserTestCase):
         valid_row = dict(row, block_mode="1")
         null_timestamp_parser = _TestOfficeScanWebReputationParser()
         self.assertFalse(null_timestamp_parser.VerifyRow(parser_mediator, valid_row))
+
+    def testCreateDictReaderWithUnsupportedLaterLines(self):
+        """Tests the _CreateDictReader function with unsupported later lines."""
+        parser = trendmicroav.OfficeScanVirusDetectionParser()
+        valid_line = "<;>".join(["value"] * 8)
+
+        for line, expected_message in (
+            ("value", "Expected at least 8 values, found 1"),
+            ("<;>".join(["value"] * 13), "Expected at most 12 values, found 13"),
+        ):
+            reader = parser._CreateDictReader(iter([valid_line, "", line]))
+
+            self.assertEqual(next(reader)["date"], "value")
+            with self.assertRaisesRegex(csv.Error, expected_message):
+                next(reader)
 
 
 if __name__ == "__main__":

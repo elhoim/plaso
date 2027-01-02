@@ -137,6 +137,41 @@ class BackgroundActivityModeratorWindowsRegistryPluginTest(
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with values that are skipped or damaged."""
+        sid_key = dfwinreg_fake.FakeWinRegistryKey(
+            "S-1-5-18",
+            values=[
+                self._CreateIntegerValue("Version", 1),
+                self._CreateIntegerValue("SequenceNumber", 2),
+                self._CreateBinaryValue("\\Device\\empty.exe", b""),
+                self._CreateBinaryValue("\\Device\\short.exe", b"\x01\x02"),
+                self._CreateBinaryValue("\\Device\\never.exe", bytes(8)),
+            ],
+        )
+        registry_key = self._CreateRegistryKey(
+            "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\bam\\"
+            "UserSettings",
+            subkeys=[sid_key],
+        )
+        plugin = bam.BackgroundActivityModeratorWindowsRegistryPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data_list = list(storage_writer.GetAttributeContainers("event_data"))
+        self.assertEqual(len(event_data_list), 1)
+        self.CheckEventData(
+            event_data_list[0],
+            {
+                "last_run_time": None,
+                "path": "\\Device\\never.exe",
+                "user_identifier": "S-1-5-18",
+            },
+        )
+        messages = self._GetWarningMessages(storage_writer)
+        self.assertEqual(len(messages), 1)
+        self.assertIn("unable to parse value: \\Device\\short.exe in key", messages[0])
+
 
 if __name__ == "__main__":
     unittest.main()

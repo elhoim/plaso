@@ -14,6 +14,8 @@ from tests.parsers.text_plugins import test_lib
 class AWSELBTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the AWS ELB access log text parser plugin."""
 
+    # pylint: disable=protected-access
+
     def testCheckRequiredFormat(self):
         """Tests the CheckRequiredFormat function."""
         plugin = aws_elb_access.AWSELBTextPlugin()
@@ -108,6 +110,37 @@ class AWSELBTextPluginTest(test_lib.TextPluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        line_template = (
+            "https {0:s}T16:55:20.356586Z app/web/jf29 192.168.1.10:44325 "
+            "192.168.1.123:32869 0.013 0.164 0.000 200 200 391 107999 "
+            '"GET https://www.domain.name:443/ HTTP/1.1" "Mozilla/5.0" '
+            "ECDHE-RSA-AES128-GCM-SHA256 TLSv1.2 "
+            "arn:aws:elasticloadbalancing:us-east-2:123456789123 "
+            '"XXXXXXX" "www.domain.name" "arn:aws:abc:us-east-2:2345:certificate" '
+            '2 {1:s}T16:55:19.624000Z "waf,forward" "-" "-" '
+            '"192.168.1.123:32869" "200" "-" "-"\n'
+        )
+
+        for response_date, request_date, expected_result in (
+            ("2020-01-11", "2020-01-11", True),
+            ("2020-13-11", "2020-01-11", False),
+            ("2020-01-11", "2020-13-11", False),
+        ):
+            plugin = aws_elb_access.AWSELBTextPlugin()
+            text = line_template.format(response_date, request_date)
+
+            result = self._CheckPluginRequiredFormat(plugin, text)
+
+            self.assertEqual(result, expected_result)
+
+    def testGetValueFromGroupWithoutGroup(self):
+        """Tests the _GetValueFromGroup function without the group."""
+        plugin = aws_elb_access.AWSELBTextPlugin()
+
+        self.assertIsNone(plugin._GetValueFromGroup({}, "client", "ip_address"))
 
 
 if __name__ == "__main__":

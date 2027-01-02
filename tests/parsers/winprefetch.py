@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the Windows prefetch parser."""
 
+import types
 import unittest
 
 from plaso.lib import errors
@@ -11,6 +12,8 @@ from tests.parsers import test_lib
 
 class WinPrefetchParserTest(test_lib.ParserTestCase):
     """Tests for the Windows prefetch parser."""
+
+    # pylint: disable=protected-access
 
     def testParse17(self):
         """Tests the Parse function on a version 17 Prefetch file."""
@@ -540,6 +543,87 @@ class WinPrefetchParserTest(test_lib.ParserTestCase):
 
         with self.assertRaises(errors.WrongParser):
             self._ParseFile(["winprefetch", "mam_compressed.bin"], parser)
+
+    def testCheckCompressedSignatureWithDamagedData(self):
+        """Tests the _CheckCompressedSignature function with damaged data."""
+        parser = winprefetch.WinPrefetchParser()
+        file_object = self._CreateFileObject(
+            "test.pf", b"MAM\x04\x10\x00\x00\x00" + b"\xff" * 4
+        )
+
+        # Damaged compressed data is not reported here but when the file is opened.
+        parser._CheckCompressedSignature(file_object)
+
+        self.assertEqual(file_object.get_offset(), 0)
+
+    def testParseSCCAFileWithMissingNames(self):
+        """Tests the _ParseSCCAFile function with missing names."""
+        parser = winprefetch.WinPrefetchParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(
+            storage_writer,
+            file_entry=self._GetTestFileEntry(["winprefetch", "CMD.EXE-087B4001.pf"]),
+        )
+        volume = types.SimpleNamespace(
+            serial_number=1,
+            device_path=None,
+            get_creation_time_as_integer=lambda: 0,
+        )
+        scca_file = types.SimpleNamespace(
+            executable_filename="CMD.EXE",
+            file_metrics_entries=[
+                types.SimpleNamespace(filename=None),
+                types.SimpleNamespace(filename="\\A.DLL", file_reference=0),
+            ],
+            filenames=[],
+            format_version=17,
+            get_last_run_time_as_integer=lambda index: 0,
+            number_of_volumes=1,
+            prefetch_hash=2,
+            run_count=3,
+            volumes=[volume],
+        )
+
+        parser._ParseSCCAFile(parser_mediator, scca_file)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.executable, "CMD.EXE")
+        self.assertEqual(event_data.mapped_files, ["\\A.DLL"])
+        self.assertEqual(event_data.path_hints, [])
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(warning.message, "missing filename for file metrics entry: 0")
+
+    def testParseFileObjectWithDamagedData(self):
+        """Tests the ParseFileObject function with damaged data."""
+        parser = winprefetch.WinPrefetchParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject("test.pf", b"\x11\x00\x00\x00SCCA")
+
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertTrue(warning.message.startswith("unable to open file with error:"))
+
+    def testParseFileObjectWithSCCAReadError(self):
+        """Tests the ParseFileObject function with a read error while parsing."""
+
+        class _TestWinPrefetchParser(winprefetch.WinPrefetchParser):
+            """Parser of which parsing the SCCA file fails."""
+
+            def _ParseSCCAFile(self, parser_mediator, scca_file):
+                """Raises OSError."""
+                raise OSError("read error")
+
+        test_file_path = self._GetTestFilePath(["winprefetch", "CMD.EXE-087B4001.pf"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        storage_writer = self._ParseFile(
+            ["winprefetch", "CMD.EXE-087B4001.pf"], _TestWinPrefetchParser()
+        )
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(warning.message, "unable to parse file with error: read error")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for the Windows Shortcut (LNK) parser."""
 
+import struct
 import unittest
+import uuid
 
 from plaso.parsers import winlnk
 
@@ -10,6 +12,50 @@ from tests.parsers import test_lib
 
 class WinLnkParserTest(test_lib.ParserTestCase):
     """Tests for the Windows Shortcut (LNK) parser."""
+
+    def _CreateLNKData(
+        self, link_target_identifier_data=None, droid=None, birth_droid=None
+    ):
+        """Creates the data of a Windows Shortcut (LNK) file.
+
+        Args:
+          link_target_identifier_data (Optional[bytes]): shell item list.
+          droid (Optional[uuid.UUID]): droid file identifier.
+          birth_droid (Optional[uuid.UUID]): birth droid file identifier.
+
+        Returns:
+          bytes: LNK file data.
+        """
+        class_identifier = uuid.UUID("00021401-0000-0000-c000-000000000046")
+        data_flags = 0x00000001 if link_target_identifier_data else 0
+
+        # Header size, class identifier, data flags, file attribute flags,
+        # 3 FILETIME values, file size, icon index, show window value, etc.
+        data = struct.pack(
+            "<I16sII24xIIIHHII",
+            0x4C,
+            class_identifier.bytes_le,
+            data_flags,
+            0x20,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+        )
+        if link_target_identifier_data:
+            data += struct.pack("<H", len(link_target_identifier_data))
+            data += link_target_identifier_data
+
+        if droid:
+            # Distributed link tracker data block.
+            volume = uuid.UUID(int=1).bytes_le
+            data += struct.pack("<IIII16s", 0x60, 0xA0000003, 0x58, 0, b"machine")
+            data += volume + droid.bytes_le + volume + birth_droid.bytes_le
+
+        return data + bytes(4)
 
     def testParse(self):
         """Tests the Parse function on an LNK with a link target identifier."""
@@ -146,6 +192,85 @@ class WinLnkParserTest(test_lib.ParserTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testParseWithDamagedShellItemList(self):
+        """Tests the ParseFileLNKFile function with a damaged shell item list."""
+        parser = winlnk.WinLnkParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        # A shell item of which the size exceeds that of the data.
+        data = self._CreateLNKData(link_target_identifier_data=b"\x10\x00\x00")
+
+        parser.ParseFileLNKFile(
+            parser_mediator, self._CreateFileObject("test.lnk", data), "test.lnk"
+        )
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.link_target)
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertTrue(
+            warning.message.startswith("unable to parse shell items with error:")
+        )
+
+    def testParseTruncatedFile(self):
+        """Tests the ParseFileLNKFile function with a truncated file."""
+        parser = winlnk.WinLnkParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        data = self._CreateLNKData()[:40]
+
+        parser.ParseFileLNKFile(
+            parser_mediator, self._CreateFileObject("test.lnk", data), "test.lnk"
+        )
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertTrue(warning.message.startswith("unable to open file with error:"))
+
+    def testParseDistributedTrackingIdentifiers(self):
+        """Tests parsing different and unsupported tracking identifiers."""
+        droid = uuid.UUID("b5a8d1c0-4b62-11e5-9a3e-000c29aabbcc")
+        birth_droid = uuid.UUID("c5a8d1c0-4b62-11e5-9a3e-000c29aabbcc")
+        data = self._CreateLNKData(droid=droid, birth_droid=birth_droid)
+
+        parser = winlnk.WinLnkParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        parser.ParseFileLNKFile(
+            parser_mediator, self._CreateFileObject("test.lnk", data), "test.lnk"
+        )
+
+        identifiers = [
+            event_data.uuid
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+            if event_data.data_type == "windows:distributed_link_tracking:creation"
+        ]
+        self.assertEqual(identifiers, [str(droid), str(birth_droid)])
+
+        class _TestWinLnkParser(winlnk.WinLnkParser):
+            """Parser that cannot parse tracking identifiers."""
+
+            def _ParseDistributedTrackingIdentifier(
+                self, parser_mediator, uuid_string, origin
+            ):
+                """Raises ValueError."""
+                raise ValueError("bad identifier")
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        _TestWinLnkParser().ParseFileLNKFile(
+            parser_mediator, self._CreateFileObject("test.lnk", data), "test.lnk"
+        )
+
+        messages = [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
+        self.assertEqual(len(messages), 2)
+        self.assertIn("droid file identifier", messages[0])
+        self.assertIn("bad identifier", messages[1])
 
 
 if __name__ == "__main__":

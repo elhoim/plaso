@@ -601,6 +601,88 @@ class TextLogParserTest(test_lib.ParserTestCase):
             text_parser.TextLogParser.DeregisterPlugin(SpecificTestTextPlugin)
             text_parser.TextLogParser.DeregisterPlugin(BroadTestTextPlugin)
 
+    def testTrimIncompleteUTF8(self):
+        """Tests the _TrimIncompleteUTF8 function."""
+        parser = text_parser.TextLogParser()
+
+        for data, expected_data in (
+            (b"a\xc3\xa9", b"a\xc3\xa9"),
+            (b"a\xc3", b"a"),
+            (b"a\xe2\x82", b"a"),
+            (b"a\xf0\x9f\x98", b"a"),
+            (b"a\xe2\x82\xac", b"a\xe2\x82\xac"),
+        ):
+            result = parser._TrimIncompleteUTF8(data)
+
+            self.assertEqual(result, expected_data)
+
+    def testEnablePluginsWithDefaultAndWithoutPlugins(self):
+        """Tests the EnablePlugins function with a default plugin or no plugins."""
+
+        class _TestDefaultParser(text_parser.TextLogParser):
+            """Text log parser with a default plugin."""
+
+            _plugin_classes = {"text_default": TestTextPlugin}
+
+        parser = _TestDefaultParser()
+        parser.EnablePlugins([])
+
+        self.assertIsInstance(parser._default_plugin, TestTextPlugin)
+        self.assertEqual(parser._plugins_per_name, {})
+
+        class _TestEmptyParser(text_parser.TextLogParser):
+            """Text log parser without plugins."""
+
+            _plugin_classes = {}
+
+        parser = _TestEmptyParser()
+        parser.EnablePlugins([])
+
+        self.assertEqual(parser._plugins_per_name, {})
+        self.assertEqual(parser._plugins_per_encoding, {})
+
+    def testParseFileObjectWithAbort(self):
+        """Tests the ParseFileObject function with abort."""
+
+        checked_plugin_names = []
+
+        class _TestAbortingPlugin(TestTextPlugin):
+            """Text plugin that signals abort when checking the format."""
+
+            NAME = "aborting_test_text_plugin"
+
+            def CheckRequiredFormat(self, parser_mediator, text_reader):
+                """Signals abort."""
+                checked_plugin_names.append(self.NAME)
+                parser_mediator.SignalAbort()
+                return False
+
+        class _TestOtherAbortingPlugin(_TestAbortingPlugin):
+            """Other text plugin that signals abort when checking the format."""
+
+            NAME = "other_aborting_test_text_plugin"
+
+        class _TestParser(text_parser.TextLogParser):
+            """Text log parser with 2 plugins that signal abort."""
+
+            _plugin_classes = {
+                _TestAbortingPlugin.NAME: _TestAbortingPlugin,
+                _TestOtherAbortingPlugin.NAME: _TestOtherAbortingPlugin,
+            }
+
+        parser = _TestParser()
+        parser.EnablePlugins(["*"])
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # Abort while checking the first plugin, then before checking any plugin.
+        for _ in range(2):
+            file_object = self._CreateFileObject("text.log", b"Text log line\n")
+            with self.assertRaises(errors.WrongParser):
+                parser.ParseFileObject(parser_mediator, file_object)
+
+        self.assertEqual(len(checked_plugin_names), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

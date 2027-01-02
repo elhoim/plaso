@@ -313,6 +313,34 @@ class WinRecyclerInfo2ParserTest(test_lib.ParserTestCase):
         with self.assertRaises(errors.ParseError):
             parser._ParseInfo2Record(parser_mediator, file_object, 0, 300)
 
+    def testParseWithTruncatedRecordAndAbort(self):
+        """Tests parsing a truncated record and with abort."""
+        parser = recycler.WinRecyclerInfo2Parser()
+        data = struct.pack("<IIIII", 5, 0, 0, 280, 0) + bytes(10)
+
+        storage_writer = self._CreateStorageWriter()
+        file_entry, file_object = self._CreateFileEntryAndObject("INFO2", data)
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertTrue(
+            warning.message.startswith(
+                "unable to parse INFO2 record at offset: 0x00000014"
+            )
+        )
+
+        parser_mediator.SignalAbort()
+        file_object.seek(0)
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

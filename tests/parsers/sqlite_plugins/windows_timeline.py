@@ -12,6 +12,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class WindowsTimelinePluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the Windows 10 timeline SQLite database plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Tests the Process function."""
         plugin = windows_timeline.WindowsTimelinePlugin()
@@ -132,6 +134,16 @@ class WindowsTimelinePluginTest(test_lib.SQLitePluginTestCase):
         self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 8)
         self.assertEqual(
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 6
+        )
+
+    def testGetDateTimeRowValueWithUnsupportedValues(self):
+        """Tests the _GetDateTimeRowValue function with unsupported values."""
+        plugin = windows_timeline.WindowsTimelinePlugin()
+
+        self._AssertDateTimeRowValue(
+            plugin._GetDateTimeRowValue,
+            (None, "", True, 1.5),
+            "1989-01-05T10:40:00+00:00",
         )
 
 

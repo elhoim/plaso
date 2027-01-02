@@ -289,6 +289,14 @@ class VsftpdLogTextPluginText(test_lib.TextPluginTestCase):
             }
             self.CheckEventData(event_data[0], expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = 'Mon Jun  6 18:43:28 2016 [pid 2] CONNECT: Client "192.168.1.9"\n'
+        invalid_text = (
+            'Mon Jun 32 18:43:28 2016 [pid 2] CONNECT: Client "192.168.1.9"\n'
+        )
+        self._AssertRequiredFormat(vsftpd.VsftpdLogTextPlugin, valid_text, invalid_text)
+
 
 if __name__ == "__main__":
     unittest.main()

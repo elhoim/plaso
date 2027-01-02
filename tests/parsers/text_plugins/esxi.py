@@ -117,6 +117,26 @@ class ESXiLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 9)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = "2024-12-12T01:44:43.728Z shell[71435]: [root]: ls -la\n"
+        invalid_text = "2024-13-12T01:44:43.728Z shell[71435]: [root]: ls -la\n"
+        self._AssertRequiredFormat(esxi.ESXiLogTextPlugin, valid_text, invalid_text)
+
+    def testProcessWithInvalidDateAfterValidLine(self):
+        """Tests parsing a log line with an invalid date and time."""
+        plugin = esxi.ESXiLogTextPlugin()
+
+        storage_writer = self._ParseTextWithPlugin(
+            plugin,
+            "2024-12-12T01:44:43.728Z shell[1]: [root]: ls\n"
+            "2024-13-12T01:44:43.728Z shell[1]: [root]: pwd\n",
+        )
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 1)
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertIn("Unable to parse date time: 2024-13-12", warning.message)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -383,6 +383,22 @@ class SantaTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 2)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "[2018-08-19T03:09:13.120Z] I santad: "
+            "action=DISKAPPEAR|mount=|volume=EFI|bsdname=disk0s1|fs=msdos|model=APPLE "
+            "SSD SM0512G|serial=S29ANYAF566602|bus=PCI|dmgpath=|appearance=2018-08-19T"
+            "03:09:08.429Z\n"
+        )
+        invalid_text = (
+            "[2018-13-19T03:09:13.120Z] I santad: "
+            "action=DISKAPPEAR|mount=|volume=EFI|bsdname=disk0s1|fs=msdos|model=APPLE "
+            "SSD SM0512G|serial=S29ANYAF566602|bus=PCI|dmgpath=|appearance=2018-08-19T"
+            "03:09:08.429Z\n"
+        )
+        self._AssertRequiredFormat(santa.SantaTextPlugin, valid_text, invalid_text)
+
 
 if __name__ == "__main__":
     unittest.main()

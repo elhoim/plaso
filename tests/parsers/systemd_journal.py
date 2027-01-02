@@ -2,6 +2,8 @@
 """Tests for the Systemd Journal parser."""
 
 import io
+import lzma
+import struct
 import unittest
 
 from plaso.containers import warnings
@@ -15,6 +17,19 @@ class SystemdJournalParserTest(test_lib.ParserTestCase):
     """Tests for the Systemd Journal parser."""
 
     # pylint: disable=protected-access
+
+    def _CreateDataObject(self, object_flags, payload):
+        """Creates the data of a DATA object.
+
+        Args:
+          object_flags (int): object flags.
+          payload (bytes): payload.
+
+        Returns:
+          io.BytesIO: file-like object that contains the DATA object.
+        """
+        header = struct.pack("<BB6xQ48x", 1, object_flags, 64 + len(payload))
+        return io.BytesIO(header + payload)
 
     def testParseDataObjectWithCorruptCompressedData(self):
         """Tests _ParseDataObject raises ParseError on corrupt compressed data."""
@@ -616,6 +631,98 @@ class SystemdJournalParserTest(test_lib.ParserTestCase):
         )
         with self.assertRaises(errors.ParseError):
             parser._ParseDataObject(io.BytesIO(oversized_data_obj), 0)
+
+    def testParseDataObjectWithUnsupportedSizes(self):
+        """Tests the _ParseDataObject function with unsupported sizes."""
+        parser = systemd_journal.SystemdJournalParser()
+        # A single segment ZSTD frame that declares 1 byte and contains a
+        # damaged compressed block.
+        damaged_zstd = b"\x28\xb5\x2f\xfd\x20\x01\x0d\x00\x00A"
+
+        for object_flags, payload, expected_message in (
+            (
+                parser._OBJECT_COMPRESSED_FLAG_XZ,
+                lzma.compress(b"MESSAGE=test")[:-8],
+                "XZ",
+            ),
+            (
+                parser._OBJECT_COMPRESSED_FLAG_LZ4,
+                struct.pack("<Q", 64 * 1024 * 1024 + 1) + b"data",
+                "exceeds maximum",
+            ),
+            (
+                parser._OBJECT_COMPRESSED_FLAG_ZSTD,
+                b"\x28\xb5\x2f\xfd\xa0" + struct.pack("<I", 64 * 1024 * 1024 + 1),
+                "exceeds maximum",
+            ),
+            (
+                parser._OBJECT_COMPRESSED_FLAG_ZSTD,
+                damaged_zstd,
+                "Unable to decompress ZSTD",
+            ),
+        ):
+            file_object = self._CreateDataObject(object_flags, payload)
+
+            with self.assertRaisesRegex(errors.ParseError, expected_message):
+                parser._ParseDataObject(file_object, 0)
+
+    def testGetZSTDFramesContentSizeWithDamagedFrames(self):
+        """Tests the _GetZSTDFramesContentSize function with damaged frames."""
+        parser = systemd_journal.SystemdJournalParser()
+        magic = b"\x28\xb5\x2f\xfd"
+        # Single segment frame header that declares 1 byte of content.
+        header = magic + b"\x20\x01"
+        skippable_frame = struct.pack("<II", 0x184D2A50, 2) + b"ab"
+
+        data = skippable_frame + header + b"\x09\x00\x00A"
+        self.assertEqual(parser._GetZSTDFramesContentSize(data, 0), 1)
+
+        # A run-length encoded block of which the payload is 1 byte.
+        data = header + b"\x0b\x00\x00A"
+        self.assertEqual(parser._GetZSTDFramesContentSize(data, 0), 1)
+
+        # A frame with a checksum.
+        data = magic + b"\x24\x01\x09\x00\x00A" + bytes(4)
+        self.assertEqual(parser._GetZSTDFramesContentSize(data, 0), 1)
+
+        for data, expected_message in (
+            (b"\x28\xb5", "Truncated ZSTD frame header"),
+            (skippable_frame[:6], "Truncated ZSTD skippable frame"),
+            (skippable_frame[:9], "Truncated ZSTD skippable frame"),
+            (header + b"\x09", "Truncated ZSTD block header"),
+            (header + b"\x07\x00\x00", "Invalid ZSTD block type"),
+            (header + b"\x09\x00\x00", "Truncated ZSTD block payload"),
+            (magic + b"\x24\x01\x09\x00\x00A", "Truncated ZSTD"),
+        ):
+            with self.assertRaisesRegex(errors.ParseError, expected_message):
+                parser._GetZSTDFramesContentSize(data, 0)
+
+    def testGetZSTDFrameContentSizeWithDifferentFieldSizes(self):
+        """Tests the _GetZSTDFrameContentSize function with other field sizes."""
+        parser = systemd_journal.SystemdJournalParser()
+        magic = b"\x28\xb5\x2f\xfd"
+
+        # An 8 byte frame content size.
+        data = magic + b"\xe0" + struct.pack("<Q", 5)
+        self.assertEqual(parser._GetZSTDFrameContentSize(data, 0), 5)
+
+        with self.assertRaises(errors.ParseError):
+            parser._GetZSTDFrameContentSize(magic + b"\xe0\x05", 0)
+
+    def testParseFileObjectWithAbort(self):
+        """Tests the ParseFileObject function with abort."""
+        parser = systemd_journal.SystemdJournalParser()
+        test_file_path = self._GetTestFilePath(["systemd", "journal", "system.journal"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+
+        with open(test_file_path, "rb") as file_object:
+            parser.ParseFileObject(parser_mediator, file_object)
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
 
 if __name__ == "__main__":

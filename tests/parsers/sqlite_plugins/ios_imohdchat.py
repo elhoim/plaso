@@ -11,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class IMOHDChatMessagePluginTest(test_lib.SQLitePluginTestCase):
     """Tests for the IMO HD Chat message database plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Tests the Process function."""
         plugin = ios_imohdchat.IMOHDChatMessagePlugin()
@@ -41,6 +43,16 @@ class IMOHDChatMessagePluginTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetDateTimeRowValueWithUnsupportedValues(self):
+        """Tests the _GetDateTimeRowValue function with unsupported values."""
+        plugin = ios_imohdchat.IMOHDChatMessagePlugin()
+
+        self._AssertDateTimeRowValue(
+            plugin._GetDateTimeRowValue,
+            (None, "", True, 1.5),
+            "1970-01-01T00:00:00.600000000+00:00",
+        )
 
 
 if __name__ == "__main__":

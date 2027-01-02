@@ -11,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class IOSTwitterTest(test_lib.SQLitePluginTestCase):
     """Tests for Twitter on iOS 8+ SQLite database plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Test the Process function."""
         plugin = ios_twitter.IOSTwitterPlugin()
@@ -71,6 +73,16 @@ class IOSTwitterTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 25)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetDateTimeRowValueWithUnsupportedValues(self):
+        """Tests the _GetDateTimeRowValue function with unsupported values."""
+        plugin = ios_twitter.IOSTwitterPlugin()
+
+        self._AssertDateTimeRowValue(
+            plugin._GetDateTimeRowValue,
+            (None, "", True, float("inf")),
+            "1989-01-05T10:40:00+00:00",
+        )
 
 
 if __name__ == "__main__":

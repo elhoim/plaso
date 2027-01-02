@@ -4,6 +4,7 @@
 import io
 import unittest
 
+from plaso.lib import errors
 from plaso.parsers import mediator as parsers_mediator
 from plaso.parsers import text_parser
 from plaso.parsers.text_plugins import popcontest
@@ -13,6 +14,8 @@ from tests.parsers.text_plugins import test_lib
 
 class PopularityContestTextPluginTest(test_lib.TextPluginTestCase):
     """Tests for the Popularity Contest (popcontest) text parser plugin."""
+
+    # pylint: disable=protected-access
 
     def testCheckRequiredFormat(self):
         """Tests for the CheckRequiredFormat function."""
@@ -80,6 +83,35 @@ class PopularityContestTextPluginTest(test_lib.TextPluginTestCase):
 
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 6)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithoutFooter(self):
+        """Tests parsing sessions without footer lines."""
+        header = (
+            "POPULARITY-CONTEST-{0:d} TIME:1277185301 "
+            "ID:12345678901234567890123456789012 ARCH:i386\n"
+        )
+        plugin = popcontest.PopularityContestTextPlugin()
+
+        storage_writer = self._ParseTextWithPlugin(
+            plugin, header.format(0) + header.format(1)
+        )
+
+        sessions = [
+            event_data.session
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+        self.assertEqual(sessions, [0, 1])
+
+    def testParseRecordFooterWithoutHeader(self):
+        """Tests the _ParseRecord function with a footer without a header."""
+        plugin = popcontest.PopularityContestTextPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        with self.assertRaises(errors.ParseError):
+            plugin._ParseRecord(parser_mediator, "footer_line", {})
+
+        self.assertEqual(storage_writer.GetNumberOfAttributeContainers("event_data"), 0)
 
 
 if __name__ == "__main__":

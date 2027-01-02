@@ -127,6 +127,63 @@ class TestMRUListStringWindowsRegistryPlugin(test_lib.RegistryPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithDamagedValues(self):
+        """Tests the Process function with damaged and absent entry values."""
+        key_path = "HKEY_CURRENT_USER\\Software\\Test"
+        registry_key = self._CreateRegistryKey(
+            key_path,
+            values=[
+                self._CreateBinaryValue("MRUList", "abc\x00".encode("utf-16-le")),
+                # A binary value without a terminated UTF-16 string.
+                self._CreateBinaryValue("b", b"\x41"),
+                self._CreateIntegerValue("c", 1),
+            ],
+        )
+        plugin = mrulist.MRUListStringWindowsRegistryPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(
+            event_data.entries,
+            [
+                "Index: 1 [MRU Value a]: ",
+                "Index: 2 [MRU Value b]: ",
+                "Index: 3 [MRU Value c]: ",
+            ],
+        )
+        messages = self._GetWarningMessages(storage_writer)
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(messages[0], f"missing MRUList value: a in key: {key_path:s}")
+        self.assertTrue(
+            messages[1].startswith("unable to parse MRUList entry value: b with error:")
+        )
+
+    def testProcessWithoutEntries(self):
+        """Tests the Process function with absent, empty or damaged MRUList."""
+        plugin = mrulist.MRUListStringWindowsRegistryPlugin()
+
+        for values, number_of_warnings in (
+            ([], 0),
+            ([self._CreateBinaryValue("MRUList", b"")], 0),
+            ([self._CreateBinaryValue("MRUList", b"a")], 1),
+        ):
+            registry_key = self._CreateRegistryKey(
+                "HKEY_CURRENT_USER\\Software\\Test", values=values
+            )
+
+            storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+            self.assertEqual(
+                storage_writer.GetNumberOfAttributeContainers("event_data"), 0
+            )
+            messages = self._GetWarningMessages(storage_writer)
+            self.assertEqual(len(messages), number_of_warnings)
+            for message in messages:
+                self.assertTrue(
+                    message.startswith("unable to parse MRUList value with error:")
+                )
+
 
 class TestMRUListShellItemListWindowsRegistryPlugin(test_lib.RegistryPluginTestCase):
     """Tests for the shell item list MRUList Windows Registry plugin."""
@@ -241,6 +298,46 @@ class TestMRUListShellItemListWindowsRegistryPlugin(test_lib.RegistryPluginTestC
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithDamagedValues(self):
+        """Tests the Process function with damaged and absent entry values."""
+        key_path = (
+            "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\"
+            "Explorer\\DesktopStreamMRU"
+        )
+        registry_key = self._CreateRegistryKey(
+            key_path,
+            values=[
+                self._CreateBinaryValue("MRUList", "abc".encode("utf-16-le")),
+                self._CreateStringValue("b", "not binary"),
+                # A shell item of which the size exceeds that of the data.
+                self._CreateBinaryValue("c", b"\x10\x00\x00"),
+            ],
+        )
+        plugin = mrulist.MRUListShellItemListWindowsRegistryPlugin()
+
+        storage_writer = self._ParseKeyWithPlugin(registry_key, plugin)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(
+            event_data.entries,
+            [
+                "Index: 1 [MRU Value a]: ",
+                "Index: 2 [MRU Value b]: ",
+                "Index: 3 [MRU Value c]: ",
+            ],
+        )
+        messages = self._GetWarningMessages(storage_writer)
+        self.assertEqual(len(messages), 3)
+        self.assertEqual(messages[0], f"missing MRUList value: a in key: {key_path:s}")
+        self.assertEqual(
+            messages[1], f"Non-binary MRUList entry value: b in key: {key_path:s}"
+        )
+        self.assertTrue(
+            messages[2].startswith(
+                "unable to parse shell item list for MRUList value: c in key"
+            )
+        )
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@ from tests.parsers.sqlite_plugins import test_lib
 class MacOSDocumentVersionsTest(test_lib.SQLitePluginTestCase):
     """Tests for the MacOS Document Versions plugin."""
 
+    # pylint: disable=protected-access
+
     def testProcess(self):
         """Tests the Process function on a MacOS Document Versions file."""
         plugin = macos_document_versions.MacOSDocumentVersionsPlugin()
@@ -46,6 +48,35 @@ class MacOSDocumentVersionsTest(test_lib.SQLitePluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetDateTimeRowValueWithUnsupportedValues(self):
+        """Tests the _GetDateTimeRowValue function with unsupported values."""
+        plugin = macos_document_versions.MacOSDocumentVersionsPlugin()
+
+        self._AssertDateTimeRowValue(
+            plugin._GetDateTimeRowValue,
+            (None, "", True, 1.5),
+            "1989-01-05T10:40:00+00:00",
+        )
+
+    def testDocumentVersionsRowWithNonStringPaths(self):
+        """Tests the DocumentVersionsRow function with paths of another type."""
+        plugin = macos_document_versions.MacOSDocumentVersionsPlugin()
+        values = {
+            "name": "a.txt",
+            "last_time": None,
+            "path": None,
+            "version_path": 5,
+            "version_time": None,
+        }
+
+        storage_writer = self._ParseRow(plugin.DocumentVersionsRow, values)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.name, "a.txt")
+        self.assertEqual(event_data.path, "")
+        self.assertEqual(event_data.version_path, "/.DocumentRevisions-V100/")
+        self.assertEqual(event_data.user_sid, "")
 
 
 if __name__ == "__main__":

@@ -82,6 +82,20 @@ class IOSSysdiagLogTextPluginTest(test_lib.TextPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 7)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatWithInvalidDate(self):
+        """Tests the CheckRequiredFormat function with an invalid date."""
+        valid_text = (
+            "Wed Aug 11 05:51:02 2021 [176] <notice> (0x16bae7000) -[MIContainer a:]: "
+            "Made container live\n"
+        )
+        invalid_text = (
+            "Wed Aug 32 05:51:02 2021 [176] <notice> (0x16bae7000) -[MIContainer a:]: "
+            "Made container live\n"
+        )
+        self._AssertRequiredFormat(
+            ios_sysdiag_log.IOSSysdiagLogTextPlugin, valid_text, invalid_text
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
