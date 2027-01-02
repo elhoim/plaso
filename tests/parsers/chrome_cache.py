@@ -6,6 +6,7 @@ import struct
 import types
 import unittest
 
+from dfvfs.helpers import fake_file_system_builder
 from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import resolver as path_spec_resolver
 
@@ -289,6 +290,46 @@ class ChromeCacheParserTest(test_lib.ParserTestCase):
         invalid_entry = types.SimpleNamespace(GetFileObject=lambda: invalid_file_object)
         with self.assertRaises(errors.WrongParser):
             parser.ParseFileEntry(parser_mediator, invalid_entry)
+
+    def testParseIndexTableWithoutDataBlockFiles(self):
+        """Tests _ParseIndexTable with addresses that refer to no data block file."""
+        parser = chrome_cache.ChromeCacheParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/cache/index", b"")
+        file_system = file_system_builder.file_system
+        file_entry = file_system.GetFileEntryByPath("/cache/index")
+
+        # An uninitialized address and an address of a separate file.
+        index_table = [
+            chrome_cache.CacheAddress(0x00000000),
+            chrome_cache.CacheAddress(0x80000001),
+        ]
+
+        # pylint: disable=protected-access
+        parser._ParseIndexTable(parser_mediator, file_system, file_entry, index_table)
+
+        # Only the address of the separate file is reported, no data block file
+        # is opened for either address.
+        warning_messages = [
+            warning.message
+            for warning in storage_writer.GetAttributeContainers("extraction_warning")
+        ]
+        self.assertEqual(
+            warning_messages, ["Cache address: 0x80000001 missing block offset."]
+        )
+
+        # A file entry of which the path specification has no location.
+        file_entry = types.SimpleNamespace(path_spec=types.SimpleNamespace())
+        index_table = [chrome_cache.CacheAddress(0xA0010000)]
+        parser._ParseIndexTable(parser_mediator, file_system, file_entry, index_table)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
 
 
 if __name__ == "__main__":

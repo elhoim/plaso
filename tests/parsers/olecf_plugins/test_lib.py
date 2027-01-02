@@ -1,5 +1,7 @@
 """OLECF plugin related functions and classes for testing."""
 
+import types
+
 import pyolecf
 
 from plaso.containers import events
@@ -12,6 +14,25 @@ class OLECFPluginTestCase(test_lib.ParserTestCase):
     """OLE CF-based plugin test case."""
 
     # pylint: disable=no-member
+
+    def _CreateFakeItem(self, creation_time=0, modification_time=0, sub_items=None):
+        """Creates a fake OLECF item.
+
+        Args:
+          creation_time (Optional[int]): creation time as a FILETIME.
+          modification_time (Optional[int]): modification time as a FILETIME.
+          sub_items (Optional[list[object]]): sub items.
+
+        Returns:
+          types.SimpleNamespace: fake OLECF item.
+        """
+        return types.SimpleNamespace(
+            name="item",
+            size=0,
+            sub_items=sub_items or [],
+            get_creation_time_as_integer=lambda: creation_time,
+            get_modification_time_as_integer=lambda: modification_time,
+        )
 
     def _ParseOLECFFileWithPlugin(self, path_segments, plugin, codepage="cp1252"):
         """Parses a file as an OLE compound file and returns an event generator.

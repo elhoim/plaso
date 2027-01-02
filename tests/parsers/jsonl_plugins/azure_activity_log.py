@@ -56,6 +56,47 @@ class AzureActivityLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseRecordWithUnsupportedValues(self):
+        """Tests the _ParseRecord function with values that are not dictionaries."""
+        plugin = azure_activity_log.AzureActivityLogJSONLPlugin()
+
+        storage_writer = self._ParseRecordWithPlugin(
+            plugin,
+            {
+                "caller": "caller",
+                "event_name": "unsupported",
+                "http_request": ["unsupported"],
+                "operation_name": "unsupported",
+                "resource_provider_name": 1,
+                "resource_type": "unsupported",
+            },
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.caller, "caller")
+        self.assertIsNone(event_data.client_ip)
+        self.assertIsNone(event_data.event_name)
+        self.assertIsNone(event_data.operation_name)
+        self.assertIsNone(event_data.resource_provider)
+        self.assertIsNone(event_data.resource_type)
+
+    def testCheckRequiredFormatWithUnsupportedTimestamp(self):
+        """Tests CheckRequiredFormat with an unsupported event timestamp."""
+        plugin = azure_activity_log.AzureActivityLogJSONLPlugin()
+
+        json_dict = {
+            "event_timestamp": "2022-02-09T03:04:54Z",
+            "subscription_id": "subscription",
+        }
+        self.assertTrue(plugin.CheckRequiredFormat(json_dict))
+
+        json_dict["event_timestamp"] = "yesterday"
+        self.assertFalse(plugin.CheckRequiredFormat(json_dict))
+
 
 if __name__ == "__main__":
     unittest.main()

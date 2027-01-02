@@ -74,6 +74,108 @@ class MacOSBackgroundItemsPlistPluginTest(test_lib.PlistPluginTestCase):
         )
         return header + body
 
+    def _BuildBookmarkData(self, tags_and_records, extra_records=()):
+        """Builds synthetic bookmark data with multiple data records.
+
+        Args:
+          tags_and_records (list[tuple[int, int, bytes]]): value tag, data type and
+              data of the tagged data records.
+          extra_records (Optional[list[tuple[int, bytes]]]): data type and data of
+              data records without a tag, which are stored before the tagged
+              records, the first at data area offset 4.
+
+        Returns:
+          bytes: bookmark data.
+        """
+        data_records = b""
+        for data_type, data in extra_records:
+            data_records += struct.pack("<II", len(data), data_type) + data
+
+        tagged_values = b""
+        for value_tag, data_type, data in tags_and_records:
+            record_offset = 4 + len(data_records)
+            tagged_values += struct.pack("<III", value_tag, record_offset, 0)
+            data_records += struct.pack("<II", len(data), data_type) + data
+
+        toc = struct.pack(
+            "<IIIII",
+            12 + len(tagged_values),
+            0xFFFFFFFE,
+            1,
+            0,
+            len(tags_and_records),
+        )
+        body = b"".join(
+            [
+                struct.pack("<I", 4 + len(data_records)),
+                data_records,
+                toc,
+                tagged_values,
+            ]
+        )
+        header = b"book" + struct.pack("<III", 48 + len(body), 0, 48) + (b"\x00" * 32)
+        return header + body
+
+    def testParseBookmarkDataWithRelativeTargetPath(self):
+        """Tests _ParseBookmarkData without a volume mount point."""
+        plugin = macos_background_items.MacOSBackgroundItemsPlistPlugin()
+        event_data = macos_background_items.MacOSBackgroundItemEventData()
+
+        # UTF-8 strings at data area offsets 4 and 15.
+        bookmark_data = self._BuildBookmarkData(
+            [(0x00001004, 0x00000601, struct.pack("<II", 4, 15))],
+            extra_records=[(0x00000101, b"usr"), (0x00000101, b"bin")],
+        )
+        plugin._ParseBookmarkData(bookmark_data, event_data)
+
+        self.assertEqual(event_data.target_path, "usr/bin")
+
+    def testParseBookmarkDataWithUnsupportedRecords(self):
+        """Tests _ParseBookmarkData with data records of an unsupported type."""
+        plugin = macos_background_items.MacOSBackgroundItemsPlistPlugin()
+
+        # Data records of type 0x901 only have data and of type 0x101 a string.
+        data_record = (0x00000901, b"data")
+        string_record = (0x00000101, b"text")
+        test_cases = [
+            (0x00001004, string_record, "Missing integers attribute"),
+            (0x00001040, string_record, "Missing data attribute"),
+            (0x00002002, data_record, "Missing string attribute"),
+            (0x00002010, data_record, "Missing string attribute"),
+            (0x00002013, string_record, "Missing data attribute"),
+            (0x00002020, string_record, "Missing data attribute"),
+            (0x0000F017, data_record, "Missing string attribute"),
+        ]
+        for value_tag, (data_type, data), error_message in test_cases:
+            event_data = macos_background_items.MacOSBackgroundItemEventData()
+            bookmark_data = self._BuildBookmarkData([(value_tag, data_type, data)])
+
+            with self.assertRaisesRegex(errors.ParseError, error_message):
+                plugin._ParseBookmarkData(bookmark_data, event_data)
+
+        target_path_record = (0x00001004, 0x00000601, b"")
+        bookmark_data = self._BuildBookmarkData(
+            [target_path_record, target_path_record]
+        )
+        event_data = macos_background_items.MacOSBackgroundItemEventData()
+        with self.assertRaisesRegex(errors.ParseError, "Duplicate target path tag"):
+            plugin._ParseBookmarkData(bookmark_data, event_data)
+
+    def testParseStringsArrayWithUnsupportedStrings(self):
+        """Tests _ParseStringsArray with unsupported and too long strings."""
+        plugin = macos_background_items.MacOSBackgroundItemsPlistPlugin()
+
+        data = struct.pack("<II", 4, 0x00000901) + b"data"
+        with self.assertRaisesRegex(errors.ParseError, "Missing string attribute"):
+            plugin._ParseStringsArray(data, 0, [0])
+
+        data = struct.pack("<II", 32768, 0x00000101) + (b"a" * 32768)
+        strings_array = plugin._ParseStringsArray(data, 0, [0, 0])
+        self.assertEqual([len(string) for string in strings_array], [32768, 32768])
+
+        with self.assertRaisesRegex(errors.ParseError, "path length exceeds maximum"):
+            plugin._ParseStringsArray(data, 0, [0, 0, 0])
+
     def testProcessWithBackgroundItemsBtm(self):
         """Tests the Process function with a backgrounditems.btm file."""
         plist_name = "backgrounditems.btm"

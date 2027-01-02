@@ -44,6 +44,54 @@ class SafariPluginTest(test_lib.PlistPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 8)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with unsupported values."""
+        plugin = safari_history.SafariHistoryPlugin()
+
+        test_cases = [
+            ({"WebHistoryFileVersion": 2, "WebHistoryDates": [{}]}, 0, 1),
+            ({"WebHistoryFileVersion": 1, "WebHistoryDates": 1}, 0, 0),
+            (
+                {
+                    "WebHistoryFileVersion": 1,
+                    "WebHistoryDates": [
+                        "unsupported",
+                        {"title": "first"},
+                        {"title": "second", "lastVisitedDate": "unsupported"},
+                    ],
+                },
+                2,
+                1,
+            ),
+        ]
+        for top_level, expected_event_data, expected_warnings in test_cases:
+            storage_writer = self._ParsePlistWithPlugin(
+                plugin, "History.plist", top_level
+            )
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, expected_event_data)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, expected_warnings)
+
+        # The event data of the last test case.
+        for index, corrupted in enumerate((False, True)):
+            event_data = storage_writer.GetAttributeContainerByIndex(
+                "event_data", index
+            )
+            self.assertIsNone(event_data.last_visited_time)
+            self.assertEqual(getattr(event_data, "_corrupted"), corrupted)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(
+            warning.message,
+            "unable to convert Cocoa timestamp: unsupported to a floating-point value",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

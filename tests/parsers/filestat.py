@@ -2,7 +2,7 @@
 """Tests for filestat parser."""
 
 import os
-
+import types
 import unittest
 
 from dfvfs.lib import definitions as dfvfs_definitions
@@ -16,6 +16,8 @@ from tests.parsers import test_lib
 
 class FileStatTest(test_lib.ParserTestCase):
     """Tests for filestat parser."""
+
+    # pylint: disable=protected-access
 
     def testExt4File(self):
         """Test a file in an ext4 file system."""
@@ -501,8 +503,6 @@ class FileStatTest(test_lib.ParserTestCase):
 
     def testParseFileEntryWithBytesAttributeNames(self):
         """Tests ParseFileEntry decodes bytes attribute names (valid and invalid)."""
-        import types  # pylint: disable=import-outside-toplevel
-
         parser = filestat.FileStatParser()
         storage_writer = self._CreateStorageWriter()
         parser_mediator = self._CreateParserMediator(storage_writer)
@@ -538,6 +538,42 @@ class FileStatTest(test_lib.ParserTestCase):
         )
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.assertEqual(event_data.attribute_names, ["valid_attr", "bad_\\xff_attr"])
+
+    def testGetFileSystemTypeFromFileEntryWithTSK(self):
+        """Tests _GetFileSystemTypeFromFileEntry with pytsk3 type variants."""
+
+        class _TestFileSystemType:
+            """File system type that cannot be hashed, as in older pytsk3."""
+
+            __hash__ = None
+
+            def __init__(self, string):
+                """Initializes a file system type."""
+                self._string = string
+
+            def __str__(self):
+                """Retrieves the string representation."""
+                return self._string
+
+        parser = filestat.FileStatParser()
+
+        test_cases = [
+            (_TestFileSystemType("TSK_FS_TYPE_EXT4_DETECT"), "EXT4"),
+            (_TestFileSystemType("TSK_FS_TYPE_HFS"), "HFS"),
+            (_TestFileSystemType(""), "UNKNOWN"),
+            # A hashable type that is not in the type map.
+            (-1, "UNKNOWN"),
+        ]
+        for file_system_type, expected_type_string in test_cases:
+            file_system = types.SimpleNamespace(
+                GetFsType=lambda value=file_system_type: value
+            )
+            file_entry = types.SimpleNamespace(
+                type_indicator=dfvfs_definitions.TYPE_INDICATOR_TSK,
+                GetFileSystem=lambda value=file_system: value,
+            )
+            type_string = parser._GetFileSystemTypeFromFileEntry(file_entry)
+            self.assertEqual(type_string, expected_type_string)
 
 
 if __name__ == "__main__":

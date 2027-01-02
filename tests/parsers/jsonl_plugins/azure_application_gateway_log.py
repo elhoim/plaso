@@ -68,6 +68,44 @@ class AzureApplicationGatewayAccessLogJSONLPluginTest(test_lib.JSONLPluginTestCa
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseRecordWithUnsupportedProperties(self):
+        """Tests the _ParseRecord function with properties of an unsupported type."""
+        plugin = (
+            azure_application_gateway_log.AzureApplicationGatewayAccessLogJSONLPlugin()
+        )
+
+        storage_writer = self._ParseRecordWithPlugin(
+            plugin,
+            {"properties": "unsupported", "timeStamp": "2022-02-09T03:04:54Z"},
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.client_ip)
+        self.assertEqual(
+            event_data.recorded_time.CopyToDateTimeStringISO8601(),
+            "2022-02-09T03:04:54.000000+00:00",
+        )
+
+    def testCheckRequiredFormatWithUnsupportedTimestamp(self):
+        """Tests CheckRequiredFormat with an unsupported timestamp."""
+        plugin = (
+            azure_application_gateway_log.AzureApplicationGatewayAccessLogJSONLPlugin()
+        )
+
+        json_dict = {
+            "operationName": "ApplicationGatewayAccess",
+            "properties": {"clientIP": "192.0.2.1"},
+            "timeStamp": "2022-02-09T03:04:54Z",
+        }
+        self.assertTrue(plugin.CheckRequiredFormat(json_dict))
+
+        json_dict["timeStamp"] = "yesterday"
+        self.assertFalse(plugin.CheckRequiredFormat(json_dict))
+
 
 if __name__ == "__main__":
     unittest.main()

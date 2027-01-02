@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Tests for the JSON-L parser plugin for Docker container log files."""
 
+import types
 import unittest
+
+from dfvfs.helpers import fake_file_system_builder
 
 from plaso.parsers.jsonl_plugins import docker_container_log
 
@@ -90,6 +93,55 @@ class DockerContainerLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
         # pylint: disable=protected-access
         identifier = plugin._GetContainerIdentifierFromPath(parser_mediator)
         self.assertEqual(identifier, "abc123")
+
+    def testGetContainerIdentifierFromPath(self):
+        """Tests the _GetContainerIdentifierFromPath function."""
+        plugin = docker_container_log.DockerContainerLogJSONLPlugin()
+        storage_writer = self._CreateStorageWriter()
+
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/container-json.log", b"")
+        file_system_builder.AddFile("/identifier/container-json.log", b"")
+        file_system = file_system_builder.file_system
+
+        # pylint: disable=protected-access
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        self.assertIsNone(plugin._GetContainerIdentifierFromPath(parser_mediator))
+
+        file_entries_and_identifiers = [
+            (file_system.GetFileEntryByPath("/container-json.log"), None),
+            (
+                file_system.GetFileEntryByPath("/identifier/container-json.log"),
+                "identifier",
+            ),
+            # A path specification without location, with a parent that has one.
+            (
+                types.SimpleNamespace(
+                    path_spec=types.SimpleNamespace(
+                        parent=types.SimpleNamespace(location="/parent/file")
+                    ),
+                    GetFileSystem=lambda: file_system,
+                ),
+                "parent",
+            ),
+            (types.SimpleNamespace(path_spec=types.SimpleNamespace()), None),
+        ]
+        for file_entry, expected_identifier in file_entries_and_identifiers:
+            parser_mediator = self._CreateParserMediator(
+                storage_writer, file_entry=file_entry
+            )
+            identifier = plugin._GetContainerIdentifierFromPath(parser_mediator)
+            self.assertEqual(identifier, expected_identifier)
+
+    def testCheckRequiredFormatWithUnsupportedTime(self):
+        """Tests CheckRequiredFormat with an unsupported time."""
+        plugin = docker_container_log.DockerContainerLogJSONLPlugin()
+
+        json_dict = {"log": "text", "stream": "stdout", "time": "2022-02-09T03:04:54Z"}
+        self.assertTrue(plugin.CheckRequiredFormat(json_dict))
+
+        json_dict["time"] = "yesterday"
+        self.assertFalse(plugin.CheckRequiredFormat(json_dict))
 
 
 if __name__ == "__main__":

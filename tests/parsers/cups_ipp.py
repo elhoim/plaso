@@ -415,6 +415,68 @@ class CupsIppParserTest(test_lib.ParserTestCase):
         )
         self.assertEqual(number_of_warnings, 0)
 
+    def testParseAttributeWithUnsupportedValues(self):
+        """Tests the _ParseAttribute function with unsupported values."""
+        parser = cups_ipp.CupsIppParser()
+
+        attribute_data = self._CreateAttributeTestData(parser, 0x13, "none", b"")
+        file_object = self._CreateFileObject("cups_ipp", attribute_data)
+        self.assertEqual(parser._ParseAttribute(file_object), ("none", None))
+
+        # Text that cannot be decoded with the default ASCII character set.
+        attribute_data = self._CreateAttributeTestData(parser, 0x42, "name", b"\xff")
+        file_object = self._CreateFileObject("cups_ipp", attribute_data)
+        with self.assertRaisesRegex(errors.ParseError, "with charset: ascii"):
+            parser._ParseAttribute(file_object)
+
+        attribute_data = self._CreateAttributeTestData(parser, 0x44, "name", b"\xff")
+        file_object = self._CreateFileObject("cups_ipp", attribute_data)
+        with self.assertRaisesRegex(errors.ParseError, "ASCII attribute value"):
+            parser._ParseAttribute(file_object)
+
+    def testParseFileObjectWithOtherAttributes(self):
+        """Tests ParseFileObject with empty and date and time attributes."""
+        parser = cups_ipp.CupsIppParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        datetime_data = self._CreateDateTimeValueData(parser)
+        data = b"".join(
+            [
+                self._CreateHeaderData(parser),
+                b"\x01",
+                self._CreateAttributeTestData(parser, 0x13, "job-name", b""),
+                self._CreateAttributeTestData(
+                    parser, 0x21, "copies", b"\x00\x00\x00\x02"
+                ),
+                self._CreateAttributeTestData(
+                    parser, 0x21, "application", b"\x00\x00\x00\x05"
+                ),
+                self._CreateAttributeTestData(
+                    parser, 0x31, "date-time-at-completed", datetime_data
+                ),
+                self._CreateAttributeTestData(
+                    parser, 0x31, "date-time-at-processing", datetime_data
+                ),
+                b"\x03",
+            ]
+        )
+        file_object = self._CreateFileObject("cups_ipp", data)
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.application, "5")
+        self.assertEqual(event_data.copies, 2)
+        self.assertIsNone(event_data.creation_time)
+        self.assertIsNone(event_data.job_name)
+        for date_time in (event_data.end_time, event_data.start_time):
+            self.assertEqual(date_time.year, 2018)
+
     def testParse(self):
         """Tests the Parse function."""
         # TODO: only tested against MacOS Cups IPP (Version 2.0)

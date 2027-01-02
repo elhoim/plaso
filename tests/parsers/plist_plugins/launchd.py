@@ -108,6 +108,27 @@ class MacOSLaunchdPlistPluginTest(test_lib.PlistPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testCheckRequiredFormatAndProcessWithoutProgram(self):
+        """Tests CheckRequiredFormat and Process without a supported program."""
+        plugin = launchd.MacOSLaunchdPlistPlugin()
+
+        self.assertTrue(plugin.CheckRequiredFormat({"Label": "a", "Program": "b"}))
+        self.assertTrue(
+            plugin.CheckRequiredFormat({"Label": "a", "ProgramArguments": ["b"]})
+        )
+        self.assertFalse(plugin.CheckRequiredFormat({"Label": "a"}))
+        self.assertFalse(plugin.CheckRequiredFormat({"Program": "b"}))
+
+        storage_writer = self._ParsePlistWithPlugin(
+            plugin,
+            "launchd.plist",
+            {"Label": "label", "Program": 1, "ProgramArguments": [2]},
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

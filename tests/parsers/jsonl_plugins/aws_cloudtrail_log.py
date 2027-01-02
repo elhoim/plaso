@@ -86,6 +86,63 @@ class AWSCloudTrailLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 2
         )
 
+    def testParseRecordWithUnsupportedValues(self):
+        """Tests the _ParseRecord function with unsupported values."""
+        plugin = aws_cloudtrail_log.AWSCloudTrailLogJSONLPlugin()
+
+        storage_writer = self._ParseRecordWithPlugin(
+            plugin,
+            {
+                "CloudTrailEvent": '["not a dictionary"]',
+                "EventName": "ConsoleLogin",
+                "Resources": 1,
+            },
+        )
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.event_name, "ConsoleLogin")
+        self.assertIsNone(event_data.recorded_time)
+        self.assertIsNone(event_data.resources)
+        self.assertIsNone(event_data.account_identifier)
+        self.assertFalse(getattr(event_data, "_corrupted"))
+
+        storage_writer = self._ParseRecordWithPlugin(
+            plugin, {"CloudTrailEvent": '{"userIdentity": "unsupported"}'}
+        )
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.user_identity_arn)
+
+        for event_time in (1600000000, "yesterday"):
+            storage_writer = self._ParseRecordWithPlugin(
+                plugin, {"EventTime": event_time}
+            )
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 1)
+
+            warning = storage_writer.GetAttributeContainerByIndex(
+                "extraction_warning", 0
+            )
+            self.assertTrue(
+                warning.message.startswith(
+                    f"Unable to parse value: EventTime date time string: {event_time!s}"
+                )
+            )
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.assertIsNone(event_data.recorded_time)
+            self.assertTrue(getattr(event_data, "_corrupted"))
+
+    def testCheckRequiredFormatWithUnsupportedTime(self):
+        """Tests CheckRequiredFormat with an unsupported event time."""
+        plugin = aws_cloudtrail_log.AWSCloudTrailLogJSONLPlugin()
+
+        json_dict = {"CloudTrailEvent": "{}", "EventTime": "2022-01-01 10:00:00"}
+        self.assertTrue(plugin.CheckRequiredFormat(json_dict))
+
+        json_dict["EventTime"] = "yesterday"
+        self.assertFalse(plugin.CheckRequiredFormat(json_dict))
+
 
 if __name__ == "__main__":
     unittest.main()

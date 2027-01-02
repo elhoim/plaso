@@ -51,6 +51,27 @@ class IOSMobileBackupPlistPluginTest(test_lib.PlistPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedErrors(self):
+        """Tests the Process function with an unsupported backup error."""
+        plugin = ios_mobilebackup.IOSMobileBackupPlistPlugin()
+
+        top_level = {
+            "AccountEnabledDate": None,
+            "BackupStateInfo": {
+                "errors": ["unsupported", {"localizedDescription": "failed"}]
+            },
+        }
+        storage_writer = self._ParsePlistWithPlugin(
+            plugin, "com.apple.MobileBackup.plist", top_level
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertEqual(event_data.description, "failed")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -44,6 +44,38 @@ class SpotlightSearchedTermsPlistPluginTest(test_lib.PlistPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 8)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with values of unsupported types."""
+        plugin = spotlight_searched_terms.SpotlightSearchedTermsPlistPlugin()
+
+        for top_level in (
+            {"UserShortcuts": ["unsupported"]},
+            {},
+        ):
+            storage_writer = self._ParsePlistWithPlugin(
+                plugin, "com.apple.spotlight.plist", top_level
+            )
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 0)
+
+    def testProcessWithUnsupportedEntries(self):
+        """Tests the Process function skips entries of unsupported types."""
+        plugin = spotlight_searched_terms.SpotlightSearchedTermsPlistPlugin()
+
+        top_level = {"UserShortcuts": {"first": "unsupported", "second": {}}}
+        storage_writer = self._ParsePlistWithPlugin(
+            plugin, "com.apple.spotlight.plist", top_level
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.search_term, "second")
+
 
 if __name__ == "__main__":
     unittest.main()

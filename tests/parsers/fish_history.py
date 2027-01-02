@@ -91,6 +91,65 @@ class FishHistoryTest(test_lib.ParserTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 4
         )
 
+    def testParseFileWithUnsupportedContent(self):
+        """Tests parsing fish history files with unsupported content."""
+
+        class _TestFishHistoryParser(fish_history.FishHistoryParser):
+            """Fish history parser with a small maximum file size."""
+
+            _MAXIMUM_FISH_HISTORY_FILE_SIZE = 16
+
+        header_data = b"- cmd: ls\n  when: 1619736780\n"
+        test_cases = [
+            (
+                _TestFishHistoryParser(),
+                header_data,
+                "Fish history file size: 29 exceeds maximum",
+            ),
+            (
+                fish_history.FishHistoryParser(),
+                header_data + b"- cmd: &name ls\n- cmd: *name\n",
+                "YAML aliases are not supported.",
+            ),
+        ]
+        for parser, data, expected_message in test_cases:
+            file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+            file_system_builder.AddFile("/fish_history", data)
+            file_entry = file_system_builder.file_system.GetFileEntryByPath(
+                "/fish_history"
+            )
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(
+                storage_writer, file_entry=file_entry
+            )
+            parser.ParseFileObject(parser_mediator, file_entry.GetFileObject())
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 0)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 1)
+
+            warning = storage_writer.GetAttributeContainerByIndex(
+                "extraction_warning", 0
+            )
+            self.assertIn(expected_message, warning.message)
+
+        # Data that cannot be decoded as UTF-8.
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/fish_history", b"- cmd: \xff\n")
+        file_entry = file_system_builder.file_system.GetFileEntryByPath("/fish_history")
+        parser_mediator = self._CreateParserMediator(
+            self._CreateStorageWriter(), file_entry=file_entry
+        )
+        parser = fish_history.FishHistoryParser()
+        with self.assertRaisesRegex(errors.WrongParser, "utf-8"):
+            parser.ParseFileObject(parser_mediator, file_entry.GetFileObject())
+
 
 if __name__ == "__main__":
     unittest.main()

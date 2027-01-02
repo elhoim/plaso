@@ -82,6 +82,44 @@ class Microsoft365AuditLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
 
+    def testParseRecordWithUnsupportedCreationTime(self):
+        """Tests the _ParseRecord function with an unsupported creation time."""
+        plugin = microsoft365_audit_log.Microsoft365AuditLogJSONLPlugin()
+
+        storage_writer = self._ParseRecordWithPlugin(plugin, {"Id": "identifier"})
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.audit_record_identifier, "identifier")
+        self.assertIsNone(event_data.recorded_time)
+        self.assertFalse(getattr(event_data, "_corrupted"))
+
+        storage_writer = self._ParseRecordWithPlugin(
+            plugin, {"CreationTime": "yesterday"}
+        )
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertIsNone(event_data.recorded_time)
+        self.assertTrue(getattr(event_data, "_corrupted"))
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertTrue(
+            warning.message.startswith(
+                "Unable to parse value: CreationTime ISO8601 string: yesterday"
+            )
+        )
+
+    def testCheckRequiredFormatWithUnsupportedCreationTime(self):
+        """Tests CheckRequiredFormat with an unsupported creation time."""
+        plugin = microsoft365_audit_log.Microsoft365AuditLogJSONLPlugin()
+
+        json_dict = {
+            "CreationTime": "2022-02-09T03:04:54",
+            "Id": "identifier",
+            "OrganizationId": "organization",
+        }
+        self.assertTrue(plugin.CheckRequiredFormat(json_dict))
+
+        json_dict["CreationTime"] = "yesterday"
+        self.assertFalse(plugin.CheckRequiredFormat(json_dict))
+
 
 if __name__ == "__main__":
     unittest.main()

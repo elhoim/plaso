@@ -191,6 +191,76 @@ class BodyfileTest(test_lib.ParserTestCase):
                 self._CreateFileObject("comments.txt", b"# comment 1\n# comment 2\n"),
             )
 
+    def testParseFileObjectWithNonFiniteTimestamp(self):
+        """Tests the ParseFileObject function with a non-finite timestamp."""
+        parser = bodyfile.BodyfileParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_object = self._CreateFileObject(
+            "bodyfile",
+            (
+                b"0|/first|1|r/rrw-------|0|0|10|100|200|300|400\n"
+                b"0|/second|2|r/rrw-------|0|0|10|inf|200|300|400\n"
+            ),
+        )
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(warning.message, "invalid access time value in line: 1")
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
+        self.assertEqual(event_data.filename, "/second")
+        self.assertIsNone(event_data.access_time)
+        self.assertIsNotNone(event_data.modification_time)
+
+    def testParseFileObjectWithUnreadableLineAfterComment(self):
+        """Tests ParseFileObject with an unreadable line before the first entry."""
+
+        class _TestLineReader:
+            """Line reader that fails after the first line."""
+
+            def __init__(self, unused_file_object, **unused_kwargs):
+                """Initializes a line reader."""
+                self._lines = ["# comment\n"]
+
+            def get_offset(self):  # pylint: disable=invalid-name
+                """Retrieves the offset."""
+                return 10
+
+            def readline(self):  # pylint: disable=invalid-name
+                """Reads a line."""
+                if not self._lines:
+                    raise OSError("read failed")
+
+                return self._lines.pop(0)
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject("bodyfile", b"# comment\n")
+
+        parser = bodyfile.BodyfileParser()
+
+        original_line_reader = bodyfile.text_file.TextFile
+        bodyfile.text_file.TextFile = _TestLineReader
+        try:
+            with self.assertRaisesRegex(
+                errors.WrongParser, "unable to read line: 1 with error: read failed"
+            ):
+                parser.ParseFileObject(parser_mediator, file_object)
+        finally:
+            bodyfile.text_file.TextFile = original_line_reader
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

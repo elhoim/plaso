@@ -53,6 +53,36 @@ class TestDefaultPluginOLECF(test_lib.OLECFPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 5)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithoutRootItem(self):
+        """Tests the Process function without a root item."""
+        plugin = default.DefaultOLECFPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        with self.assertRaisesRegex(ValueError, "Root item not set"):
+            plugin.Process(parser_mediator)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
+    def testProcessWithAbort(self):
+        """Tests the Process function when parsing is aborted."""
+        plugin = default.DefaultOLECFPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.SignalAbort()
+
+        root_item = self._CreateFakeItem(sub_items=[self._CreateFakeItem()])
+        plugin.Process(parser_mediator, root_item=root_item)
+
+        # Only the root item is parsed.
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

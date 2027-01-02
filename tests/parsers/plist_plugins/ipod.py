@@ -48,6 +48,38 @@ class TestIPodPlugin(test_lib.PlistPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 3)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with values of unsupported types."""
+        plugin = ipod.IPodPlugin()
+
+        for top_level in (
+            {"Devices": ["unsupported"]},
+            {},
+        ):
+            storage_writer = self._ParsePlistWithPlugin(
+                plugin, "com.apple.iPod.plist", top_level
+            )
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 0)
+
+    def testProcessWithUnsupportedEntries(self):
+        """Tests the Process function skips entries of unsupported types."""
+        plugin = ipod.IPodPlugin()
+
+        top_level = {"Devices": {"first": "unsupported", "second": {}}}
+        storage_writer = self._ParsePlistWithPlugin(
+            plugin, "com.apple.iPod.plist", top_level
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.device_identifier, "second")
+
 
 if __name__ == "__main__":
     unittest.main()

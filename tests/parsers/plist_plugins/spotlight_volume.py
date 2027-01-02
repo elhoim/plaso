@@ -43,6 +43,38 @@ class SpotlightVolumeConfigurationPlistPluginTest(test_lib.PlistPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedValues(self):
+        """Tests the Process function with values of unsupported types."""
+        plugin = spotlight_volume.SpotlightVolumeConfigurationPlistPlugin()
+
+        for top_level in (
+            {"Stores": ["unsupported"]},
+            {},
+        ):
+            storage_writer = self._ParsePlistWithPlugin(
+                plugin, "VolumeConfiguration.plist", top_level
+            )
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 0)
+
+    def testProcessWithUnsupportedEntries(self):
+        """Tests the Process function skips entries of unsupported types."""
+        plugin = spotlight_volume.SpotlightVolumeConfigurationPlistPlugin()
+
+        top_level = {"Stores": {"first": "unsupported", "second": {}}}
+        storage_writer = self._ParsePlistWithPlugin(
+            plugin, "VolumeConfiguration.plist", top_level
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.volume_identifier, "second")
+
 
 if __name__ == "__main__":
     unittest.main()

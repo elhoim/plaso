@@ -240,6 +240,7 @@ class SystemResourceUsageMonitorESEDBPluginTest(test_lib.ESEDBPluginTestCase):
             ({"IdIndex": 4, "IdType": 0, "IdBlob": b"\xff"}, False),
             ({"IdIndex": 5, "IdType": 0, "IdBlob": "app".encode("utf-16le")}, False),
             ({"IdIndex": 5, "IdType": 0, "IdBlob": "dup".encode("utf-16le")}, False),
+            ({"IdIndex": 6, "IdType": 0, "IdBlob": "text"}, False),
         ]
         plugin = _TestSystemResourceUsageMonitorESEDBPlugin(
             record_results=records_values
@@ -249,7 +250,11 @@ class SystemResourceUsageMonitorESEDBPluginTest(test_lib.ESEDBPluginTestCase):
 
         self.assertEqual(mappings, {5: "app"})
         self.assertEqual(
-            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 6
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 7
+        )
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 6)
+        self.assertEqual(
+            warning.message, "unsupported non-bytes IdBlob value in SruDbIdMapTable"
         )
 
         # Test abort in _ParseIdentifierMappingsTable.

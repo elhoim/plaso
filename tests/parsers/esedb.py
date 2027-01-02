@@ -86,6 +86,58 @@ class ESEDBParserTest(test_lib.ParserTestCase):
         expected_message = "unable to open file with error: Missing file object."
         self.assertEqual(test_warning.message, expected_message)
 
+    def testParseFileObjectWithPlugins(self):
+        """Tests the ParseFileObject function with a failing plugin and abort."""
+        test_file_path = self._GetTestFilePath(["Windows.edb"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        class _TestPlugin:
+            """Plugin that fails to process an ESE database."""
+
+            NAME = "test"
+
+            def __init__(self):
+                """Initializes a plugin."""
+                self.number_of_calls = 0
+
+            def CheckRequiredTables(self, unused_database):
+                """Determines the database is supported."""
+                return True
+
+            def UpdateChainAndProcess(self, unused_parser_mediator, **unused_kwargs):
+                """Raises ValueError."""
+                self.number_of_calls += 1
+                raise ValueError("process failed")
+
+        plugin = _TestPlugin()
+        parser = esedb.ESEDBParser()
+        parser._plugins_per_name = {"test": plugin}
+
+        storage_writer = self._CreateStorageWriter()
+        file_entry = self._GetTestFileEntry(["Windows.edb"])
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        file_object = file_entry.GetFileObject()
+        parser.ParseFileObject(parser_mediator, file_object)
+
+        self.assertEqual(plugin.number_of_calls, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 1)
+
+        warning = storage_writer.GetAttributeContainerByIndex("extraction_warning", 0)
+        self.assertEqual(
+            warning.message,
+            "plugin: test unable to parse ESE database with error: process failed",
+        )
+
+        parser_mediator.SignalAbort()
+        parser.ParseFileObject(parser_mediator, file_object)
+        self.assertEqual(plugin.number_of_calls, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

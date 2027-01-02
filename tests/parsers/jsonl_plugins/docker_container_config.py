@@ -82,6 +82,41 @@ class DockerContainerLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
         )
 
+    def testParseRecordWithUnsupportedValues(self):
+        """Tests the _ParseRecord function with unsupported values."""
+        plugin = docker_container_config.DockerContainerConfigurationJSONLPlugin()
+
+        storage_writer = self._ParseRecordWithPlugin(
+            plugin, {"Config": "unsupported", "ID": "identifier", "State": ["x"]}
+        )
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.container_identifier, "identifier")
+        self.assertEqual(event_data.container_name, "Unknown container name")
+        self.assertIsNone(event_data.creation_time)
+        self.assertIsNone(event_data.end_time)
+        self.assertIsNone(event_data.start_time)
+        self.assertFalse(getattr(event_data, "_corrupted"))
+
+        for created in (1600000000, "yesterday"):
+            storage_writer = self._ParseRecordWithPlugin(plugin, {"Created": created})
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 1)
+
+            warning = storage_writer.GetAttributeContainerByIndex(
+                "extraction_warning", 0
+            )
+            self.assertTrue(
+                warning.message.startswith(
+                    f"Unable to parse value: Created ISO8601 string: {created!s}"
+                )
+            )
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.assertIsNone(event_data.creation_time)
+            self.assertTrue(getattr(event_data, "_corrupted"))
+
 
 if __name__ == "__main__":
     unittest.main()

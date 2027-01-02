@@ -465,6 +465,49 @@ class UserAccessLoggingESEDBPluginTest(test_lib.ESEDBPluginTestCase):
             storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 1
         )
 
+    def testConvertEmptyValues(self):
+        """Tests the value conversion functions with empty values."""
+        plugin = user_access_logging.UserAccessLoggingESEDBPlugin()
+
+        self.assertIsNone(plugin._ConvertDNSAddressValue(b""))
+        self.assertIsNone(plugin._ConvertGUIDToString(b""))
+        self.assertIsNone(plugin._ConvertIPAddressValue(b""))
+
+    def testGetSystemIdentityDatabaseWithoutLocation(self):
+        """Tests _GetSystemIdentityDatabase without a file entry or location."""
+        plugin = user_access_logging.UserAccessLoggingESEDBPlugin()
+        storage_writer = self._CreateStorageWriter()
+
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        self.assertIsNone(plugin._GetSystemIdentityDatabase(parser_mediator))
+
+        file_entry = _FakeFileEntry(types.SimpleNamespace(), _FakeFileSystem())
+        parser_mediator = self._CreateParserMediator(
+            storage_writer, file_entry=file_entry
+        )
+        self.assertIsNone(plugin._GetSystemIdentityDatabase(parser_mediator))
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
+
+    def testProcessSystemInformationDatabaseWithoutFileObject(self):
+        """Tests _ProcessSystemInformationDatabase without a file object."""
+        plugin = user_access_logging.UserAccessLoggingESEDBPlugin()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_entry = types.SimpleNamespace(GetFileObject=lambda: None)
+        role_mappings = {}
+        plugin._ProcessSystemInformationDatabase(
+            parser_mediator, file_entry, role_mappings=role_mappings
+        )
+
+        self.assertEqual(role_mappings, {})
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

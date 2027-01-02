@@ -232,6 +232,33 @@ class OpenBSMParserTest(test_lib.ParserTestCase):
         )
         self.assertIsNone(offset)
 
+    def testParseRecordWithoutTrailerToken(self):
+        """Tests the _ParseRecord function with a record without a trailer token."""
+        test_file_path = self._GetTestFilePath(["openbsm.bsm"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        with open(test_file_path, "rb") as file_object:
+            # The first event record is 0x32 bytes of size and ends with a 7 byte
+            # trailer token.
+            record_data = bytearray(file_object.read(0x32 - 7))
+
+        # Set the record size in the header token to exclude the trailer token.
+        record_data[1:5] = (0x32 - 7).to_bytes(4, "big")
+
+        parser = bsm.BSMParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        file_object = self._CreateFileObject("openbsm.bsm", bytes(record_data))
+
+        # pylint: disable=protected-access
+        with self.assertRaisesRegex(errors.ParseError, "Missing trailer token"):
+            parser._ParseRecord(parser_mediator, file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 0)
+
     def testFormatTokenHelpers(self):
         """Tests BSM token formatting helper methods."""
         parser = bsm.BSMParser()

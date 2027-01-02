@@ -50,6 +50,24 @@ class MacOSLoginWindowPlistPluginTest(test_lib.PlistPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 1)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testProcessWithUnsupportedEntries(self):
+        """Tests the Process function skips entries of unsupported types."""
+        plugin = macos_login_window.MacOSLoginWindowPlugin()
+
+        top_level = {
+            "AutoLaunchedApplicationDictionary": ["unsupported", {"Path": "/app"}]
+        }
+        storage_writer = self._ParsePlistWithPlugin(
+            plugin, "com.apple.loginwindow.plist", top_level
+        )
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 2)
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.path, "/app")
+
 
 if __name__ == "__main__":
     unittest.main()

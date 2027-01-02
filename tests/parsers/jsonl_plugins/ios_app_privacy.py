@@ -52,6 +52,70 @@ class IOSAppPrivacPluginTest(test_lib.JSONLPluginTestCase):
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 8)
         self.CheckEventData(event_data, expected_event_values)
 
+    def testParseRecordWithUnsupportedValues(self):
+        """Tests the _ParseRecord function with unsupported values."""
+        plugin = ios_app_privacy.IOSAppPrivacPlugin()
+
+        storage_writer = self._ParseRecordWithPlugin(
+            plugin, {"type": "access", "accessor": "unsupported", "category": "camera"}
+        )
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.assertEqual(event_data.resource_category, "camera")
+        self.assertIsNone(event_data.accessor_identifier)
+
+        test_cases = [
+            ({}, "Missing event type."),
+            ({"type": "other"}, "Unsupported event type: other."),
+        ]
+        for json_dict, expected_message in test_cases:
+            storage_writer = self._ParseRecordWithPlugin(plugin, json_dict)
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 0)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 1)
+
+            warning = storage_writer.GetAttributeContainerByIndex(
+                "extraction_warning", 0
+            )
+            self.assertEqual(warning.message, expected_message)
+
+    def testCheckRequiredFormatWithUnsupportedRecords(self):
+        """Tests the CheckRequiredFormat function with unsupported records."""
+        plugin = ios_app_privacy.IOSAppPrivacPlugin()
+
+        access_record = {
+            "accessor": {"identifier": "com.example"},
+            "category": "camera",
+            "timeStamp": "2022-02-09T03:04:54Z",
+            "type": "access",
+        }
+        network_record = {
+            "bundleID": "com.example",
+            "domain": "example.com",
+            "timeStamp": "2022-02-09T03:04:54Z",
+            "type": "networkActivity",
+        }
+        self.assertTrue(plugin.CheckRequiredFormat(access_record))
+        self.assertTrue(plugin.CheckRequiredFormat(network_record))
+
+        unsupported_records = [
+            dict(access_record, type="other"),
+            dict(access_record, accessor="com.example"),
+            dict(access_record, accessor={}),
+            dict(access_record, category=""),
+            dict(access_record, timeStamp="yesterday"),
+            dict(network_record, domain=""),
+            dict(network_record, bundleID=""),
+        ]
+        for json_dict in unsupported_records:
+            self.assertFalse(plugin.CheckRequiredFormat(json_dict), json_dict)
+
 
 if __name__ == "__main__":
     unittest.main()

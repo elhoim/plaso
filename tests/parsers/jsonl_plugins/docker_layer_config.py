@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Tests for the JSON-L parser plugin for Docker layer config files."""
 
+import types
 import unittest
+
+from dfvfs.helpers import fake_file_system_builder
 
 from plaso.parsers.jsonl_plugins import docker_layer_config
 
@@ -47,6 +50,45 @@ class DockerLayerLogJSONLPluginTest(test_lib.JSONLPluginTestCase):
         }
         event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
         self.CheckEventData(event_data, expected_event_values)
+
+    def testGetLayerIdentifierFromPath(self):
+        """Tests the _GetLayerIdentifierFromPath function."""
+        plugin = docker_layer_config.DockerLayerConfigurationJSONLPlugin()
+        storage_writer = self._CreateStorageWriter()
+
+        file_system_builder = fake_file_system_builder.FakeFileSystemBuilder()
+        file_system_builder.AddFile("/config.json", b"")
+        file_system_builder.AddFile("/identifier/config.json", b"")
+        file_system = file_system_builder.file_system
+
+        # pylint: disable=protected-access
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        self.assertIsNone(plugin._GetLayerIdentifierFromPath(parser_mediator))
+
+        file_entries_and_identifiers = [
+            (file_system.GetFileEntryByPath("/config.json"), None),
+            (
+                file_system.GetFileEntryByPath("/identifier/config.json"),
+                "identifier",
+            ),
+            # A path specification without location, with a parent that has one.
+            (
+                types.SimpleNamespace(
+                    path_spec=types.SimpleNamespace(
+                        parent=types.SimpleNamespace(location="/parent/file")
+                    ),
+                    GetFileSystem=lambda: file_system,
+                ),
+                "parent",
+            ),
+            (types.SimpleNamespace(path_spec=types.SimpleNamespace()), None),
+        ]
+        for file_entry, expected_identifier in file_entries_and_identifiers:
+            parser_mediator = self._CreateParserMediator(
+                storage_writer, file_entry=file_entry
+            )
+            identifier = plugin._GetLayerIdentifierFromPath(parser_mediator)
+            self.assertEqual(identifier, expected_identifier)
 
 
 if __name__ == "__main__":
