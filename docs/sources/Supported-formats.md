@@ -29,6 +29,7 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 * [Extensible Storage Engine (ESE) Database File (EDB) format](https://forensics.wiki/extensible_storage_engine_(ese)_database_file_(edb)_format) using [libesedb](https://github.com/libyal/libesedb)
 * Firefox Cache
 * Fish history file
+* Group database (/etc/group) file
 * iOS discord message
 * Ivanti Connect Secure (.vc0) log file
 * [Java WebStart IDX](https://forensics.wiki/java)
@@ -86,6 +87,7 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 
 ### Compound ZIP file formats
 
+* Apple Wallet pass (pkpass) file
 * OpenXML (OXML) file
 
 ### ESE database file formats
@@ -106,6 +108,7 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 * Google Cloud (GCP) log
 * iOS Application Privacy report
 * Microsoft (Office) 365 audit log
+* MongoDB log file
 
 ### OLE Compound File formats
 
@@ -234,6 +237,7 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 * SELinux audit log (audit.log) file
 * Snort3/Suricata fast-log alert log (fast.log) file
 * Sophos anti-virus log file (SAV.txt) file
+* Squid access log (access.log) file
 * System Center Configuration Manager (SCCM) client log file
 * System log (syslog) file
 * TeamViewer application log file parser
@@ -258,6 +262,7 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 * Boot Execution Registry data
 * CCleaner Registry data
 * Diagnosed Applications Registry data
+* LANDesk software monitoring Registry data
 * Microsoft Internet Explorer zone settings Registry data
 * Microsoft Office MRU Registry data
 * Microsoft Outlook search MRU Registry data
@@ -284,6 +289,7 @@ File System Format support is provided by [dfVFS](https://dfvfs.readthedocs.io/e
 * Windows USB Plug And Play Manager USBStor Registry data
 * Windows version (product) Registry data
 * WinRAR History Registry data
+* WinSCP sessions Registry data
 
 ### Hashers Supported
 
