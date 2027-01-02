@@ -19,6 +19,19 @@ class _TestJavaIDXParser(java_idx.JavaIDXParser):
 class IDXTest(test_lib.ParserTestCase):
     """Tests for Java Cache IDX file parser."""
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = java_idx.JavaIDXParser()
+
+        for file_header in (b"\x00\x00\x00\x00\x02\x5a",):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (
+            b"\x00\x00",
+            b"\x00\x00\x5a\x02\x00\x00",
+        ):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testParse602(self):
         """Tests the Parse function on a version 602 IDX file."""
         parser = java_idx.JavaIDXParser()

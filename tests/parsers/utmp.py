@@ -22,6 +22,23 @@ class _TestUtmpParserWithReadError(utmp.UtmpParser):
 class UtmpParserTest(test_lib.ParserTestCase):
     """The unit test for utmp parser."""
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = utmp.UtmpParser()
+
+        for file_header in (
+            b"\x08\x00\x00\x00",
+            b"\x00\x08\x00\x00",
+            b"\x01",
+        ):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (
+            b"\x09\x00\x00\x00",
+            b"\x01\x01\x00\x00",
+        ):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testParseUtmpFile(self):
         """Tests the Parse function on a utmp file."""
         parser = utmp.UtmpParser()

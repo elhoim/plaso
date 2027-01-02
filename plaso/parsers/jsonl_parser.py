@@ -26,6 +26,24 @@ class JSONLParser(interface.FileObjectParser):
 
     _plugin_classes = {}
 
+    def CheckFileHeader(self, file_header):
+        """Determines if a file header could be that of a supported file.
+
+        Args:
+          file_header (bytes): data at the start of the file.
+
+        Returns:
+          bool: False if the file is not supported by the parser, True otherwise.
+        """
+        try:
+            line, _ = self._GetFirstLineOfFileHeader(file_header, self._ENCODING)
+        except UnicodeDecodeError:
+            return False
+
+        # Note that empty lines can precede the first JSON line.
+        line = line.strip()
+        return not line or line[0] == "{"
+
     def ParseFileObject(self, parser_mediator, file_object):
         """Parses a line-based JSON (JSON-L) log file-like object.
 

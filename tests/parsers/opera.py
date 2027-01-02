@@ -14,6 +14,16 @@ from tests.parsers import test_lib
 class OperaTypedParserTest(test_lib.ParserTestCase):
     """Tests for the Opera Typed History parser."""
 
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = opera.OperaTypedHistoryParser()
+
+        for file_header in (b'<?xml version="1.0"?>\n<typed_history>',):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (b"<typed_history>",):
+            self.assertFalse(parser.CheckFileHeader(file_header))
+
     def testParse(self):
         """Tests the Parse function."""
         parser = opera.OperaTypedHistoryParser()
@@ -94,6 +104,26 @@ class OperaGlobalParserTest(test_lib.ParserTestCase):
     """Tests for the Opera Global History parser."""
 
     # pylint: disable=protected-access
+
+    def testCheckFileHeader(self):
+        """Tests the CheckFileHeader function."""
+        parser = opera.OperaGlobalHistoryParser()
+
+        for file_header in (
+            b"title\nhttp://example.com/\n1\n-1\n",
+            b"title\nhttp://",
+            b"title",
+        ):
+            self.assertTrue(parser.CheckFileHeader(file_header))
+
+        for file_header in (
+            b"\nhttp://example.com/\n",
+            b"title\nbogus\n",
+            b"title\nhttp://[\n",
+            b"\x81\n",
+            b"\x81" * 512,
+        ):
+            self.assertFalse(parser.CheckFileHeader(file_header))
 
     def testParseFile(self):
         """Read a history file and run a few tests."""
