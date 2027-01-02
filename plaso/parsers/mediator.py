@@ -5,6 +5,7 @@ import time
 
 from plaso.containers import artifacts
 from plaso.containers import events
+from plaso.containers import tasks
 from plaso.containers import warnings
 from plaso.engine import path_helper
 from plaso.engine import profilers
@@ -34,6 +35,9 @@ class ParserMediator:
     # LCID 0x0409 is en-US.
     _DEFAULT_LCID = 0x0409
 
+    # Minimum number of items, such as event records, of a file that is split.
+    _MINIMUM_NUMBER_OF_ITEMS_TO_SPLIT = 10000
+
     def __init__(
         self,
         registry_find_specs=None,
@@ -60,6 +64,7 @@ class ParserMediator:
         self._extract_winreg_binary_values = False
         self._file_entry = None
         self._format_checks_cpu_time_profiler = None
+        self._item_range = None
         self._language_tag = None
         self._lcid = None
         self._number_of_event_data = 0
@@ -72,6 +77,7 @@ class ParserMediator:
         self._preferred_code_page = None
         self._process_information = None
         self._resolver_context = resolver_context
+        self._split_files = False
         self._storage_writer = None
         self._temporary_directory = None
         self._windows_event_log_providers = None
@@ -681,6 +687,51 @@ class ParserMediator:
         if self._parsers_cpu_time_profiler:
             self._parsers_cpu_time_profiler.StopTiming(parser_name)
 
+    def SelectItemRange(self, number_of_items):
+        """Selects the range of items of the active file entry to parse.
+
+        A parser that can parse items, such as event records, independent of each
+        other should call this method to have a large file split over worker processes.
+        The items of a file that is split are parsed by separate tasks, for which this
+        method is called again.
+
+        Args:
+          number_of_items (int): number of items in the file.
+
+        Returns:
+          tuple[int, int]: index of the first item to parse and of the item after
+              the last item to parse, which are the same if the file is split.
+        """
+        if self._item_range:
+            if number_of_items < self._item_range.end_item:
+                self.ProduceWarning(
+                    f"Missing items in range: {self._item_range.first_item:d} - "
+                    f"{self._item_range.end_item:d}, number of items available: "
+                    f"{number_of_items:d}"
+                )
+            return (
+                self._item_range.first_item,
+                min(self._item_range.end_item, number_of_items),
+            )
+
+        if (
+            not self._split_files
+            or not self._event_data_stream
+            or getattr(self._event_data_stream.path_spec, "data_stream", None)
+            or number_of_items < self._MINIMUM_NUMBER_OF_ITEMS_TO_SPLIT
+        ):
+            return 0, number_of_items
+
+        item_range = tasks.FileItemRange(
+            first_item=0,
+            end_item=number_of_items,
+            parser_name=self._parser_chain_components[0],
+        )
+        item_range.SetEventDataStreamIdentifier(self._event_data_stream_identifier)
+        self._storage_writer.AddAttributeContainer(item_range)
+
+        return 0, 0
+
     def SetExtractWinEvtResources(self, extract_winevt_resources):
         """Sets value to extract Windows EventLog resources.
 
@@ -709,6 +760,15 @@ class ParserMediator:
         self._event_data_stream_hash_attributes = None
         self._event_data_stream_identifier = None
         self._file_entry = file_entry
+
+    def SetItemRange(self, item_range):
+        """Sets the range of items to parse.
+
+        Args:
+          item_range (FileItemRange): range of items of the active file entry to parse
+              or None if the file entry is parsed as a whole.
+        """
+        self._item_range = item_range
 
     def SetPreferredCodepage(self, code_page):
         """Sets the preferred code page.
@@ -742,6 +802,15 @@ class ParserMediator:
 
         self._language_tag = language_tag
         self._lcid = lcid
+
+    def SetSplitFiles(self, split_files):
+        """Sets value to split large files.
+
+        Args:
+          split_files (bool): True if the items of a large file should be parsed by
+              separate tasks.
+        """
+        self._split_files = split_files
 
     def SetStorageWriter(self, storage_writer):
         """Sets the storage writer.

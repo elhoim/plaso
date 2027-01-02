@@ -10,6 +10,7 @@ from dfvfs.path import factory as path_spec_factory
 from dfvfs.resolver import context
 from dfvfs.resolver import resolver as path_spec_resolver
 
+from plaso.containers import events
 from plaso.containers import sessions
 from plaso.containers import tasks
 from plaso.engine import configurations
@@ -314,6 +315,23 @@ class TestExtractionWorkerProcess(extraction_process.ExtractionWorkerProcess):
     _MAXIMUM_NUMBER_OF_LOCAL_DIRECTORIES = 1
 
 
+class TestExtractionWorkerProcessWithParserMediator(
+    extraction_process.ExtractionWorkerProcess
+):
+    """Extraction worker process that preserves the parser mediator for testing."""
+
+    test_parser_mediator = None
+
+    def _CreateParserMediator(self, *args, **kwargs):
+        """Creates a parser mediator.
+
+        Returns:
+          ParserMediator: parser mediator.
+        """
+        self.test_parser_mediator = super()._CreateParserMediator(*args, **kwargs)
+        return self.test_parser_mediator
+
+
 class WorkerProcessTest(test_lib.MultiProcessingTestCase):
     """Tests the multi-processing worker process."""
 
@@ -450,6 +468,93 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
             )
             task = tasks.Task(session_identifier=session.identifier)
             test_process._ProcessTask(task)
+
+    def testProcessTaskWithItemRangeError(self):
+        """Tests the _ProcessTask function with a file item range that fails."""
+        test_file_path = self._GetTestFilePath(["evtx", "System.evtx"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+
+        session = sessions.Session()
+        with shared_test_lib.TempDirectory() as temp_directory:
+            missing_path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS,
+                location=os.path.join(temp_directory, "missing"),
+            )
+
+            configuration = configurations.ProcessingConfiguration()
+            configuration.task_storage_path = temp_directory
+            configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+            os.mkdir(os.path.join(temp_directory, "processed"))
+
+            test_process = extraction_process.ExtractionWorkerProcess(
+                None, configuration, [], [], None, name="TestWorker"
+            )
+            test_process._extraction_worker = worker.EventExtractionWorker(
+                parser_filter_expression="winevtx"
+            )
+            test_process._parser_mediator = self._CreateParserMediator(
+                self._CreateStorageWriter()
+            )
+
+            # Test with a parser that is not enabled, with a file entry that no longer
+            # exists and then with the entire file.
+            results = []
+            for task_path_spec, parser_name in (
+                (path_spec, "winevt"),
+                (missing_path_spec, "winevtx"),
+                (path_spec, None),
+            ):
+                task = tasks.Task(session_identifier=session.identifier)
+                task.path_specs = [task_path_spec]
+                if parser_name:
+                    task.item_range = tasks.FileItemRange(
+                        first_item=0, end_item=10, parser_name=parser_name
+                    )
+                    task.item_range.event_data_stream = events.EventDataStream()
+                    task.item_range.event_data_stream.path_spec = task_path_spec
+
+                test_process._ProcessTask(task)
+
+                self.assertIsNone(test_process._parser_mediator.GetFileEntry())
+
+                storage_file_path = test_process._GetProcessedStorageFilePath(
+                    definitions.STORAGE_FORMAT_SQLITE, task
+                )
+                storage_reader = (
+                    storage_factory.StorageFactory.CreateStorageReaderForFile(
+                        storage_file_path
+                    )
+                )
+                try:
+                    results.append(
+                        (
+                            storage_reader.GetNumberOfAttributeContainers("event_data"),
+                            [
+                                (warning.message, warning.path_spec.location)
+                                for warning in storage_reader.GetAttributeContainers(
+                                    "extraction_warning"
+                                )
+                            ],
+                        )
+                    )
+                finally:
+                    storage_reader.Close()
+
+        expected_message = (
+            "unable to process path specification with error: Parser object missing "
+            "for parser: winevt"
+        )
+        self.assertEqual(results[0], (0, [(expected_message, test_file_path)]))
+        self.assertEqual(
+            results[1],
+            (0, [("Unable to open file entry", missing_path_spec.location)]),
+        )
+        self.assertEqual(results[2], (5009, []))
 
     def testProcessTaskWithLocalDirectories(self):
         """Tests the _ProcessTask function with local directory processing."""
@@ -1117,6 +1222,31 @@ class WorkerProcessTest(test_lib.MultiProcessingTestCase):
             self.assertTrue(test_process._abort)
             self.assertEqual(test_process._status, definitions.STATUS_INDICATOR_ABORTED)
             self.assertEqual(fake_queue.close_calls, [True])
+
+    def testMainWithSplitFiles(self):
+        """Tests the _Main function only splits files with SQLite task storage."""
+        for task_storage_format, expected_split_files in (
+            (definitions.STORAGE_FORMAT_REDIS, False),
+            (definitions.STORAGE_FORMAT_SQLITE, True),
+        ):
+            configuration = configurations.ProcessingConfiguration()
+            configuration.parser_filter_expression = "filestat"
+            configuration.task_storage_format = task_storage_format
+
+            test_process = TestExtractionWorkerProcessWithParserMediator(
+                TestTaskQueue(items=[plaso_queue.QueueAbort()]),
+                configuration,
+                [],
+                [],
+                None,
+                name="TestWorker",
+            )
+            test_process._pid = os.getpid()
+            test_process._Main()
+
+            self.assertEqual(
+                test_process.test_parser_mediator._split_files, expected_split_files
+            )
 
     def testMainWithVFSBackEnd(self):
         """Tests the _Main function with a preferred dfVFS back-end."""

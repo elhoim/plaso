@@ -5,6 +5,7 @@ import collections
 import contextlib
 import multiprocessing
 import os
+import pickle
 import sqlite3
 import time
 import traceback
@@ -24,6 +25,8 @@ from plaso.containers import sessions
 from plaso.containers import tasks
 from plaso.containers import warnings
 from plaso.engine import configurations
+from plaso.engine import timeliner
+from plaso.engine import worker
 from plaso.lib import definitions
 from plaso.lib import errors
 from plaso.lib import loggers
@@ -31,6 +34,7 @@ from plaso.multi_process import extraction_engine
 from plaso.multi_process import extraction_process
 from plaso.multi_process import merge_helpers
 from plaso.multi_process import zeromq_queue
+from plaso.parsers import mediator as parsers_mediator
 from plaso.storage import factory as storage_factory
 from plaso.storage.fake import writer as fake_writer
 from plaso.storage.sqlite import writer as sqlite_writer
@@ -247,6 +251,62 @@ class TestExtractionMultiProcessEngineWithDataSizeLimit(
     """Multi-process extraction engine with a small task data size limit."""
 
     _MAXIMUM_TASK_DATA_SIZE = 1
+
+
+class TestExtractionMultiProcessEngineWithItemRanges(
+    extraction_engine.ExtractionMultiProcessEngine
+):
+    """Multi-process extraction engine that processes tasks when they are scheduled.
+
+    Attributes:
+      item_ranges (list[tuple[int, int]]): first and end item of the ranges of items
+          that were scheduled, where None represents the entire file.
+      test_process (ExtractionWorkerProcess): process to process the tasks.
+    """
+
+    _MINIMUM_NUMBER_OF_ITEMS_PER_TASK = 1000
+
+    _NUMBER_OF_TASKS_PER_WORKER = 4
+
+    def __init__(self):
+        """Initializes a multi-process extraction engine."""
+        super().__init__(number_of_worker_processes=1)
+        self.item_ranges = []
+        self.test_process = None
+
+    def _ScheduleTask(self, task):
+        """Schedules a task.
+
+        Args:
+          task (Task): task.
+
+        Returns:
+          bool: True if the task was scheduled.
+        """
+        item_range = task.item_range
+        if item_range:
+            item_range = (item_range.first_item, item_range.end_item)
+
+        self.item_ranges.append(item_range)
+
+        # Use a copy of the task, as a worker process does.
+        # pylint: disable=protected-access
+        self.test_process._ProcessTask(pickle.loads(pickle.dumps(task)))
+        return True
+
+
+class TestExtractionMultiProcessEngineWithMinimumItemRange(
+    TestExtractionMultiProcessEngineWithItemRanges
+):
+    """Multi-process extraction engine with a larger minimum number of items."""
+
+    _MINIMUM_NUMBER_OF_ITEMS_PER_TASK = 2000
+
+
+class TestParserMediatorWithItemRanges(parsers_mediator.ParserMediator):
+    """Parser mediator that splits files with a small number of items."""
+
+    _MINIMUM_NUMBER_OF_ITEMS_TO_SPLIT = 5000
 
 
 class EventSourceHeapTest(shared_test_lib.BaseTestCase):
@@ -1209,6 +1269,105 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         self.assertEqual(
             test_engine._processing_status.error_path_specs, [failed_path_spec]
         )
+
+    def testInternalProcessEventSourcesWithItemRanges(self):
+        """Tests the _ProcessEventSources function with a file that is split."""
+        # pylint: disable=protected-access
+        test_file_path = self._GetTestFilePath(["evtx", "System.evtx"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+        session = sessions.Session()
+
+        configuration = configurations.ProcessingConfiguration()
+        configuration.data_location = shared_test_lib.DATA_PATH
+        configuration.task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+        results = []
+        for split_files in (False, True):
+            test_engine = TestExtractionMultiProcessEngineWithItemRanges()
+            test_engine._event_data_timeliner = timeliner.EventDataTimeliner(
+                data_location=shared_test_lib.DATA_PATH
+            )
+            test_engine._processing_configuration = configuration
+            test_engine._task_storage_format = definitions.STORAGE_FORMAT_SQLITE
+
+            with shared_test_lib.TempDirectory() as temp_directory:
+                test_engine._storage_file_path = os.path.join(
+                    temp_directory, "storage.plaso"
+                )
+                test_engine._StartTaskStorage(definitions.STORAGE_FORMAT_SQLITE)
+
+                parser_mediator = TestParserMediatorWithItemRanges()
+                parser_mediator.SetSplitFiles(split_files)
+
+                test_process = extraction_process.ExtractionWorkerProcess(
+                    None, configuration, [], [], None, name="TestWorker"
+                )
+                test_process._extraction_worker = worker.EventExtractionWorker(
+                    parser_filter_expression="filestat,winevtx"
+                )
+                test_process._parser_mediator = parser_mediator
+                test_engine.test_process = test_process
+
+                storage_writer = sqlite_writer.SQLiteStorageWriter()
+                storage_writer.Open(path=test_engine._storage_file_path)
+                try:
+                    event_source = event_sources.EventSource(
+                        file_entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_FILE,
+                        path_spec=path_spec,
+                    )
+                    storage_writer.AddAttributeContainer(event_source)
+
+                    test_engine._ProcessEventSources(storage_writer, session.identifier)
+
+                    self.assertFalse(
+                        storage_writer.HasAttributeContainers("file_item_range")
+                    )
+                    numbers_of_containers = [
+                        storage_writer.GetNumberOfAttributeContainers(container_type)
+                        for container_type in (
+                            "event",
+                            "event_data_stream",
+                            "event_source",
+                            "extraction_warning",
+                        )
+                    ]
+                    event_values = sorted(
+                        (
+                            event_data.data_type,
+                            getattr(event_data, "record_number", None) or 0,
+                            getattr(event_data, "_event_values_hash"),
+                            event_data.GetEventDataStreamIdentifier().CopyToString(),
+                        )
+                        for event_data in storage_writer.GetAttributeContainers(
+                            "event_data"
+                        )
+                    )
+                finally:
+                    storage_writer.Close()
+
+                test_engine._StopTaskStorage(
+                    definitions.STORAGE_FORMAT_SQLITE, session.identifier, abort=True
+                )
+
+            results.append((numbers_of_containers, event_values))
+
+            if not split_files:
+                self.assertEqual(test_engine.item_ranges, [None])
+            else:
+                self.assertEqual(
+                    test_engine.item_ranges,
+                    [None, (0, 1253), (1253, 2506), (2506, 3759), (3759, 5009)],
+                )
+
+            # A file that is split is counted as one source.
+            self.assertEqual(test_process._number_of_consumed_sources, 1)
+
+        self.assertEqual(len(results[0][1]), 5010)
+        self.assertEqual(results[1], results[0])
 
     def testInternalProcessEventSourcesWithoutPathSpecification(self):
         """Tests the _ProcessEventSources function without a path specification."""
@@ -2375,6 +2534,37 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         self.assertFalse(test_engine._ScheduleTask(task))
         self.assertEqual(len(processing_profiler.started), 2)
         self.assertEqual(len(processing_profiler.stopped), 2)
+
+    def testInternalSplitItemRange(self):
+        """Tests the _SplitItemRange function with the minimum number of items."""
+        # pylint: disable=protected-access
+        test_engine = TestExtractionMultiProcessEngineWithMinimumItemRange()
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        event_data_stream = events.EventDataStream()
+        storage_writer.AddAttributeContainer(event_data_stream)
+        identifier = event_data_stream.GetIdentifier()
+
+        merge_helper = merge_helpers.ExtractionTaskMergeHelper(storage_writer, "task")
+        merge_helper.SetAttributeContainerIdentifier(
+            identifier.CopyToString(), identifier
+        )
+
+        item_range = tasks.FileItemRange(
+            first_item=0, end_item=5009, parser_name="winevtx"
+        )
+        item_range.SetEventDataStreamIdentifier(identifier)
+        test_engine._SplitItemRange(storage_writer, merge_helper, item_range)
+
+        self.assertEqual(
+            [
+                (task_item_range.first_item, task_item_range.end_item)
+                for task_item_range in test_engine._item_ranges
+            ],
+            [(0, 2000), (2000, 4000), (4000, 5009)],
+        )
 
     def testInternalStartAndStopWorkerProcessEdgeCases(self):
         """Tests _StartWorkerProcess monitor error and _StopExtractionProcesses."""

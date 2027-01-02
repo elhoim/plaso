@@ -13,6 +13,7 @@ from dfvfs.resolver import resolver as path_spec_resolver
 from plaso.containers import artifacts
 from plaso.containers import event_sources
 from plaso.containers import events
+from plaso.containers import tasks
 from plaso.engine import configurations
 from plaso.engine import process_info
 from plaso.parsers import mediator
@@ -365,6 +366,78 @@ class ParsersMediatorTest(test_lib.ParserTestCase):
         parser_mediator.SetStorageWriter(storage_writer)
 
         parser_mediator.ResetFileEntry()
+
+    def testSelectItemRange(self):
+        """Tests the SelectItemRange function."""
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_FAKE, location="/Security.evtx"
+        )
+        event_data_stream = events.EventDataStream()
+        event_data_stream.path_spec = path_spec
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+        parser_mediator.AppendToParserChain("winevtx")
+        parser_mediator.ProduceEventDataStream(event_data_stream)
+
+        # By default files are not split.
+        self.assertEqual(parser_mediator.SelectItemRange(20000), (0, 20000))
+
+        parser_mediator.SetSplitFiles(True)
+        self.assertEqual(parser_mediator.SelectItemRange(9999), (0, 9999))
+
+        number_of_item_ranges = storage_writer.GetNumberOfAttributeContainers(
+            "file_item_range"
+        )
+        self.assertEqual(number_of_item_ranges, 0)
+
+        # Test with a file that is split.
+        self.assertEqual(parser_mediator.SelectItemRange(10000), (0, 0))
+
+        item_ranges = list(storage_writer.GetAttributeContainers("file_item_range"))
+        self.assertEqual(len(item_ranges), 1)
+        self.assertEqual(item_ranges[0].first_item, 0)
+        self.assertEqual(item_ranges[0].end_item, 10000)
+        self.assertEqual(item_ranges[0].parser_name, "winevtx")
+        self.assertEqual(
+            item_ranges[0].GetEventDataStreamIdentifier().CopyToString(),
+            event_data_stream.GetIdentifier().CopyToString(),
+        )
+
+        # Test with a range of items of a file that is split.
+        parser_mediator.SetItemRange(
+            tasks.FileItemRange(first_item=15000, end_item=20000)
+        )
+        self.assertEqual(parser_mediator.SelectItemRange(20000), (15000, 20000))
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 0)
+
+        # Test with a file that has fewer items than when it was split.
+        self.assertEqual(parser_mediator.SelectItemRange(17000), (15000, 17000))
+
+        extraction_warnings = list(
+            storage_writer.GetAttributeContainers("extraction_warning")
+        )
+        self.assertEqual(len(extraction_warnings), 1)
+        self.assertEqual(
+            extraction_warnings[0].message,
+            "Missing items in range: 15000 - 20000, number of items available: 17000",
+        )
+
+        # Test with a data stream other than the default data stream.
+        parser_mediator.SetItemRange(None)
+        event_data_stream = events.EventDataStream()
+        event_data_stream.path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_NTFS,
+            data_stream="stream",
+            location="\\Security.evtx",
+            parent=path_spec,
+        )
+        parser_mediator.ProduceEventDataStream(event_data_stream)
+        self.assertEqual(parser_mediator.SelectItemRange(20000), (0, 20000))
 
     def testSetFileEntry(self):
         """Tests the SetFileEntry function."""

@@ -25,6 +25,7 @@ from dfvfs.resolver import resolver as path_spec_resolver
 from plaso.analyzers import manager as analyzers_manager
 from plaso.containers import events
 from plaso.containers import sessions
+from plaso.containers import tasks
 from plaso.engine import configurations
 from plaso.engine import profilers
 from plaso.engine import worker
@@ -1069,6 +1070,46 @@ class EventExtractionWorkerTest(shared_test_lib.BaseTestCase):
     # TODO: add tests for _SetHashers
     # TODO: add tests for _SetYaraRules
     # TODO: add tests for GetAnalyzerNames
+
+    def testProcessItemRange(self):
+        """Tests the ProcessItemRange function."""
+        path_spec = self._GetTestFilePathSpec(["evtx", "System.evtx"])
+
+        event_data_stream = events.EventDataStream()
+        event_data_stream.md5_hash = "9c4aaaf3a110ca9675af5ad293895b12"
+        event_data_stream.path_spec = path_spec
+
+        item_range = tasks.FileItemRange(
+            first_item=5000, end_item=5009, parser_name="winevtx"
+        )
+        item_range.event_data_stream = event_data_stream
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        file_entry = path_spec_resolver.Resolver.OpenFileEntry(
+            path_spec, resolver_context=parser_mediator.resolver_context
+        )
+        extraction_worker = worker.EventExtractionWorker()
+        extraction_worker.ProcessItemRange(parser_mediator, file_entry, item_range)
+
+        self.assertIsNone(parser_mediator.GetFileEntry())
+
+        # The metadata of the file entry is not extracted.
+        event_data_types = [
+            event_data.data_type
+            for event_data in storage_writer.GetAttributeContainers("event_data")
+        ]
+        self.assertEqual(event_data_types, ["windows:evtx:record"] * 9)
+
+        event_data_streams = list(
+            storage_writer.GetAttributeContainers("event_data_stream")
+        )
+        self.assertEqual(len(event_data_streams), 1)
+        self.assertEqual(
+            event_data_streams[0].md5_hash, "9c4aaaf3a110ca9675af5ad293895b12"
+        )
 
     def testProcessPathSpecFile(self):
         """Tests the ProcessPathSpec function on a file."""

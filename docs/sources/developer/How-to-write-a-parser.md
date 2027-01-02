@@ -237,6 +237,25 @@ The parser passes the event data to `parser_mediator.ProduceEventData()`.
         parser_mediator.ProduceEventData(event_data)
 ~~~~
 
+### Large files
+
+A large file can be split over the worker processes if its items, such as event
+records, can be parsed independent of each other. To support this, have the
+parser pass the number of items to `parser_mediator.SelectItemRange()` and only
+parse the items in the range that is returned:
+
+```python
+first_item, end_item = parser_mediator.SelectItemRange(number_of_records)
+for record_index in range(first_item, end_item):
+    ...
+```
+
+The range contains all items unless the file is split. When the file is split,
+the first call returns an empty range and the file is parsed again by separate
+tasks, each with a different range. Hence opening the file and determining
+the number of items should be fast, and the parser should not produce event data
+before the range is selected. Also see the `winevtx` parser.
+
 ### The unit test
 
 To ensure the parser is and remains working it is necessary to write a unit

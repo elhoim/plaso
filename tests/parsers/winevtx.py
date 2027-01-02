@@ -2,8 +2,11 @@
 """Tests for the Windows XML EventLog (EVTX) parser."""
 
 import io
+import struct
 import unittest
+import zlib
 
+from plaso.containers import tasks
 from plaso.parsers import winevtx
 
 from tests.parsers import test_lib
@@ -299,6 +302,56 @@ class WinEvtxParserTest(test_lib.ParserTestCase):
             "extraction_warning"
         )
         self.assertEqual(number_of_warnings, 1)
+
+    def testParseWithItemRange(self):
+        """Tests the Parse function with ranges of event records."""
+        test_file_path = self._GetTestFilePath(["evtx", "System.evtx"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        with open(test_file_path, "rb") as file_object:
+            data = bytearray(file_object.read())
+
+        # Reduce the number of chunks in the file header, so that the event records
+        # of the other chunks are recovered.
+        struct.pack_into("<H", data, 42, 20)
+        struct.pack_into("<I", data, 124, zlib.crc32(data[:120]))
+
+        file_object = self._CreateFileObject("System.evtx", bytes(data))
+        parser = winevtx.WinEvtxParser()
+
+        results = []
+        for item_ranges in (
+            [None],
+            [
+                tasks.FileItemRange(first_item=first_item, end_item=first_item + 701)
+                for first_item in range(0, 5009, 701)
+            ],
+        ):
+            event_values = []
+            for item_range in item_ranges:
+                storage_writer = self._CreateStorageWriter()
+                parser_mediator = self._CreateParserMediator(storage_writer)
+                parser_mediator.SetItemRange(item_range)
+                parser.Parse(parser_mediator, file_object)
+
+                event_values.extend(
+                    (
+                        event_data.offset,
+                        event_data.record_number,
+                        getattr(event_data, "_recovered"),
+                    )
+                    for event_data in storage_writer.GetAttributeContainers(
+                        "event_data"
+                    )
+                )
+            results.append(event_values)
+
+        number_of_recovered_records = sum(
+            is_recovered for _, _, is_recovered in results[0]
+        )
+        self.assertGreater(len(results[0]), number_of_recovered_records)
+        self.assertGreater(number_of_recovered_records, 701)
+        self.assertEqual(results[1], results[0])
 
 
 if __name__ == "__main__":
