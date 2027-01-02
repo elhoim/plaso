@@ -4,6 +4,8 @@ Also see:
   https://specifications.freedesktop.org/trash/1.0/
 """
 
+import re
+
 from urllib import parse as urllib_parse
 
 import pyparsing
@@ -101,9 +103,9 @@ class TrashInfoTextPlugin(interface.TextPlugin):
     )
 
     # Lines other than a header, path and deletion date, including empty lines, must
-    # be ignored. Note that this only matches an entire line, so that "Path=" is not
-    # matched as part of another key, such as "X-Path=", and an invalid deletion date
-    # is not ignored.
+    # be ignored when determining the format. Note that this only matches an entire
+    # line, so that "Path=" is not matched as part of another key, such as "X-Path=",
+    # and an invalid deletion date is not ignored.
     _OTHER_LINE = (
         pyparsing.Regex(
             r"(?m)^(?!\[|(DeletionDate|Path)[ \t]*=)[^\n]*"
@@ -111,19 +113,33 @@ class TrashInfoTextPlugin(interface.TextPlugin):
         + _END_OF_LINE
     )
 
+    # Any other line, which must be last in the line structures. Note that leading
+    # spaces are skipped before a line structure is tried, hence this cannot require
+    # the start of a line.
+    _REMAINING_LINE = (
+        pyparsing.Regex(r"[^\n]*").leave_whitespace().set_results_name("line")
+        + _END_OF_LINE
+    )
+
+    # Header or key that is preceded by white space.
+    _INDENTED_LINE_RE = re.compile(r"\[|(DeletionDate|Path)[ \t]*=")
+
     _LINE_STRUCTURES = [
         ("deletion_date_line", _DELETION_DATE_LINE),
         ("invalid_deletion_date_line", _INVALID_DELETION_DATE_LINE),
         ("header_line", _HEADER_LINE),
         ("path_line", _PATH_LINE),
         ("other_group_line", _OTHER_GROUP_LINE),
-        ("other_line", _OTHER_LINE),
+        ("other_line", _REMAINING_LINE),
     ]
 
     # The first line of a Trash info file must be "[Trash Info]".
     VERIFICATION_GRAMMAR = (
         _HEADER_LINE
-        + pyparsing.ZeroOrMore(_OTHER_LINE)
+        + pyparsing.ZeroOrMore(
+            _OTHER_LINE
+            | (pyparsing.NotAny(_DELETION_DATE_LINE) + _INVALID_DELETION_DATE_LINE)
+        )
         + (_DELETION_DATE_LINE ^ _PATH_LINE)
     )
 
@@ -134,6 +150,8 @@ class TrashInfoTextPlugin(interface.TextPlugin):
         super().__init__()
         self._corrupted = False
         self._event_data = None
+        self._has_deletion_date = False
+        self._has_path = False
         self._in_trash_info_group = False
 
     def _DecodePath(self, parser_mediator, path):
@@ -201,8 +219,11 @@ class TrashInfoTextPlugin(interface.TextPlugin):
             # Ignore the keys of other groups.
             return
 
-        # Note that if a key occurs several times the first occurrence is used.
-        elif key == "deletion_date_line" and not self._event_data.deletion_time:
+        # Note that if a key occurs several times the first occurrence is used, also
+        # if its value is empty or not supported.
+        elif key == "deletion_date_line" and not self._has_deletion_date:
+            self._has_deletion_date = True
+
             time_elements_structure = self._GetValueFromStructure(
                 structure, "date_time"
             )
@@ -214,7 +235,8 @@ class TrashInfoTextPlugin(interface.TextPlugin):
                 self._corrupted = True
                 raise
 
-        elif key == "invalid_deletion_date_line" and not self._event_data.deletion_time:
+        elif key == "invalid_deletion_date_line" and not self._has_deletion_date:
+            self._has_deletion_date = True
             self._corrupted = True
 
             deletion_date = self._GetValueFromStructure(
@@ -222,13 +244,21 @@ class TrashInfoTextPlugin(interface.TextPlugin):
             )
             raise errors.ParseError(f'Unsupported deletion date: "{deletion_date:s}".')
 
-        elif key == "path_line" and not self._event_data.original_path:
+        elif key == "path_line" and not self._has_path:
+            self._has_path = True
+
             path = self._GetStringValueFromStructure(structure, "path")
             if path:
                 path, path_corrupted = self._DecodePath(parser_mediator, path)
                 self._corrupted = self._corrupted or path_corrupted
 
             self._event_data.original_path = path
+
+        elif key == "other_line":
+            line = self._GetValueFromStructure(structure, "line", default_value="")
+            line = line.strip()
+            if self._INDENTED_LINE_RE.match(line):
+                raise errors.ParseError(f'Unsupported indented line: "{line:s}".')
 
     def _ParseTimeElements(self, time_elements_structure):
         """Parses date and time elements of a line.
@@ -266,6 +296,8 @@ class TrashInfoTextPlugin(interface.TextPlugin):
         """Resets stored values."""
         self._corrupted = False
         self._event_data = None
+        self._has_deletion_date = False
+        self._has_path = False
         self._in_trash_info_group = False
 
     def CheckRequiredFormat(self, parser_mediator, text_reader):

@@ -88,6 +88,18 @@ class TrashInfoTextPluginTest(test_lib.TextPluginTestCase):
         result = self._CheckRequiredFormat(plugin, b"[Trash Info]\nX-Path=/home/user\n")
         self.assertFalse(result)
 
+        # Check a file with an unsupported deletion date before the path.
+        for deletion_date_line in (
+            b"DeletionDate=19/08/2022 14:05:31\n",
+            b"DeletionDate=\n",
+            b"DeletionDate=bad\n# Comment\n",
+        ):
+            result = self._CheckRequiredFormat(
+                plugin,
+                b"[Trash Info]\n" + deletion_date_line + b"Path=/home/user/notes.txt\n",
+            )
+            self.assertTrue(result)
+
         # Check a file with a deletion date in an unsupported format.
         result = self._CheckRequiredFormat(
             plugin, b"[Trash Info]\nDeletionDate=19/08/2022 14:05:31\n"
@@ -337,6 +349,9 @@ class TrashInfoTextPluginTest(test_lib.TextPluginTestCase):
             b"X-Path=/home/user/other.txt\n"
             b"\n"
             b"# Path=/home/user/comment.txt\n"
+            b"  # Comment\n"
+            b"  foo=bar\n"
+            b"\tfoo=bar\n"
             b"Path=/home/user/notes.txt\n"
             b"X-DeletionDate=2022-10-11T14:05:31\n"
             b"DeletionDate=2022-10-12T14:05:31\n"
@@ -394,6 +409,98 @@ class TrashInfoTextPluginTest(test_lib.TextPluginTestCase):
         expected_event_values = {
             "data_type": "linux:trash_info:entry",
             "deletion_time": "2022-10-12T14:05:31",
+            "original_path": "/home/user/notes.txt",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithRepeatedKeysAndUnsupportedFirstValue(self):
+        """Tests the Process function with keys of which the first is not supported."""
+        plugin = trash_info.TrashInfoTextPlugin()
+
+        for deletion_date in (b"bad", b"", b"2022-13-45T14:05:31"):
+            storage_writer = self._CreateStorageWriter()
+            parser_mediator = self._CreateParserMediator(storage_writer)
+
+            file_object = self._CreateFileObject(
+                "notes.txt.trashinfo",
+                b"[Trash Info]\n"
+                b"Path=\n"
+                b"DeletionDate=" + deletion_date + b"\n"
+                b"Path=/home/user/other.txt\n"
+                b"DeletionDate=2022-08-19T14:05:31\n"
+                b"DeletionDate=bad\n",
+            )
+            plugin.Process(parser_mediator, file_object=file_object)
+
+            number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+                "event_data"
+            )
+            self.assertEqual(number_of_event_data, 1)
+
+            number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+                "extraction_warning"
+            )
+            self.assertEqual(number_of_warnings, 1)
+
+            expected_event_values = {
+                "data_type": "linux:trash_info:entry",
+                "deletion_time": None,
+                "original_path": None,
+            }
+
+            event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+            self.CheckEventData(event_data, expected_event_values)
+            self.assertTrue(getattr(event_data, "_corrupted"))
+
+        # Check that the first occurrence is not kept for the next file.
+        storage_writer = self._ParseTextFileWithPlugin(
+            ["meeting_notes.txt.trashinfo"], plugin
+        )
+
+        expected_event_values = {
+            "data_type": "linux:trash_info:entry",
+            "deletion_time": "2022-08-19T14:05:31",
+            "original_path": "/home/user/Documents/meeting notes été.txt",
+        }
+
+        event_data = storage_writer.GetAttributeContainerByIndex("event_data", 0)
+        self.CheckEventData(event_data, expected_event_values)
+
+    def testProcessWithIndentedKeys(self):
+        """Tests the Process function with indented keys and headers."""
+        plugin = trash_info.TrashInfoTextPlugin()
+
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        # Indented keys and headers are not supported but must not be ignored
+        # without a warning.
+        file_object = self._CreateFileObject(
+            "notes.txt.trashinfo",
+            b"[Trash Info]\n"
+            b"  Path=/home/user/other.txt\n"
+            b"\tDeletionDate=2022-08-18T14:05:31\n"
+            b"  [Other Group]\n"
+            b"Path=/home/user/notes.txt\n"
+            b"DeletionDate=2022-08-19T14:05:31\n",
+        )
+        plugin.Process(parser_mediator, file_object=file_object)
+
+        number_of_event_data = storage_writer.GetNumberOfAttributeContainers(
+            "event_data"
+        )
+        self.assertEqual(number_of_event_data, 1)
+
+        number_of_warnings = storage_writer.GetNumberOfAttributeContainers(
+            "extraction_warning"
+        )
+        self.assertEqual(number_of_warnings, 3)
+
+        expected_event_values = {
+            "data_type": "linux:trash_info:entry",
+            "deletion_time": "2022-08-19T14:05:31",
             "original_path": "/home/user/notes.txt",
         }
 
