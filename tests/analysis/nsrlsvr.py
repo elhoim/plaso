@@ -272,10 +272,20 @@ class NsrlSvrTest(test_lib.AnalysisPluginTestCase):
                 """
                 return self._chunks.pop(0)
 
-        plugin = nsrlsvr.NsrlsvrAnalysisPlugin()
+        class _UnconnectedNsrlsvrAnalysisPlugin(nsrlsvr.NsrlsvrAnalysisPlugin):
+            """Nsrlsvr analysis plugin that cannot connect to the server."""
+
+            def _GetSocket(self):
+                """Simulates a failure to connect.
+
+                Returns:
+                  socket: always None.
+                """
+                return None
+
+        plugin = _UnconnectedNsrlsvrAnalysisPlugin()
         plugin.SetHost("localhost")
         plugin.SetPort(9120)
-        plugin._GetSocket = lambda: None
         self.assertEqual(plugin._Analyze(["d41d8cd98f00b204e9800998ecf8427e"]), [])
 
         with self.assertLogs("analysis", level="ERROR") as log_context:

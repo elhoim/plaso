@@ -784,9 +784,11 @@ Test argument parser.
 
         # Fail on reading the number of analysis reports.
         failing_reader = _InterruptingReader()
-        test_tool._GetStorageReader = lambda: failing_reader
 
-        with self.assertLogs("cli", level="ERROR") as log_context:
+        with (
+            _AttributeOverride(test_tool, "_GetStorageReader", lambda: failing_reader),
+            self.assertLogs("cli", level="ERROR") as log_context,
+        ):
             with self.assertRaises(KeyboardInterrupt):
                 test_tool.ProcessStorage()
 
@@ -796,10 +798,14 @@ Test argument parser.
         # Fail on printing the analysis reports details.
         failing_reader = _FailingReader()
         readers = iter([_FailingReader(fail_close=False), failing_reader])
-        test_tool._GetStorageReader = lambda: next(readers)
-        test_tool._PrintAnalysisReportsDetails = _RaiseKeyboardInterrupt
 
-        with self.assertLogs("cli", level="ERROR") as log_context:
+        with (
+            _AttributeOverride(test_tool, "_GetStorageReader", lambda: next(readers)),
+            _AttributeOverride(
+                test_tool, "_PrintAnalysisReportsDetails", _RaiseKeyboardInterrupt
+            ),
+            self.assertLogs("cli", level="ERROR") as log_context,
+        ):
             with self.assertRaises(KeyboardInterrupt):
                 test_tool.ProcessStorage()
 

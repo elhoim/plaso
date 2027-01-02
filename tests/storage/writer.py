@@ -10,6 +10,7 @@ from plaso.containers import events
 from plaso.lib import definitions
 from plaso.storage import writer
 from plaso.storage.fake import fake_store
+from plaso.storage.fake import writer as fake_writer
 
 from tests.storage import test_lib
 
@@ -272,10 +273,14 @@ class StorageWriterTest(test_lib.StorageTestCase):
 
     def testAddOrUpdateEventTagWithFullCache(self):
         """Tests AddOrUpdateEventTag when the event tag cache is full."""
-        storage_writer = writer.StorageWriter()
-        storage_writer._MAXIMUM_CACHED_EVENT_TAGS = 1
-        storage_writer._store = fake_store.FakeStore()
-        storage_writer._store.Open()
+
+        class _SmallCacheStorageWriter(fake_writer.FakeStorageWriter):
+            """Storage writer that caches a single event tag."""
+
+            _MAXIMUM_CACHED_EVENT_TAGS = 1
+
+        storage_writer = _SmallCacheStorageWriter()
+        storage_writer.Open()
 
         event_identifiers = [
             containers_interface.AttributeContainerIdentifier(

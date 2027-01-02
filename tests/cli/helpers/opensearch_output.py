@@ -199,10 +199,15 @@ Test argument parser.
     def testParseOptionsWithMappingsPath(self):
         """Tests ParseOptions with an output module that has a mappings path."""
         options = cli_test_lib.TestOptions()
-        output_module = opensearch.OpenSearchOutputModule()
 
         with shared_test_lib.TempDirectory() as temp_directory:
-            output_module.MAPPINGS_PATH = temp_directory
+
+            class _MappingsPathOutputModule(opensearch.OpenSearchOutputModule):
+                """OpenSearch output module that has a mappings path."""
+
+                MAPPINGS_PATH = temp_directory
+
+            output_module = _MappingsPathOutputModule()
 
             path = os.path.join(temp_directory, output_module.MAPPINGS_FILENAME)
             with open(path, "w", encoding="utf-8") as file_object:

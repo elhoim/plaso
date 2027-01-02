@@ -109,8 +109,12 @@ class PlistTests(shared_test_lib.BaseTestCase):
                 """
                 return 0
 
-        plist_file = plist.PlistFile()
-        plist_file._MAXIMUM_FILE_SIZE = 4
+        class _SmallPlistFile(plist.PlistFile):
+            """Plist file with a small maximum file size."""
+
+            _MAXIMUM_FILE_SIZE = 4
+
+        plist_file = _SmallPlistFile()
 
         with self.assertRaisesRegex(OSError, "exceeds maximum supported size"):
             plist_file.Read(_SizeUnderstatingFileObject(b"bplist00"))
