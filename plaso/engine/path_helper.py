@@ -1,6 +1,8 @@
 """The path helper."""
 
+import copy
 import os
+import re
 
 from dfvfs.lib import definitions as dfvfs_definitions
 
@@ -10,6 +12,57 @@ from plaso.lib import definitions
 
 class PathHelper:
     """Class that implements the path helper."""
+
+    # Locations of NTFS metadata files.
+    _METADATA_FILE_LOCATIONS_NTFS = frozenset(
+        [
+            "\\$AttrDef",
+            "\\$BadClus",
+            "\\$Bitmap",
+            "\\$Boot",
+            "\\$Extend\\$ObjId",
+            "\\$Extend\\$Quota",
+            "\\$Extend\\$Reparse",
+            "\\$Extend\\$RmMetadata\\$Repair",
+            "\\$Extend\\$RmMetadata\\$TxfLog\\$Tops",
+            "\\$Extend\\$UsnJrnl",
+            "\\$LogFile",
+            "\\$MFT",
+            "\\$MFTMirr",
+            "\\$Secure",
+            "\\$UpCase",
+            "\\$Volume",
+        ]
+    )
+
+    # Locations of metadata files supported by TSK.
+    _METADATA_FILE_LOCATIONS_TSK = frozenset(
+        [
+            # NTFS
+            "/$AttrDef",
+            "/$BadClus",
+            "/$Bitmap",
+            "/$Boot",
+            "/$Extend/$ObjId",
+            "/$Extend/$Quota",
+            "/$Extend/$Reparse",
+            "/$Extend/$RmMetadata/$Repair",
+            "/$Extend/$RmMetadata/$TxfLog/$Tops",
+            "/$Extend/$UsnJrnl",
+            "/$LogFile",
+            "/$MFT",
+            "/$MFTMirr",
+            "/$Secure",
+            "/$UpCase",
+            "/$Volume",
+            # HFS+/HFSX
+            "/$ExtentsFile",
+            "/$CatalogFile",
+            "/$BadBlockFile",
+            "/$AllocationFile",
+            "/$AttributesFile",
+        ]
+    )
 
     _RECURSIVE_GLOB_LIMIT = 10
 
@@ -27,6 +80,8 @@ class PathHelper:
         ],
         "%%users.temp%%": [["%%users.localappdata%%", "Temp"]],
     }
+
+    _USERS_USERNAME_VARIABLE_RE = re.compile("%%users\\.username%%", re.IGNORECASE)
 
     # Characters that have a special meaning in a regular expression, outside
     # and inside a character class.
@@ -131,10 +186,46 @@ class PathHelper:
 
                 user_path_segments.extend(path_segments[1:])
 
+                user_path_segments = cls._ExpandUsersUsernamePathSegments(
+                    user_path_segments, user_account
+                )
+                if user_path_segments is None:
+                    continue
+
                 user_path = path_separator.join(user_path_segments)
                 user_paths.append(user_path)
 
         return user_paths
+
+    @classmethod
+    def _ExpandUsersUsernamePathSegments(cls, path_segments, user_account):
+        """Expands path segments with the username of a user account.
+
+        Expands the artifacts path variable "%%users.username%%", which can be
+        part of a path segment, such as "L.%%users.username%%".
+
+        Args:
+          path_segments (list[str]): path segments.
+          user_account (UserAccountArtifact): user account.
+
+        Returns:
+          list[str]: path segments for which the username variable has been
+              expanded or None if the path segments contain the username
+              variable and the user account has no username.
+        """
+        expanded_path_segments = []
+        for path_segment in path_segments:
+            if cls._USERS_USERNAME_VARIABLE_RE.search(path_segment):
+                if not user_account.username:
+                    return None
+
+                path_segment = cls._USERS_USERNAME_VARIABLE_RE.sub(
+                    lambda match: user_account.username, path_segment
+                )
+
+            expanded_path_segments.append(path_segment)
+
+        return expanded_path_segments
 
     @classmethod
     def _ExpandUsersVariablePathSegments(
@@ -181,9 +272,20 @@ class PathHelper:
         if cls._IsWindowsDrivePathSegment(path_segments[0]):
             path_segments[0] = ""
 
-        # TODO: add support for %%users.username%%
         path = path_separator.join(path_segments)
-        return [path]
+        if not cls._USERS_USERNAME_VARIABLE_RE.search(path):
+            return [path]
+
+        expanded_paths = []
+        for user_account in user_accounts or []:
+            expanded_path_segments = cls._ExpandUsersUsernamePathSegments(
+                path_segments, user_account
+            )
+            if expanded_path_segments is not None:
+                expanded_path = path_separator.join(expanded_path_segments)
+                expanded_paths.append(expanded_path)
+
+        return expanded_paths
 
     @classmethod
     def _EscapeRegularExpression(cls, string):
@@ -229,6 +331,101 @@ class PathHelper:
 
         path_segment = path_segment.upper()
         return path_segment in ("%%ENVIRON_SYSTEMDRIVE%%", "%SYSTEMDRIVE%")
+
+    @classmethod
+    def _GetContainingMountPoints(cls, path_spec, mount_points):
+        """Retrieves the mount points that contain a path specification.
+
+        Args:
+          path_spec (dfvfs.PathSpec): path specification.
+          mount_points (list[dfvfs.PathSpec]): path specifications of operating system
+              directories.
+
+        Returns:
+          list[dfvfs.PathSpec]: path specifications of the mount points that contain
+              the path specification.
+        """
+        if path_spec.type_indicator != dfvfs_definitions.TYPE_INDICATOR_OS:
+            return []
+
+        # Compare with a trailing path separator, so that "/tmp/source2" is not
+        # considered to be inside of "/tmp/source". Note that os.path.join() does not
+        # add a path separator to a root directory, such as "/".
+        location = os.path.join(path_spec.location, "")
+        return [
+            mount_point
+            for mount_point in mount_points
+            if location.startswith(os.path.join(mount_point.location, ""))
+        ]
+
+    @classmethod
+    def CheckFindSpecsMatch(
+        cls, path_spec, file_system, find_specs, mount_points, directory_cache=None
+    ):
+        """Checks if a path specification matches one of the find specifications.
+
+        The location of a path specification inside a mount point is compared relative
+        to that mount point, otherwise the full location is compared.
+
+        Args:
+          path_spec (dfvfs.PathSpec): path specification.
+          file_system (dfvfs.FileSystem): file system which the path specification
+              is part of.
+          find_specs (list[dfvfs.FindSpec]): find specifications.
+          mount_points (list[dfvfs.PathSpec]): path specifications of operating system
+              directories that the find specifications are relative to.
+          directory_cache (Optional[dict[str, bool]]): cached results per location of
+              a directory of the file system, where None indicates the parent
+              directories should not be checked.
+
+        Returns:
+          bool: True if the path specification, or one of its parent directories if
+              directory_cache is set, matches one of the find specifications.
+        """
+        if not find_specs:
+            return False
+
+        containing_mount_points = cls._GetContainingMountPoints(path_spec, mount_points)
+
+        if any(
+            find_spec.ComparePathSpecLocation(
+                path_spec, file_system, mount_point=mount_point
+            )
+            for find_spec in find_specs
+            for mount_point in containing_mount_points or [None]
+        ):
+            return True
+
+        if directory_cache is None:
+            return False
+
+        location = getattr(path_spec, "location", None)
+        if location:
+            location = file_system.DirnamePath(location)
+        if not location:
+            return False
+
+        result = directory_cache.get(location)
+        if result is None:
+            parent_path_spec = copy.copy(path_spec)
+            parent_path_spec.location = location
+
+            # The directories above a mount point are not checked.
+            if containing_mount_points and not cls._GetContainingMountPoints(
+                parent_path_spec, mount_points
+            ):
+                result = False
+            else:
+                result = cls.CheckFindSpecsMatch(
+                    parent_path_spec,
+                    file_system,
+                    find_specs,
+                    mount_points,
+                    directory_cache=directory_cache,
+                )
+            directory_cache[location] = result
+
+        return result
 
     @classmethod
     def ExpandGlobStars(cls, path, path_separator):
@@ -534,6 +731,32 @@ class PathHelper:
         path = cls.ExpandWindowsPath(path, environment_variables)
 
         return path, filename
+
+    @classmethod
+    def IsMetadataFile(cls, path_spec):
+        """Determines if a path specification refers to a file system metadata file.
+
+        File system metadata files are files that are part of the file system
+        format, such as the NTFS $MFT and $UsnJrnl files.
+
+        Args:
+          path_spec (dfvfs.PathSpec): path specification.
+
+        Returns:
+          bool: True if the path specification refers to a file system metadata
+              file.
+        """
+        if not path_spec:
+            return False
+
+        location = getattr(path_spec, "location", None)
+        if path_spec.type_indicator == dfvfs_definitions.TYPE_INDICATOR_NTFS:
+            return location in cls._METADATA_FILE_LOCATIONS_NTFS
+
+        if path_spec.type_indicator == dfvfs_definitions.TYPE_INDICATOR_TSK:
+            return location in cls._METADATA_FILE_LOCATIONS_TSK
+
+        return False
 
     @classmethod
     def SanitizePathSegments(cls, path_segments):

@@ -68,6 +68,14 @@ plaso.parsers.winreg\_plugins.interface module
    :show-inheritance:
    :undoc-members:
 
+plaso.parsers.winreg\_plugins.landesk module
+--------------------------------------------
+
+.. automodule:: plaso.parsers.winreg_plugins.landesk
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 plaso.parsers.winreg\_plugins.lfu module
 ----------------------------------------
 
@@ -272,6 +280,14 @@ plaso.parsers.winreg\_plugins.winrar module
 -------------------------------------------
 
 .. automodule:: plaso.parsers.winreg_plugins.winrar
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+plaso.parsers.winreg\_plugins.winscp module
+-------------------------------------------
+
+.. automodule:: plaso.parsers.winreg_plugins.winscp
    :members:
    :show-inheritance:
    :undoc-members:

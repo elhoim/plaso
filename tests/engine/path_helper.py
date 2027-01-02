@@ -116,6 +116,103 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
         expected_expanded_paths = ["\\Windows"]
         self.assertEqual(sorted(expanded_paths), expected_expanded_paths)
 
+        # Test expansion of the username variable as a path segment.
+        path_segments = ["C:", "Users", "%%users.username%%", "NTUSER.DAT"]
+        expanded_paths = path_helper.PathHelper._ExpandUsersVariablePathSegments(
+            path_segments, "\\", user_accounts
+        )
+
+        expected_expanded_paths = [
+            "\\Users\\Test1\\NTUSER.DAT",
+            "\\Users\\Test2\\NTUSER.DAT",
+        ]
+        self.assertEqual(sorted(expanded_paths), expected_expanded_paths)
+
+        # Test expansion of the username variable as part of a path segment
+        # together with a users variable that expands to the profile directory.
+        path_segments = [
+            "%%users.localappdata%%",
+            "ConnectedDevicesPlatform",
+            "L.%%users.username%%",
+            "ActivitiesCache.db",
+        ]
+        expanded_paths = path_helper.PathHelper._ExpandUsersVariablePathSegments(
+            path_segments, "\\", user_accounts
+        )
+
+        expected_expanded_paths = [
+            (
+                "\\Users\\Test1\\AppData\\Local\\ConnectedDevicesPlatform\\L.Test1\\"
+                "ActivitiesCache.db"
+            ),
+            (
+                "\\Users\\Test1\\Local Settings\\Application Data\\"
+                "ConnectedDevicesPlatform\\L.Test1\\ActivitiesCache.db"
+            ),
+            (
+                "\\Users\\Test2\\AppData\\Local\\ConnectedDevicesPlatform\\L.Test2\\"
+                "ActivitiesCache.db"
+            ),
+            (
+                "\\Users\\Test2\\Local Settings\\Application Data\\"
+                "ConnectedDevicesPlatform\\L.Test2\\ActivitiesCache.db"
+            ),
+        ]
+        self.assertEqual(sorted(expanded_paths), expected_expanded_paths)
+
+    def testExpandUsersUsernamePathSegments(self):
+        """Tests the _ExpandUsersUsernamePathSegments function."""
+        user_account_artifact = artifacts.UserAccountArtifact(
+            user_directory="/home/test1", username="test1"
+        )
+
+        path_segments = ["", "home", "%%users.username%%", ".bashrc"]
+        expanded_path_segments = (
+            path_helper.PathHelper._ExpandUsersUsernamePathSegments(
+                path_segments, user_account_artifact
+            )
+        )
+        self.assertEqual(expanded_path_segments, ["", "home", "test1", ".bashrc"])
+
+        # Test that the username variable is case insensitive.
+        path_segments = ["", "home", "%%USERS.USERNAME%%", ".bashrc"]
+        expanded_path_segments = (
+            path_helper.PathHelper._ExpandUsersUsernamePathSegments(
+                path_segments, user_account_artifact
+            )
+        )
+        self.assertEqual(expanded_path_segments, ["", "home", "test1", ".bashrc"])
+
+        # Test that similar variables are not expanded.
+        path_segments = ["", "home", "%%users.user%%", "%users.username%", "username"]
+        expanded_path_segments = (
+            path_helper.PathHelper._ExpandUsersUsernamePathSegments(
+                path_segments, user_account_artifact
+            )
+        )
+        self.assertEqual(expanded_path_segments, path_segments)
+
+        # Test a user account without username.
+        user_account_artifact = artifacts.UserAccountArtifact(
+            user_directory="/home/test2"
+        )
+
+        path_segments = ["", "home", "%%users.username%%", ".bashrc"]
+        expanded_path_segments = (
+            path_helper.PathHelper._ExpandUsersUsernamePathSegments(
+                path_segments, user_account_artifact
+            )
+        )
+        self.assertIsNone(expanded_path_segments)
+
+        path_segments = ["", "etc", "passwd"]
+        expanded_path_segments = (
+            path_helper.PathHelper._ExpandUsersUsernamePathSegments(
+                path_segments, user_account_artifact
+            )
+        )
+        self.assertEqual(expanded_path_segments, path_segments)
+
     def testIsWindowsDrivePathSegment(self):
         """Tests the _IsWindowsDrivePathSegment function."""
         result = path_helper.PathHelper._IsWindowsDrivePathSegment("C:")
@@ -131,6 +228,43 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
 
         result = path_helper.PathHelper._IsWindowsDrivePathSegment("Windows")
         self.assertFalse(result)
+
+    def testGetContainingMountPoints(self):
+        """Tests the _GetContainingMountPoints function."""
+        root_path = os.path.abspath(os.path.sep)
+        mount_points = [
+            path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS,
+                location=os.path.join(root_path, *path_segments),
+            )
+            for path_segments in ((), ("source",), ("source", "sub"))
+        ]
+
+        for path_segments, expected_mount_points in (
+            (("source",), mount_points[:2]),
+            (("source", "a_file"), mount_points[:2]),
+            (("source", "sub", "a_file"), mount_points),
+            (("source2", "a_file"), mount_points[:1]),
+        ):
+            with self.subTest(path_segments=path_segments):
+                path_spec = path_spec_factory.Factory.NewPathSpec(
+                    dfvfs_definitions.TYPE_INDICATOR_OS,
+                    location=os.path.join(root_path, *path_segments),
+                )
+                self.assertEqual(
+                    path_helper.PathHelper._GetContainingMountPoints(
+                        path_spec, mount_points
+                    ),
+                    expected_mount_points,
+                )
+
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_FAKE, location="/source/a_file"
+        )
+        self.assertEqual(
+            path_helper.PathHelper._GetContainingMountPoints(path_spec, mount_points),
+            [],
+        )
 
     def testExpandGlobStars(self):
         """Tests the ExpandGlobStars function."""
@@ -288,6 +422,41 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
             "%%users.homedir%%/.bashrc", "/", [user_account_artifact]
         )
         self.assertEqual(expanded_paths, ["/home/test3/.bashrc"])
+
+        # Test that the username variable is expanded with the username of the
+        # same user account as the home directory and that user accounts without
+        # username are skipped.
+        user_account_artifact1 = artifacts.UserAccountArtifact(
+            user_directory="/home/test1", username="test1"
+        )
+        user_account_artifact2 = artifacts.UserAccountArtifact(
+            user_directory="/home/test2"
+        )
+        user_account_artifact3 = artifacts.UserAccountArtifact(
+            user_directory="/var/lib/test3", username="test3"
+        )
+
+        user_accounts = [
+            user_account_artifact1,
+            user_account_artifact2,
+            user_account_artifact3,
+        ]
+
+        path = "%%users.homedir%%/.cache/%%users.username%%.log"
+        expanded_paths = path_helper.PathHelper.ExpandUsersVariablePath(
+            path, "/", user_accounts
+        )
+
+        expected_expanded_paths = [
+            "/home/test1/.cache/test1.log",
+            "/var/lib/test3/.cache/test3.log",
+        ]
+        self.assertEqual(expanded_paths, expected_expanded_paths)
+
+        # Test the username variable without user accounts.
+        path = "/home/%%users.username%%/.bashrc"
+        expanded_paths = path_helper.PathHelper.ExpandUsersVariablePath(path, "/", [])
+        self.assertEqual(expanded_paths, [])
 
     def testExpandWindowsPath(self):
         """Tests the ExpandWindowsPath function."""
@@ -554,6 +723,70 @@ class PathHelperTest(shared_test_lib.BaseTestCase):
 
         display_name = path_helper.PathHelper.GetRelativePathForPathSpec(qcow_path_spec)
         self.assertIsNone(display_name)
+
+    def testIsMetadataFile(self):
+        """Tests the IsMetadataFile function."""
+        test_file_path = self._GetTestFilePath(["vsstest.qcow2"])
+        self._SkipIfPathNotExists(test_file_path)
+
+        os_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location=test_file_path
+        )
+        qcow_path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_QCOW, parent=os_path_spec
+        )
+
+        # Test with NTFS file system metadata files.
+        for location in ("\\$MFT", "\\$Secure", "\\$Extend\\$RmMetadata\\$Repair"):
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_NTFS,
+                location=location,
+                parent=qcow_path_spec,
+            )
+            self.assertTrue(path_helper.PathHelper.IsMetadataFile(path_spec))
+
+        # Test with NTFS files that are not file system metadata files.
+        for location in (
+            "\\password.txt",
+            "\\$Extend",
+            "\\$Extend\\$RmMetadata\\$TxfLog\\$TxfLog.blf",
+            "\\System Volume Information",
+            "/$MFT",
+        ):
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_NTFS,
+                location=location,
+                parent=qcow_path_spec,
+            )
+            self.assertFalse(path_helper.PathHelper.IsMetadataFile(path_spec))
+
+        # Test with TSK file system metadata files.
+        for location in ("/$MFT", "/$Secure", "/$Extend/$RmMetadata/$Repair"):
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_TSK,
+                location=location,
+                parent=qcow_path_spec,
+            )
+            self.assertTrue(path_helper.PathHelper.IsMetadataFile(path_spec))
+
+        # Test with TSK files that are not file system metadata files.
+        for location in ("/password.txt", "/$Extend", "\\$MFT"):
+            path_spec = path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_TSK,
+                location=location,
+                parent=qcow_path_spec,
+            )
+            self.assertFalse(path_helper.PathHelper.IsMetadataFile(path_spec))
+
+        # Test with a file named like a file system metadata file in another
+        # type of file system.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_OS, location="/$MFT"
+        )
+        self.assertFalse(path_helper.PathHelper.IsMetadataFile(path_spec))
+
+        # Test without a path specification.
+        self.assertFalse(path_helper.PathHelper.IsMetadataFile(None))
 
     def testSanitizePathSegments(self):
         """Tests the SanitizePathSegments function."""

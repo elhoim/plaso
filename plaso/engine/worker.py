@@ -20,6 +20,7 @@ from plaso.containers import event_sources
 from plaso.containers import events
 from plaso.engine import extractors
 from plaso.engine import logger
+from plaso.engine import path_helper
 from plaso.lib import definitions
 from plaso.lib import errors
 
@@ -75,57 +76,6 @@ class EventExtractionWorker:
           'Extracting', 'Hashing'.
     """
 
-    # NTFS metadata files that need special handling.
-    _METADATA_FILE_LOCATIONS_NTFS = frozenset(
-        [
-            "\\$AttrDef",
-            "\\$BadClus",
-            "\\$Bitmap",
-            "\\$Boot",
-            "\\$Extend\\$ObjId",
-            "\\$Extend\\$Quota",
-            "\\$Extend\\$Reparse",
-            "\\$Extend\\$RmMetadata\\$Repair",
-            "\\$Extend\\$RmMetadata\\$TxfLog\\$Tops",
-            "\\$Extend\\$UsnJrnl",
-            "\\$LogFile",
-            "\\$MFT",
-            "\\$MFTMirr",
-            "\\$Secure",
-            "\\$UpCase",
-            "\\$Volume",
-        ]
-    )
-
-    # TSK metadata files that need special handling.
-    _METADATA_FILE_LOCATIONS_TSK = frozenset(
-        [
-            # NTFS
-            "/$AttrDef",
-            "/$BadClus",
-            "/$Bitmap",
-            "/$Boot",
-            "/$Extend/$ObjId",
-            "/$Extend/$Quota",
-            "/$Extend/$Reparse",
-            "/$Extend/$RmMetadata/$Repair",
-            "/$Extend/$RmMetadata/$TxfLog/$Tops",
-            "/$Extend/$UsnJrnl",
-            "/$LogFile",
-            "/$MFT",
-            "/$MFTMirr",
-            "/$Secure",
-            "/$UpCase",
-            "/$Volume",
-            # HFS+/HFSX
-            "/$ExtentsFile",
-            "/$CatalogFile",
-            "/$BadBlockFile",
-            "/$AllocationFile",
-            "/$AttributesFile",
-        ]
-    )
-
     # TODO: make this filtering solution more generic. Also see:
     # https://github.com/log2timeline/plaso/issues/467
     _CHROME_CACHE_DATA_FILE_RE = re.compile(r"^[fF]_[0-9a-fA-F]{6}$")
@@ -163,6 +113,7 @@ class EventExtractionWorker:
         self._force_parser = force_parser
         self._hasher_file_size_limit = None
         self._local_directory_path_specs = []
+        self._mount_points = []
         self._path_spec_extractor = extractors.PathSpecExtractor()
         self._process_compressed_streams = None
         self._process_sub_directories_locally = False
@@ -577,19 +528,7 @@ class EventExtractionWorker:
         Returns:
           bool: True if the file entry is a metadata file.
         """
-        if (
-            file_entry.type_indicator == dfvfs_definitions.TYPE_INDICATOR_NTFS
-            and file_entry.path_spec.location in self._METADATA_FILE_LOCATIONS_NTFS
-        ):
-            return True
-
-        if (
-            file_entry.type_indicator == dfvfs_definitions.TYPE_INDICATOR_TSK
-            and file_entry.path_spec.location in self._METADATA_FILE_LOCATIONS_TSK
-        ):
-            return True
-
-        return False
+        return path_helper.PathHelper.IsMetadataFile(file_entry.path_spec)
 
     def _ProcessArchiveType(self, parser_mediator, path_spec, type_indicator):
         """Processes a data stream containing an archive type such as: TAR or ZIP.
@@ -1008,12 +947,12 @@ class EventExtractionWorker:
         if self._excluded_find_specs:
             # Excluded sub directories are produced as event sources, so that
             # they are excluded from extraction in the same way as before.
-            file_system = file_entry.GetFileSystem()
-            for find_spec in self._excluded_find_specs:
-                if find_spec.ComparePathSpecLocation(
-                    sub_file_entry.path_spec, file_system
-                ):
-                    return False
+            return not path_helper.PathHelper.CheckFindSpecsMatch(
+                sub_file_entry.path_spec,
+                file_entry.GetFileSystem(),
+                self._excluded_find_specs,
+                self._mount_points,
+            )
 
         return True
 
@@ -1175,7 +1114,10 @@ class EventExtractionWorker:
         self._analyzers_profiler = analyzers_profiler
 
     def SetLocalDirectoryProcessing(
-        self, process_sub_directories_locally, excluded_find_specs=None
+        self,
+        process_sub_directories_locally,
+        excluded_find_specs=None,
+        mount_points=None,
     ):
         """Sets the local processing of sub directories.
 
@@ -1191,8 +1133,11 @@ class EventExtractionWorker:
               specifications of file system paths that are excluded from
               extraction, where matching sub directories are produced as event
               sources.
+          mount_points (Optional[list[dfvfs.PathSpec]]): path specifications of
+              the source directories that the find specifications are relative to.
         """
         self._excluded_find_specs = excluded_find_specs or []
+        self._mount_points = mount_points or []
         self._process_sub_directories_locally = process_sub_directories_locally
 
     def SetProcessingProfiler(self, processing_profiler):

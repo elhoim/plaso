@@ -157,6 +157,14 @@ attribute_mappings:
   description: 'Recorded Time'
 place_holder_event: true
 ---
+data_type: 'apple:wallet:pass'
+attribute_mappings:
+- name: 'expiration_time'
+  description: 'Expiration Time'
+- name: 'relevant_time'
+  description: 'Relevant Time'
+place_holder_event: true
+---
 data_type: 'atlassian:bitbucket:access'
 attribute_mappings:
 - name: 'recorded_time'
@@ -974,6 +982,10 @@ attribute_mappings:
   description: 'Added Time'
 place_holder_event: true
 ---
+data_type: 'linux:group:entry'
+# Note that the group database entry has no date and time values.
+place_holder_event: true
+---
 data_type: 'linux:locate_database:entry'
 attribute_mappings:
 - name: 'written_time'
@@ -1233,6 +1245,12 @@ attribute_mappings:
 place_holder_event: true
 ---
 data_type: 'microsoft365:audit_log:entry'
+attribute_mappings:
+- name: 'recorded_time'
+  description: 'Recorded Time'
+place_holder_event: true
+---
+data_type: 'mongodb:log:entry'
 attribute_mappings:
 - name: 'recorded_time'
   description: 'Recorded Time'
@@ -1614,6 +1632,12 @@ attribute_mappings:
   description: 'Creation Time'
 place_holder_event: true
 ---
+data_type: 'squid:access_log:entry'
+attribute_mappings:
+- name: 'recorded_time'
+  description: 'Recorded Time'
+place_holder_event: true
+---
 data_type: 'syslog:anacron:job_end'
 attribute_mappings:
 - name: 'last_written_time'
@@ -1894,6 +1918,58 @@ attribute_mappings:
   description: 'Installation Time'
 place_holder_event: false
 ---
+data_type: 'windows:registry:amcache:application'
+attribute_mappings:
+- name: 'installation_time'
+  description: 'Installation Time'
+- name: 'last_written_time'
+  description: 'Content Modification Time'
+- name: 'msi_installation_time'
+  description: 'Installation Time'
+place_holder_event: false
+---
+data_type: 'windows:registry:amcache:application_shortcut'
+attribute_mappings:
+- name: 'last_written_time'
+  description: 'Content Modification Time'
+place_holder_event: false
+---
+data_type: 'windows:registry:amcache:device_container'
+attribute_mappings:
+- name: 'last_written_time'
+  description: 'Content Modification Time'
+place_holder_event: false
+---
+data_type: 'windows:registry:amcache:device_pnp'
+attribute_mappings:
+- name: 'driver_version_time'
+  description: 'Driver Version Time'
+- name: 'first_installation_time'
+  description: 'Installation Time'
+- name: 'installation_time'
+  description: 'Installation Time'
+- name: 'last_written_time'
+  description: 'Content Modification Time'
+place_holder_event: false
+---
+data_type: 'windows:registry:amcache:driver_binary'
+attribute_mappings:
+- name: 'file_modification_time'
+  description: 'File Last Modification Time'
+- name: 'last_written_time'
+  description: 'Content Modification Time'
+- name: 'link_time'
+  description: 'Link Time'
+place_holder_event: false
+---
+data_type: 'windows:registry:amcache:driver_package'
+attribute_mappings:
+- name: 'driver_version_time'
+  description: 'Driver Version Time'
+- name: 'last_written_time'
+  description: 'Content Modification Time'
+place_holder_event: false
+---
 data_type: 'windows:registry:amcache:programs'
 attribute_mappings:
 - name: 'installation_time'
@@ -1972,6 +2048,16 @@ attribute_mappings:
   description: 'Content Modification Time'
 place_holder_event: true
 ---
+data_type: 'windows:registry:landesk:software_monitoring'
+attribute_mappings:
+- name: 'first_execution_time'
+  description: 'First Time Executed'
+- name: 'last_execution_time'
+  description: 'Last Time Executed'
+- name: 'last_written_time'
+  description: 'Content Modification Time'
+place_holder_event: true
+---
 data_type: 'windows:registry:motherboard_info'
 attribute_mappings:
 - name: 'last_written_time'
@@ -2041,6 +2127,12 @@ attribute_mappings:
 place_holder_event: true
 ---
 data_type: 'windows:registry:outlook_search_mru'
+attribute_mappings:
+- name: 'last_written_time'
+  description: 'Content Modification Time'
+place_holder_event: true
+---
+data_type: 'windows:registry:putty:session'
 attribute_mappings:
 - name: 'last_written_time'
   description: 'Content Modification Time'
@@ -2142,6 +2234,12 @@ attribute_mappings:
 - name: 'last_written_time'
   description: 'Content Modification Time'
 ---
+data_type: 'windows:registry:winscp:session'
+attribute_mappings:
+- name: 'last_written_time'
+  description: 'Content Modification Time'
+place_holder_event: true
+---
 data_type: 'windows:restore_point:info'
 attribute_mappings:
 - name: 'creation_time'
@@ -2181,6 +2279,12 @@ attribute_mappings:
 place_holder_event: true
 ---
 data_type: 'windows:srum:network_usage'
+attribute_mappings:
+- name: 'recorded_time'
+  description: 'Recorded Time'
+place_holder_event: true
+---
+data_type: 'windows:srum:push_notification'
 attribute_mappings:
 - name: 'recorded_time'
   description: 'Recorded Time'
