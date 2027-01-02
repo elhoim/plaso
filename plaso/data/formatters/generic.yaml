@@ -32,6 +32,22 @@ short_source: 'LOG'
 source: 'Apache Error Log'
 ---
 type: 'conditional'
+data_type: 'apple:wallet:pass'
+message:
+- 'Description: {description}'
+- 'Organization: {organization_name}'
+- 'Logo text: {logo_text}'
+- 'Pass type identifier: {pass_type_identifier}'
+- 'Serial number: {serial_number}'
+- 'Team identifier: {team_identifier}'
+- 'Voided: {voided}'
+short_message:
+- 'Description: {description}'
+- 'Organization: {organization_name}'
+short_source: 'FILE'
+source: 'Apple Wallet pass'
+---
+type: 'conditional'
 data_type: 'atlassian:bitbucket:access'
 message:
 - '{http_request_method}'
@@ -603,6 +619,22 @@ short_source: 'LOG'
 source: 'Microsoft (Office) 365 Audit Log'
 ---
 type: 'conditional'
+data_type: 'mongodb:log:entry'
+message:
+- 'Severity: {severity}'
+- 'Component: {component}'
+- 'Identifier: {message_identifier}'
+- 'Context: {context}'
+- 'Message: {message_body}'
+- 'Attributes: {attributes}'
+short_message:
+- 'Severity: {severity}'
+- 'Component: {component}'
+- 'Message: {message_body}'
+short_source: 'LOG'
+source: 'MongoDB Log'
+---
+type: 'conditional'
 data_type: 'networkminer:fileinfos:file'
 message:
 - 'Source IP: {source_ip}'
@@ -1014,6 +1046,27 @@ short_source: 'LOG'
 source: 'Snort3/Suricata fast-log alert log'
 ---
 type: 'conditional'
+data_type: 'squid:access_log:entry'
+message:
+- '{http_request_method}'
+- '{url}'
+- 'from: {client_address}'
+- 'user: {username}'
+- 'code: {http_response_code}'
+- 'cache result: {cache_result}'
+- 'size: {response_size}'
+- 'elapsed: {elapsed_time} ms'
+- 'hierarchy: {hierarchy_code}'
+- 'peer: {peer_host}'
+- 'content type: {content_type}'
+short_message:
+- '{http_request_method}'
+- '{url}'
+- 'from: {client_address}'
+short_source: 'LOG'
+source: 'Squid Access Log'
+---
+type: 'conditional'
 data_type: 'syslog:anacron:job_end'
 message:
 - 'Anacron job: {job_identifier} terminated'
@@ -1340,11 +1393,33 @@ source: 'VMware ESXi Log'
 type: 'conditional'
 data_type: 'vsftpd:log'
 message:
+- '[pid {process_identifier}]'
+- '[{username}]'
 - '{text}'
 short_message:
+- '[pid {process_identifier}]'
+- '[{username}]'
 - '{text}'
 short_source: 'LOG'
 source: 'vsftpd log'
+---
+type: 'conditional'
+data_type: 'vsftpd:xferlog'
+message:
+- 'Remote host: {remote_host}'
+- 'Filename: {filename}'
+- 'File size: {file_size}'
+- 'Direction: {direction}'
+- 'Transfer type: {transfer_type}'
+- 'Access mode: {access_mode}'
+- 'Username: {username}'
+- 'Completion status: {completion_status}'
+short_message:
+- 'Remote host: {remote_host}'
+- 'Filename: {filename}'
+- 'Direction: {direction}'
+short_source: 'LOG'
+source: 'vsftpd transfer log'
 ---
 type: 'conditional'
 data_type: 'xchat:log:line'

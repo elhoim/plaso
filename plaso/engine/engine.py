@@ -20,6 +20,7 @@ from plaso.engine import artifact_filters
 from plaso.engine import knowledge_base
 from plaso.engine import logger
 from plaso.engine import path_filters
+from plaso.engine import path_helper
 from plaso.engine import processing_status
 from plaso.engine import profilers
 from plaso.engine import yaml_filter_file
@@ -50,6 +51,7 @@ class BaseEngine:
         self._excluded_file_system_find_specs = None
         self._included_file_system_find_specs = None
         self._memory_profiler = None
+        self._mount_point_path_specs = []
         self._name = "Main"
         self._processing_status = processing_status.ProcessingStatus()
         self._processing_profiler = None
@@ -61,6 +63,63 @@ class BaseEngine:
         self._task_queue_profiler = None
 
         self.knowledge_base = knowledge_base.KnowledgeBase()
+
+    def _CheckExcludedPathSpec(self, file_system, path_spec, directory_cache=None):
+        """Determines if the path specification should be excluded from extraction.
+
+        The location of a path specification inside a mount point is compared relative
+        to that mount point, in the same way as the inclusion filters.
+
+        Args:
+          file_system (dfvfs.FileSystem): file system which the path specification
+              is part of.
+          path_spec (dfvfs.PathSpec): path specification.
+          directory_cache (Optional[dict[str, bool]]): cached results per location of
+              a directory of the file system, where None indicates the parent
+              directories should not be checked.
+
+        Returns:
+          bool: True if the path specification should be excluded from extraction.
+        """
+        return path_helper.PathHelper.CheckFindSpecsMatch(
+            path_spec,
+            file_system,
+            self._excluded_file_system_find_specs,
+            self._mount_point_path_specs,
+            directory_cache=directory_cache,
+        )
+
+    def _SetMountPointPathSpecs(self, file_system_path_specs, resolver_context=None):
+        """Sets the mount points that exclusion filters are relative to.
+
+        Only an operating system directory is used as a mount point, given
+        the location of a single file has no path relative to the file itself.
+
+        Args:
+          file_system_path_specs (list[dfvfs.PathSpec]): path specifications of
+              the source file systems to process.
+          resolver_context (Optional[dfvfs.Context]): resolver context.
+        """
+        self._mount_point_path_specs = []
+
+        for path_spec in file_system_path_specs:
+            if path_spec.type_indicator != dfvfs_definitions.TYPE_INDICATOR_OS:
+                continue
+
+            try:
+                file_entry = path_spec_resolver.Resolver.OpenFileEntry(
+                    path_spec, resolver_context=resolver_context
+                )
+            except (
+                dfvfs_errors.AccessError,
+                dfvfs_errors.BackEndError,
+                dfvfs_errors.PathSpecError,
+            ) as exception:
+                logger.warning(f"Unable to open file entry with error: {exception!s}")
+                continue
+
+            if file_entry and file_entry.IsDirectory():
+                self._mount_point_path_specs.append(path_spec)
 
     def _StartProfiling(self, configuration):
         """Starts profiling.
@@ -408,8 +467,6 @@ class BaseEngine:
           list[SystemConfigurationArtifact]: system configurations found in
               the source.
         """
-        mediator = preprocess_mediator.PreprocessMediator(storage_writer)
-
         system_configurations = []
         for path_spec in file_system_path_specs:
             try:
@@ -420,45 +477,44 @@ class BaseEngine:
                 logger.error(exception)
                 continue
 
-            try:
-                preprocess_manager.PreprocessPluginsManager.RunPlugins(
-                    self._artifacts_registry, file_system, mount_point, mediator
-                )
+            # Use a mediator per volume so that values do not carry over to
+            # the next volume.
+            mediator = preprocess_mediator.PreprocessMediator(storage_writer)
 
-                operating_system = mediator.GetValue("operating_system")
-                if not operating_system:
-                    continue
+            preprocess_manager.PreprocessPluginsManager.RunPlugins(
+                self._artifacts_registry, file_system, mount_point, mediator
+            )
 
-                system_configuration = artifacts.SystemConfigurationArtifact(
-                    code_page=mediator.code_page, language=mediator.language
-                )
-                # Ensure environment_variables is a list otherwise serialization will
-                # fail.
-                system_configuration.environment_variables = list(
-                    mediator.GetEnvironmentVariables()
-                )
-                system_configuration.hostname = mediator.hostname
-                system_configuration.keyboard_layout = mediator.GetValue(
-                    "keyboard_layout"
-                )
-                system_configuration.operating_system = mediator.GetValue(
-                    "operating_system"
-                )
-                system_configuration.operating_system_product = mediator.GetValue(
-                    "operating_system_product"
-                )
-                system_configuration.operating_system_version = mediator.GetValue(
-                    "operating_system_version"
-                )
-                # TODO: add support for multi file system system configurations.
-                system_configuration.path_specs = [path_spec]
+            operating_system = mediator.GetValue("operating_system")
+            if not operating_system:
+                continue
 
-                if mediator.time_zone:
-                    system_configuration.time_zone = mediator.time_zone.zone
+            system_configuration = artifacts.SystemConfigurationArtifact(
+                code_page=mediator.code_page, language=mediator.language
+            )
+            # Ensure environment_variables is a list otherwise serialization will
+            # fail.
+            system_configuration.environment_variables = list(
+                mediator.GetEnvironmentVariables()
+            )
+            system_configuration.hostname = mediator.hostname
+            system_configuration.keyboard_layout = mediator.GetValue("keyboard_layout")
+            system_configuration.operating_system = mediator.GetValue(
+                "operating_system"
+            )
+            system_configuration.operating_system_product = mediator.GetValue(
+                "operating_system_product"
+            )
+            system_configuration.operating_system_version = mediator.GetValue(
+                "operating_system_version"
+            )
+            # TODO: add support for multi file system system configurations.
+            system_configuration.path_specs = [path_spec]
 
-                system_configurations.append(system_configuration)
-            finally:
-                mediator.Reset()
+            if mediator.time_zone:
+                system_configuration.time_zone = mediator.time_zone.zone
+
+            system_configurations.append(system_configuration)
 
         if system_configurations:
             # TODO: kept for backwards compatibility.

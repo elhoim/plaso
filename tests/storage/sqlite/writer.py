@@ -224,6 +224,32 @@ class SQLiteStorageWriterTest(test_lib.StorageTestCase):
                 event_source = storage_writer.GetNextWrittenEventSource()
                 self.assertIsNone(event_source)
 
+                # Calling GetNextWrittenEventSource at end-of-stream must not
+                # trigger GetAttributeContainerByIndex (which flushes caches).
+                original_get_by_index = (
+                    storage_writer._store.GetAttributeContainerByIndex
+                )
+                index_calls = []
+
+                def _RecordingGetByIndex(container_type, index):
+                    index_calls.append((container_type, index))
+                    return original_get_by_index(container_type, index)
+
+                setattr(
+                    storage_writer._store,
+                    "GetAttributeContainerByIndex",
+                    _RecordingGetByIndex,
+                )
+                try:
+                    self.assertIsNone(storage_writer.GetNextWrittenEventSource())
+                finally:
+                    setattr(
+                        storage_writer._store,
+                        "GetAttributeContainerByIndex",
+                        original_get_by_index,
+                    )
+                self.assertEqual(index_calls, [])
+
                 # An event source written after the last one was read is returned
                 # by the next call.
                 event_source = event_sources.EventSource(file_entry_type="link")
@@ -287,6 +313,21 @@ class SQLiteStorageWriterTest(test_lib.StorageTestCase):
 
             with self.assertRaises(OSError):
                 storage_writer.Close()
+
+    def testOpenCloseInMemory(self):
+        """Tests the Open and Close functions with an in-memory database."""
+        with shared_test_lib.TempDirectory() as temp_directory:
+            test_path = os.path.join(temp_directory, "plaso.sqlite")
+            storage_writer = sqlite_writer.SQLiteStorageWriter(
+                storage_type=definitions.STORAGE_TYPE_TASK
+            )
+            storage_writer.Open(in_memory=True, path=test_path)
+
+            self.assertFalse(os.path.exists(test_path))
+
+            storage_writer.Close()
+
+            self.assertTrue(os.path.exists(test_path))
 
 
 if __name__ == "__main__":

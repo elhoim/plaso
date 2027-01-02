@@ -410,10 +410,7 @@ class WindowsAvailableTimeZonesPlugin(
 
         tzi_record = self._ReadStructureFromByteStream(value_data, 0, data_type_map)
 
-        if tzi_record.standard_bias:
-            time_zone_artifact.offset = tzi_record.standard_bias
-        else:
-            time_zone_artifact.offset = tzi_record.bias
+        time_zone_artifact.offset = tzi_record.bias + tzi_record.standard_bias
 
 
 class WindowsCodePagePlugin(interface.WindowsRegistryValueArtifactPreprocessorPlugin):
@@ -1030,6 +1027,9 @@ class WindowsTimeZonePlugin(interface.WindowsRegistryValueArtifactPreprocessorPl
     """The Windows time zone plugin."""
 
     ARTIFACT_DEFINITION_NAME = "WindowsTimezone"
+
+    # The available time zones are needed to resolve localized time zone names.
+    DEPENDENCIES = frozenset(["WindowsAvailableTimeZones"])
 
     def _ParseValueData(self, mediator, value_data):
         """Parses Windows Registry value data for a preprocessing attribute.
