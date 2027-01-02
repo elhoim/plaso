@@ -13,6 +13,7 @@ from dfvfs.path import factory as path_spec_factory
 
 from plaso.lib import errors
 from plaso.parsers import mpenginedb
+from plaso.parsers import sqlite
 
 from tests.parsers import test_lib
 
@@ -341,6 +342,42 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
             b"SQLite format 3\x00",
         )
 
+    def testQueryTableWithAbort(self):
+        """Tests the _QueryTable function when parsing is aborted."""
+        parser = mpenginedb.MpEngineDbParser()
+        storage_writer = self._CreateStorageWriter()
+        parser_mediator = self._CreateParserMediator(storage_writer)
+
+        database_data = parser._DecryptDatabase(
+            self._ReadTestFile("mpenginedb.db"), None
+        )
+        database = sqlite.SQLiteDatabase("mpenginedb.db")
+        database.Open(io.BytesIO(database_data))
+
+        try:
+            query = "SELECT FilePath FROM BackupProcessInfo"
+            row_generator = parser._QueryTable(
+                parser_mediator, database, "BackupProcessInfo", query
+            )
+            self.assertIsNotNone(next(row_generator, None))
+
+            # Abort while iterating over the rows.
+            parser_mediator.SignalAbort()
+            self.assertEqual(list(row_generator), [])
+
+            # Abort before the query, which would otherwise give a warning.
+            row_generator = parser._QueryTable(
+                parser_mediator, database, "BackupProcessInfo", "SELECT Unsupported"
+            )
+            self.assertEqual(list(row_generator), [])
+
+        finally:
+            database.Close()
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
+
     def testParseFileEntryWithUnsupportedFileSize(self):
         """Tests the ParseFileEntry function with a file that is too large."""
         parser = mpenginedb.MpEngineDbParser()
@@ -477,6 +514,48 @@ class MpEngineDbParserTest(test_lib.ParserTestCase):
                 "event_data", index
             )
             self.CheckEventData(event_data, {"process_identifier": pid})
+
+    def testParseWithUnsupportedProcessReference(self):
+        """Tests the Parse function with process references that are too large."""
+        digits = "1" * 5000
+        entry_keys = [
+            f"pid:{digits:s},ProcessStart:1",
+            f"pid:1,ProcessStart:{digits:s}",
+            "pid:12345678901,ProcessStart:1",
+            "pid:1,ProcessStart:123456789012345678901",
+            "pid:\u0661,ProcessStart:1",
+            "pid:4294967295,ProcessStart:18446744073709551615",
+            "pid:7,ProcessStart:134068852156769521",
+        ]
+        statements = [
+            "CREATE TABLE RollingQueuesValues (EntryTable, EntryKey, EntryValue, "
+            "InsertTime, ExpireTime)"
+        ]
+        for entry_key in entry_keys:
+            statements.append(
+                f"INSERT INTO RollingQueuesValues VALUES ('q', '{entry_key:s}', "
+                f"NULL, NULL, NULL)"
+            )
+
+        storage_writer = self._ParseEncryptedDatabase(statements)
+
+        self.assertEqual(
+            storage_writer.GetNumberOfAttributeContainers("extraction_warning"), 0
+        )
+
+        # The rows with an unsupported process reference are still extracted.
+        process_identifiers = []
+        has_start_times = []
+        for event_data in storage_writer.GetAttributeContainers("event_data"):
+            process_identifiers.append(event_data.process_identifier)
+            has_start_times.append(event_data.process_start_time is not None)
+
+        self.assertEqual(
+            process_identifiers, [None, None, None, None, None, 4294967295, 7]
+        )
+        self.assertEqual(
+            has_start_times, [False, False, False, False, False, False, True]
+        )
 
     def testParseWithBinaryValues(self):
         """Tests the Parse function with binary values in other columns."""

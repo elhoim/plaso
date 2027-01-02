@@ -206,7 +206,11 @@ class MpEngineDbParser(interface.FileEntryParser):
     _FILETIME_MINIMUM = 119600064000000000
     _FILETIME_MAXIMUM = 159793632000000000
 
-    _PROCESS_ID_RE = re.compile(r"pid:(?P<pid>\d+),ProcessStart:(?P<start>\d+)")
+    # The number of digits is limited to those of a 32-bit process identifier and
+    # a 64-bit FILETIME timestamp.
+    _PROCESS_ID_RE = re.compile(
+        r"pid:(?P<pid>[0-9]{1,10}),ProcessStart:(?P<start>[0-9]{1,20})(?![0-9])"
+    )
 
     def _CopyFileObjectToBytes(self, file_object):
         """Reads the entire content of a file-like object.
@@ -698,6 +702,8 @@ class MpEngineDbParser(interface.FileEntryParser):
     def _QueryTable(self, parser_mediator, database, table_name, query):
         """Queries a table of the database, if it exists.
 
+        No rows, or no further rows, are returned if parsing was aborted.
+
         Args:
           parser_mediator (ParserMediator): parser mediator.
           database (SQLiteDatabase): database.
@@ -707,11 +713,16 @@ class MpEngineDbParser(interface.FileEntryParser):
         Yields:
           sqlite3.Row: rows of the query result.
         """
-        if table_name not in database.tables:
+        if parser_mediator.abort or table_name not in database.tables:
             return
 
         try:
-            yield from database.Query(query)
+            for row in database.Query(query):
+                if parser_mediator.abort:
+                    break
+
+                yield row
+
         except sqlite3.DatabaseError as exception:
             parser_mediator.ProduceWarning(
                 f"unable to query table: {table_name:s} with error: {exception!s}"
@@ -771,6 +782,10 @@ class MpEngineDbParser(interface.FileEntryParser):
         wal_data = self._OpenWriteAheadLog(parser_mediator, file_entry)
         decrypted_data = self._DecryptDatabase(database_data, wal_data)
 
+        # Release the data that is no longer needed, since it can be large.
+        database_data = None
+        wal_data = None
+
         database = sqlite.SQLiteDatabase(
             file_entry.name, temporary_directory=parser_mediator.temporary_directory
         )
@@ -781,6 +796,9 @@ class MpEngineDbParser(interface.FileEntryParser):
             raise errors.WrongParser(
                 f"Unable to open decrypted database with error: {exception!s}"
             ) from exception
+
+        # The database has been copied to a temporary file.
+        decrypted_data = None
 
         try:
             self._ParseAttributePersistContext(parser_mediator, database)
