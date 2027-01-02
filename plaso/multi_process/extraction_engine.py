@@ -371,10 +371,21 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             event_source_heap.PopEventSource()
             self._number_of_consumed_sources += 1
 
-            file_entry = self._OpenFileEntryToProcess(storage_writer, event_source)
+            # An error must not prevent the task from being created, since the event
+            # sources that were already added to it are no longer in the heap.
+            try:
+                file_entry = self._OpenFileEntryToProcess(storage_writer, event_source)
+            except Exception as exception:  # pylint: disable=broad-except
+                self._ProduceExtractionWarning(
+                    storage_writer,
+                    f"unable to process path specification with error: {exception!s}",
+                    event_source.path_spec,
+                )
+                continue
+
             if file_entry:
                 path_specs.append(event_source.path_spec)
-                size += file_entry.size or 0
+                size += self._GetTaskDataSize(file_entry)
 
     def _CreateTask(
         self, storage_writer, session_identifier, event_source, event_source_heap=None
@@ -404,7 +415,10 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
             and event_source.file_entry_type == dfvfs_definitions.FILE_ENTRY_TYPE_FILE
         ):
             self._AddEventSourcesToTask(
-                storage_writer, event_source_heap, path_specs, file_entry.size or 0
+                storage_writer,
+                event_source_heap,
+                path_specs,
+                self._GetTaskDataSize(file_entry),
             )
 
         task = self._task_manager.CreateTask(
@@ -705,6 +719,22 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
 
             self._number_of_consumed_sources += 1
             self._number_of_produced_sources += 1
+
+    def _GetTaskDataSize(self, file_entry):
+        """Retrieves the size of the data of a file entry in a task.
+
+        Args:
+          file_entry (dfvfs.FileEntry): file entry.
+
+        Returns:
+          int: size of the data or the maximum size of the data of a task if the size
+              cannot be determined, so that no other file entries are added to the task.
+        """
+        try:
+            return file_entry.size or 0
+        except Exception as exception:  # pylint: disable=broad-except
+            logger.debug(f"Unable to determine size with error: {exception!s}")
+            return self._MAXIMUM_TASK_DATA_SIZE
 
     def _MergeTaskStorage(self, storage_writer, session_identifier):
         """Merges a task storage with the session storage.
@@ -1082,6 +1112,10 @@ class ExtractionMultiProcessEngine(task_engine.TaskMultiProcessEngine):
                 )
 
                 event_source = None
+
+                # The event source heap can still contain event sources, hence the
+                # task scheduler loop must continue even if no tasks are pending.
+                has_pending_tasks = True
 
                 # An error that repeats on every iteration would otherwise make
                 # the task scheduler loop spin forever without making progress.

@@ -269,6 +269,28 @@ class EventSourceHeapTest(shared_test_lib.BaseTestCase):
         self.assertEqual(len(event_source_heap), 1)
 
 
+class TestFileEntry:
+    """File entry for testing."""
+
+    def __init__(self, size=None):
+        """Initializes a file entry for testing.
+
+        Args:
+          size (Optional[int|Exception]): size or exception to raise when the size is
+              retrieved.
+        """
+        super().__init__()
+        self._size = size
+
+    @property
+    def size(self):
+        """int: size of the file entry."""
+        if isinstance(self._size, Exception):
+            raise self._size
+
+        return self._size
+
+
 class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
     """Tests for the task-based multi-process extraction engine."""
 
@@ -619,7 +641,66 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
         )
         self.assertEqual(number_of_warnings, 2)
 
+        # An event source that raises when it is opened is not added to a task,
+        # and does not affect the other event sources of the task.
+        path_spec = path_spec_factory.Factory.NewPathSpec(
+            dfvfs_definitions.TYPE_INDICATOR_GZIP,
+            parent=event_source.path_spec,
+        )
+        unreadable_event_source = event_sources.EventSource(
+            file_entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_FILE,
+            path_spec=path_spec,
+        )
+
+        event_source_heap = self._CreateEventSourceHeap()
+        event_source_heap.PopEventSource()
+        event_source = event_source_heap.PopEventSource()
+        last_event_source = event_source_heap.PopEventSource()
+
+        event_source_heap = extraction_engine._EventSourceHeap()
+        event_source_heap.PushEventSource(unreadable_event_source)
+        event_source_heap.PushEventSource(last_event_source)
+
+        task = test_engine._CreateTask(
+            storage_writer,
+            session.identifier,
+            event_source,
+            event_source_heap=event_source_heap,
+        )
+        self.assertIsNotNone(task)
+        self.assertEqual(
+            task.path_specs, [event_source.path_spec, last_event_source.path_spec]
+        )
+        self.assertEqual(len(event_source_heap), 0)
+
+        extraction_warnings = list(
+            storage_writer.GetAttributeContainers("extraction_warning")
+        )
+        self.assertEqual(len(extraction_warnings), 3)
+        self.assertEqual(
+            extraction_warnings[-1].path_spec, unreadable_event_source.path_spec
+        )
+
         storage_writer.Close()
+
+    def testInternalGetTaskDataSize(self):
+        """Tests the _GetTaskDataSize function."""
+        # pylint: disable=protected-access
+
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+
+        file_entry = TestFileEntry(size=1234)
+        self.assertEqual(test_engine._GetTaskDataSize(file_entry), 1234)
+
+        file_entry = TestFileEntry(size=None)
+        self.assertEqual(test_engine._GetTaskDataSize(file_entry), 0)
+
+        # Test with a file entry of which the size cannot be determined.
+        file_entry = TestFileEntry(size=OSError("Unable to retrieve size"))
+        self.assertEqual(
+            test_engine._GetTaskDataSize(file_entry),
+            test_engine._MAXIMUM_TASK_DATA_SIZE,
+        )
 
     def testInternalCheckStatusWorkerProcessWithKilledWorker(self):
         """Tests the _CheckStatusWorkerProcess function with a killed worker."""
@@ -1255,6 +1336,62 @@ class ExtractionMultiProcessEngineTest(shared_test_lib.BaseTestCase):
             )
         )
         self.assertEqual(test_engine._processing_status.error_path_specs, [])
+
+    def testInternalProcessEventSourcesWithRemainingEventSources(self):
+        """Tests that _ProcessEventSources continues after a failing event source."""
+        # pylint: disable=protected-access
+        session = sessions.Session()
+        test_engine = extraction_engine.ExtractionMultiProcessEngine()
+
+        path_specs = [
+            path_spec_factory.Factory.NewPathSpec(
+                dfvfs_definitions.TYPE_INDICATOR_OS, location=f"/file{index:d}"
+            )
+            for index in range(4)
+        ]
+        processed_path_specs = []
+
+        def _CreateTaskWithError(
+            unused_writer, unused_session, event_source, **unused_kwargs
+        ):
+            processed_path_specs.append(event_source.path_spec)
+            if event_source.path_spec != path_specs[-1]:
+                raise RuntimeError("Unable to open file entry.")
+
+        storage_writer = fake_writer.FakeStorageWriter()
+        storage_writer.Open()
+
+        try:
+            for path_spec in path_specs:
+                storage_writer.AddAttributeContainer(
+                    event_sources.EventSource(
+                        file_entry_type=dfvfs_definitions.FILE_ENTRY_TYPE_FILE,
+                        path_spec=path_spec,
+                    )
+                )
+
+            with (
+                _PatchAttribute(test_engine, "_CreateTask", _CreateTaskWithError),
+                _PatchAttribute(
+                    test_engine,
+                    "_MergeTaskStorage",
+                    lambda unused_writer, unused_session: False,
+                ),
+            ):
+                test_engine._ProcessEventSources(storage_writer, session.identifier)
+
+            extraction_warnings = list(
+                storage_writer.GetAttributeContainers("extraction_warning")
+            )
+        finally:
+            storage_writer.Close()
+
+        # Every event source is processed although no other tasks are pending.
+        self.assertEqual(processed_path_specs, path_specs)
+        self.assertEqual(
+            [warning.path_spec for warning in extraction_warnings], path_specs[:-1]
+        )
+        self.assertFalse(test_engine._abort)
 
     def testInternalUpdateProcessingStatus(self):
         """Tests the _UpdateProcessingStatus function."""
